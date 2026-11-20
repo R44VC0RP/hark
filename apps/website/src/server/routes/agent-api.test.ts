@@ -1200,6 +1200,30 @@ describe("ask uploads", () => {
     expect(error).toMatchObject({ reason: "deadline" });
   });
 
+  it("judges the rate over the last window, so an early burst into buffers doesn't excuse a trickle", async () => {
+    const { UploadPaceMonitor } = await import("../lib/asks");
+    // A minute in production; here 100 ms, with 10 KB/s required.
+    const monitor = new UploadPaceMonitor({
+      idleMs: 10_000,
+      minBytesPerSecond: 10_000,
+      graceMs: 100,
+      deadlineMs: 10_000,
+      checkEveryMs: 10,
+    });
+    monitor.resume();
+    const failed = new Promise<unknown>((resolve) => monitor.once("error", resolve));
+    const started = Date.now();
+    monitor.write(Buffer.alloc(500_000)); // buffers swallow a burst at the start
+    const trickle = setInterval(() => monitor.write(Buffer.from("x")), 20);
+    try {
+      expect(await failed).toMatchObject({ reason: "too_slow" });
+      // A cumulative average (500 KB over the run) would stay above 10 KB/s for 50 s.
+      expect(Date.now() - started).toBeLessThan(2_000);
+    } finally {
+      clearInterval(trickle);
+    }
+  });
+
   it("sweeps unfinished, stuck, unattached and long-closed uploads, keeping what open asks use", async () => {
     const asks = await import("../lib/asks");
     const { blobStore } = await import("../lib/blob-store");

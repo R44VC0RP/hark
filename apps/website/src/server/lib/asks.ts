@@ -90,8 +90,9 @@ export const ASK_QUOTAS = {
 /**
  * Pace of a content upload (SPEC 2.5, spec review S2-5). A 50 MiB file needs
  * at least 64 KiB/s (about 0.5 Mbit/s) and then takes at most 13.3 minutes,
- * inside the 15-minute deadline; a client that stalls for 30 s or averages
- * less after its first minute is cut off, so a trickle cannot hold a slot.
+ * inside the 15-minute deadline; a client that stalls for 30 s, or moves less
+ * than that over any minute after its first, is cut off, so a trickle cannot
+ * hold a slot.
  * The Node server's requestTimeout is raised to 16 minutes to match
  * (index.ts); its 60-s headersTimeout is unchanged.
  */
@@ -119,8 +120,8 @@ export const UPLOAD_PACE: UploadPace = {
  * file), 24 per client IP (two accounts behind one carrier NAT), 64 per
  * server; the S3 client's pool holds 128 sockets, so downloads can never take
  * all of it (S3_HTTP in blob-store.ts) and no account can hold more than 12. A download is cut when the
- * phone takes nothing for 30 s, averages under 32 KiB/s (about 0.26 Mbit/s)
- * after its first minute, or runs past 30 minutes: a 50 MiB video still
+ * phone takes nothing for 30 s, gets under 32 KiB/s (about 0.26 Mbit/s) over
+ * any minute after its first, or runs past 30 minutes: a 50 MiB video still
  * finishes at that rate, in 27 minutes. Each account may download 8 GiB a day
  * (four times its stored quota), counted by bytes actually sent.
  */
@@ -1421,6 +1422,8 @@ export class UploadPaceMonitor extends Transform {
   readonly #started = Date.now();
   #lastByteAt = Date.now();
   #bytes = 0;
+  /** Byte totals at each check, oldest first: the minimum rate is over the last graceMs. */
+  readonly #samples: Array<{ at: number; bytes: number }> = [{ at: Date.now(), bytes: 0 }];
   readonly #timer: NodeJS.Timeout;
 
   constructor(
@@ -1437,18 +1440,31 @@ export class UploadPaceMonitor extends Transform {
     this.once("error", stop);
   }
 
+  /**
+   * The rate over the last graceMs (a rolling window), not since the start:
+   * socket and proxy buffers swallow megabytes in the first second, which
+   * would keep a cumulative average high for minutes after the reader slowed
+   * to a trickle.
+   */
+  #windowRate(now: number): number {
+    while (this.#samples.length > 1 && (this.#samples[1]?.at ?? now) <= now - this.pace.graceMs) {
+      this.#samples.shift();
+    }
+    const from = this.#samples[0] ?? { at: this.#started, bytes: 0 };
+    const span = Math.max(1, now - from.at);
+    return ((this.#bytes - from.bytes) * 1000) / span;
+  }
+
   #check(): void {
     const now = Date.now();
     const elapsed = now - this.#started;
     let reason: UploadPaceError["reason"] | null = null;
     if (elapsed >= this.pace.deadlineMs) reason = "deadline";
     else if (now - this.#lastByteAt >= this.pace.idleMs) reason = "idle";
-    else if (
-      elapsed >= this.pace.graceMs &&
-      this.#bytes < (this.pace.minBytesPerSecond * elapsed) / 1000
-    ) {
+    else if (elapsed >= this.pace.graceMs && this.#windowRate(now) < this.pace.minBytesPerSecond) {
       reason = "too_slow";
     }
+    this.#samples.push({ at: now, bytes: this.#bytes });
     if (reason) {
       clearInterval(this.#timer);
       this.destroy(new UploadPaceError(reason));
