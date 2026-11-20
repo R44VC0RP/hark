@@ -1,9 +1,12 @@
 import {
+  type AskKind,
+  type AskPriority,
   HARK_APPROVAL_CATEGORY_ID,
   HARK_PAGE_CATEGORY_ID,
   HARK_PAGE_SOUND,
   HARK_REPLY_CATEGORY_ID,
   HARK_YES_NO_CATEGORY_ID,
+  type InteractionClosedPushData,
   type InteractionKind,
   type InteractionPushData,
   type NotificationWithdrawalPushData,
@@ -191,6 +194,103 @@ export function buildInteractionPushMessages(input: BuildInteractionPushInput): 
       data,
     }),
   );
+}
+
+export interface BuildAskPushInput {
+  to: string[];
+  interactionId: string;
+  kind: AskKind;
+  title: string;
+  prompt: string;
+  actionDigest: string;
+  priority: AskPriority;
+  /** Custom yes/no or approval labels; with either, the lock screen offers Reply instead. */
+  primaryLabel: string | null;
+  secondaryLabel: string | null;
+  sessionId: string | null;
+  repo: string | null;
+  branch: string | null;
+  /** The ask has a body, attachments or links: things the lock screen can't show. */
+  hasDetails: boolean;
+}
+
+/**
+ * Lock-screen category for an ask, or none. An ask with a body, attachments
+ * or links gets no actions, so nobody answers it from the lock screen without
+ * seeing what the agent attached; a tap opens it (orchestrator decision on
+ * spec review S3-14). Static Yes/No or Approve/Deny actions would contradict
+ * custom labels, so labelled asks (and choices) get Reply.
+ */
+export function askCategoryId(input: {
+  kind: AskKind;
+  primaryLabel: string | null;
+  secondaryLabel: string | null;
+  hasDetails: boolean;
+}):
+  | typeof HARK_APPROVAL_CATEGORY_ID
+  | typeof HARK_YES_NO_CATEGORY_ID
+  | typeof HARK_REPLY_CATEGORY_ID
+  | null {
+  if (input.hasDetails) return null;
+  const labelled = input.primaryLabel !== null || input.secondaryLabel !== null;
+  if (input.kind === "approval" && !labelled) return HARK_APPROVAL_CATEGORY_ID;
+  if (input.kind === "yes_no" && !labelled) return HARK_YES_NO_CATEGORY_ID;
+  return HARK_REPLY_CATEGORY_ID;
+}
+
+/**
+ * An ask: the agent's title and prompt only (never the body, attachments or an
+ * answer). `now` breaks through Focus with a sound, `later` arrives quietly.
+ */
+export function buildAskPushMessages(input: BuildAskPushInput): ExpoPushMessage[] {
+  const categoryId = askCategoryId(input);
+  const subtitle = input.repo
+    ? input.branch
+      ? `${input.repo} · ${input.branch}`
+      : input.repo
+    : null;
+  const data: InteractionPushData = {
+    v: PUSH_SCHEMA_VERSION,
+    interactionId: input.interactionId,
+    interactionKind: input.kind,
+    sourceName: input.title,
+    conversationId: input.sessionId
+      ? `hark-ask-session-${input.sessionId}`
+      : `hark-interaction-${input.interactionId}`,
+    ...(categoryId ? { categoryId } : {}),
+    actionDigest: input.actionDigest,
+    format: "ask",
+    priority: input.priority,
+  };
+  return input.to.map((to) =>
+    fitPushMessage({
+      to,
+      title: input.title,
+      ...(subtitle ? { subtitle } : {}),
+      body: input.prompt,
+      ...(categoryId ? { categoryId } : {}),
+      priority: "high",
+      mutableContent: true,
+      ...(input.priority === "now"
+        ? { interruptionLevel: "time-sensitive" as const, sound: "default" as const }
+        : {}),
+      ...(input.priority === "later" ? { interruptionLevel: "passive" as const } : {}),
+      data,
+    }),
+  );
+}
+
+/** Silent command that clears a closed ask's notifications from every device. */
+export function buildInteractionClosedPushMessages(
+  to: string[],
+  interactionId: string,
+): ExpoPushMessage[] {
+  const data: InteractionClosedPushData = {
+    v: PUSH_SCHEMA_VERSION,
+    command: "interaction.closed",
+    interactionId,
+  };
+  return to.map((token) => ({ to: token, data, _contentAvailable: true }));
 }
 
 export interface PageTarget {

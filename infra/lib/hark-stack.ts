@@ -556,11 +556,69 @@ export class HarkStack extends cdk.Stack {
       });
     }
 
+    // Ask attachments: files agents upload for the person to see. Private,
+    // served only through Hark's authenticated API. The app container can't
+    // use the instance role (no IMDS), so it gets a dedicated IAM user whose
+    // key works only through this VPC's S3 gateway endpoint (Ryan's security
+    // call, SPEC 9.1). The key is created by hand, never in CloudFormation.
+    const s3Endpoint = vpc.addGatewayEndpoint("S3Endpoint", {
+      service: ec2.GatewayVpcEndpointAwsService.S3,
+    });
+    const attachmentsBucket = new s3.Bucket(this, "AttachmentsBucket", {
+      bucketName: `hark-attachments-${this.account}-${this.region}`,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      enforceSSL: true,
+      objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
+      versioned: false,
+      // Backstop for anything the server's sweeps miss. Invariant: no object
+      // can still be needed after 50 days. An ask may attach only uploads
+      // younger than 7 days (ASK_RETENTION.attachMaxAgeMs), an ask lives at
+      // most 7 days, and its files are kept 30 days after it closes:
+      // 7 + 7 + 30 = 44 < 50. apps/website/src/server/lib/asks.ts checks the
+      // same sum against ATTACHMENTS_LIFECYCLE_DAYS (50) when it loads; change
+      // both together.
+      lifecycleRules: [
+        {
+          expiration: cdk.Duration.days(50),
+          abortIncompleteMultipartUploadAfter: cdk.Duration.days(1),
+        },
+      ],
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+    const attachmentsUser = new iam.User(this, "AttachmentsUser", { userName: "hark-attachments" });
+    attachmentsUser.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ["s3:PutObject", "s3:GetObject", "s3:DeleteObject", "s3:AbortMultipartUpload"],
+        resources: [attachmentsBucket.arnForObjects("asks/*")],
+      }),
+    );
+    // With ListBucket a missing key reads as 404 NoSuchKey rather than 403.
+    attachmentsUser.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ["s3:ListBucket"],
+        resources: [attachmentsBucket.bucketArn],
+        conditions: { StringLike: { "s3:prefix": ["asks/*"] } },
+      }),
+    );
+    attachmentsBucket.addToResourcePolicy(
+      new iam.PolicyStatement({
+        sid: "AttachmentsUserOnlyThroughTheVpcEndpoint",
+        effect: iam.Effect.DENY,
+        principals: [attachmentsUser],
+        actions: ["s3:*"],
+        resources: [attachmentsBucket.bucketArn, attachmentsBucket.arnForObjects("*")],
+        conditions: { StringNotEquals: { "aws:SourceVpce": s3Endpoint.vpcEndpointId } },
+      }),
+    );
+
     new cdk.CfnOutput(this, "InstanceId", { value: instance.instanceId });
     new cdk.CfnOutput(this, "RepositoryUri", { value: repository.repositoryUri });
     new cdk.CfnOutput(this, "BackupsBucketName", { value: backupsBucket.bucketName });
     new cdk.CfnOutput(this, "DeployDocumentName", { value: deployDocumentName });
     new cdk.CfnOutput(this, "GithubDeployRoleArn", { value: deployRole.roleArn });
+    new cdk.CfnOutput(this, "AttachmentsBucketName", { value: attachmentsBucket.bucketName });
+    new cdk.CfnOutput(this, "AttachmentsUserName", { value: attachmentsUser.userName });
   }
 
   /** The one AZ in use. Overriding this keeps synth free of an AZ lookup. */

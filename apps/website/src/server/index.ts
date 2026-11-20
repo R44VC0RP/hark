@@ -9,6 +9,14 @@ import { runMigrations } from "./db/migrate";
 import { analyticsEvent, session, teamInvite, verification } from "./db/schema";
 import { assertRuntimeEnv, env } from "./env";
 import { pruneAnalytics } from "./lib/analytics";
+import {
+  ASK_EXPIRY_SWEEP_MS,
+  ASK_UPLOAD_SWEEP_MS,
+  closeAskStreams,
+  sweepAskUploads,
+  sweepExpiredInteractions,
+  UPLOAD_PACE,
+} from "./lib/asks";
 import { startInteractionCallbackWorker } from "./lib/interaction-callbacks";
 import { startOncallEscalationWorker } from "./lib/oncall";
 
@@ -64,6 +72,25 @@ sweepExpiredRows();
 setInterval(sweepExpiredRows, 24 * 60 * 60 * 1000).unref();
 startInteractionCallbackWorker();
 startOncallEscalationWorker();
+
+/** Expires token-created prompts proactively, so ask.closed fires when they expire. */
+function sweepAsks(): void {
+  try {
+    sweepExpiredInteractions();
+  } catch (error) {
+    console.error("Failed to expire prompts", error);
+  }
+}
+/** Retention for ask attachments: unfinished, unattached and long-closed uploads. */
+function sweepUploads(): void {
+  sweepAskUploads().catch((error: unknown) => {
+    console.error("Failed to sweep ask uploads", error);
+  });
+}
+sweepAsks();
+sweepUploads();
+setInterval(sweepAsks, ASK_EXPIRY_SWEEP_MS).unref();
+setInterval(sweepUploads, ASK_UPLOAD_SWEEP_MS).unref();
 
 // In production the same process serves prerendered public pages and explicit
 // noindex shells for private application routes. Unknown paths remain real 404s
@@ -131,12 +158,23 @@ if (existsSync(clientDir)) {
   );
 }
 
-const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {
-  console.log(`Hark API listening on http://localhost:${info.port} (${env.NODE_ENV})`);
-  if (!existsSync(clientDir)) {
-    console.log("No dist/client build found — expecting the Vite dev server to proxy /api.");
-  }
-});
+const server = serve(
+  {
+    fetch: app.fetch,
+    port: env.PORT,
+    // Receiving a request may take as long as the slowest allowed attachment
+    // upload (15 minutes, which lib/asks.ts enforces per upload with an idle
+    // and a minimum-rate check); Node's default is 5 minutes. Headers must
+    // still arrive within the default 60 s.
+    serverOptions: { requestTimeout: UPLOAD_PACE.deadlineMs + 60_000 },
+  },
+  (info) => {
+    console.log(`Hark API listening on http://localhost:${info.port} (${env.NODE_ENV})`);
+    if (!existsSync(clientDir)) {
+      console.log("No dist/client build found — expecting the Vite dev server to proxy /api.");
+    }
+  },
+);
 
 /**
  * WAL data only lands in the main database file on a clean close. Without this,
@@ -147,6 +185,13 @@ function shutdown(signal: NodeJS.Signals): void {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log(`Received ${signal}, checkpointing SQLite and shutting down.`);
+  // Event streams never end on their own: send each its final frame (clients
+  // reconnect to the next process), then drop what is left after 2 s so the
+  // checkpoint below runs well inside Docker's 10-s stop timeout.
+  closeAskStreams();
+  setTimeout(() => {
+    (server as { closeAllConnections?: () => void }).closeAllConnections?.();
+  }, 2_000).unref();
   server.close(() => {
     try {
       sqlite.pragma("wal_checkpoint(TRUNCATE)");

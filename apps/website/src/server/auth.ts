@@ -13,6 +13,7 @@ import {
   generateAppleClientSecret,
   revokeAppleGrantsForUser,
 } from "./lib/apple";
+import { deleteAccountAskUploads } from "./lib/asks";
 import {
   clientDefaultScopes,
   hashOAuthToken,
@@ -168,6 +169,9 @@ async function beforeDeleteUser(userId: string): Promise<void> {
     throw error;
   }
   await releaseTeamsOf(userId);
+  // Ask attachments: the rows cascade with the account, so the stored
+  // objects go first (the bucket's lifecycle rule is the backstop).
+  await deleteAccountAskUploads(userId);
 }
 
 export const auth = betterAuth({
