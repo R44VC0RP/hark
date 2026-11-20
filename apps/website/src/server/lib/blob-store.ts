@@ -29,6 +29,18 @@ export interface BlobStore {
   delete(key: string): Promise<void>;
 }
 
+/**
+ * The provider refused to read an object (S3 403). Without s3:ListBucket, S3
+ * answers 403 rather than 404 for a key that doesn't exist, so the caller,
+ * which knows whether the database lists the object, decides what it means.
+ */
+export class BlobAccessDeniedError extends Error {
+  constructor(readonly key: string) {
+    super("Storage refused to read the object");
+    this.name = "BlobAccessDeniedError";
+  }
+}
+
 /** The bytes did not match the declared size or SHA-256. */
 export class BlobMismatchError extends Error {
   constructor(readonly reason: "size_mismatch" | "checksum_mismatch") {
@@ -154,20 +166,34 @@ function isMissingObject(error: unknown): boolean {
     error instanceof S3ServiceException &&
     (error.name === "NoSuchKey" ||
       error.name === "NotFound" ||
-      error.$metadata.httpStatusCode === 404)
+      error.$metadata?.httpStatusCode === 404)
   );
 }
 
+function isAccessDenied(error: unknown): boolean {
+  return (
+    error instanceof S3ServiceException &&
+    (error.name === "AccessDenied" || error.$metadata?.httpStatusCode === 403)
+  );
+}
+
+/** The one S3Client method the driver uses; tests pass a fake. */
+export interface S3Sender {
+  send: S3Client["send"];
+}
+
 /** Private bucket reached with the hark-attachments key (explicit credentials, never the default chain). */
-export function createS3BlobStore(options: S3BlobStoreOptions): BlobStore {
-  const client = new S3Client({
-    region: options.region,
-    credentials: { accessKeyId: options.accessKeyId, secretAccessKey: options.secretAccessKey },
-    // One plain PUT carrying the client's own SHA-256; no aws-chunked trailer.
-    requestChecksumCalculation: "WHEN_REQUIRED",
-    responseChecksumValidation: "WHEN_REQUIRED",
-    ...(options.endpoint ? { endpoint: options.endpoint, forcePathStyle: true } : {}),
-  });
+export function createS3BlobStore(options: S3BlobStoreOptions, sender?: S3Sender): BlobStore {
+  const client: S3Sender =
+    sender ??
+    new S3Client({
+      region: options.region,
+      credentials: { accessKeyId: options.accessKeyId, secretAccessKey: options.secretAccessKey },
+      // One plain PUT carrying the client's own SHA-256; no aws-chunked trailer.
+      requestChecksumCalculation: "WHEN_REQUIRED",
+      responseChecksumValidation: "WHEN_REQUIRED",
+      ...(options.endpoint ? { endpoint: options.endpoint, forcePathStyle: true } : {}),
+    });
   const remove = async (key: string) => {
     assertKey(key);
     await client.send(new DeleteObjectCommand({ Bucket: options.bucket, Key: key }));
@@ -229,6 +255,7 @@ export function createS3BlobStore(options: S3BlobStoreOptions): BlobStore {
         return { body, size };
       } catch (error) {
         if (isMissingObject(error)) return null;
+        if (isAccessDenied(error)) throw new BlobAccessDeniedError(key);
         throw error;
       }
     },

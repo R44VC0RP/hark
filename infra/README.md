@@ -86,7 +86,7 @@ Files agents attach to asks live in the private bucket
 them in and out itself; nothing is public and there are no presigned URLs. The
 app container can't use the instance role, so it uses the IAM user
 `hark-attachments` (output `AttachmentsUserName`): Put/Get/Delete on `asks/*`
-and List on that prefix, and a bucket policy denies that user everything
+(no List, so it can't enumerate keys), and a bucket policy denies that user everything
 outside the VPC's S3 gateway endpoint, so its key is useless off the instance.
 The endpoint carries all of the subnet's S3 traffic (backups, ECR layers, the
 host bundle) on AWS's network; nothing else changes and the instance doesn't
@@ -116,9 +116,9 @@ and keeps attachments off. To turn them on, after `cdk deploy`:
    `Content-Length` on the way in: set `ATTACHMENTS_ALLOW_CHUNKED=1` (bytes are still
    streamed and capped at the declared size) and update again. Also check that a
    deploy still pulls from ECR and Litestream still replicates (both now go
-   through the endpoint), and that an attachment whose object is gone answers
-   404, not 500 (if it is 500, S3 is answering 403 to a missing key: widen the
-   user's `s3:ListBucket` by dropping its prefix condition).
+   through the endpoint). Without List, S3 answers 403 for a missing object and
+   Hark serves it as 404; if every attachment answers 404 and the log says "storage
+   refused to read … object(s)", the key or the endpoint policy is wrong.
 
 **Rotate the key:** create a second key for `hark-attachments`, put it into SSM
 with `put-env.sh`, run Production Update, then delete the old key

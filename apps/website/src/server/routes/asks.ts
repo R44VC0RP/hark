@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import type { IncomingMessage } from "node:http";
-import { pipeline, Readable } from "node:stream";
+import { Readable } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import {
   ASK_DEFAULT_PRIORITY,
@@ -52,8 +51,14 @@ import {
   UploadPaceMonitor,
 } from "../lib/asks";
 import { checkNotificationAllowance, getBilling, trackNotification } from "../lib/billing";
-import { BlobMismatchError, blobStore, VerifyingStream } from "../lib/blob-store";
+import {
+  BlobAccessDeniedError,
+  BlobMismatchError,
+  blobStore,
+  VerifyingStream,
+} from "../lib/blob-store";
 import { newId } from "../lib/id";
+import { liftBodyDeadline, nodeIncoming } from "../lib/node-request";
 import { canonicalOrigin } from "../lib/origins";
 import { buildAskPushMessages, sendPushMessages } from "../lib/push";
 import {
@@ -75,6 +80,8 @@ const UPLOADS_UNAVAILABLE = {
   code: "uploads_unavailable",
 } as const;
 const ASK_NOT_FOUND = { error: "Ask not found", code: "ask_not_found" } as const;
+/** Retry-After for 503 storage_unavailable: S3 throttling and resets clear within seconds. */
+const STORAGE_RETRY_AFTER_SECONDS = 5;
 const UPLOAD_IN_PROGRESS = {
   error: "Another request is sending this upload's content. Start a new upload to retry.",
   code: "upload_in_progress",
@@ -688,17 +695,6 @@ export const asksAgentRoute = new Hono<AgentEnv>()
 type UploadEnv = AgentEnv & { Variables: { upload: UploadOwner } };
 
 /**
- * The Node request under @hono/node-server. Upload bytes are read from it
- * directly: touching `c.req.raw.body` (or `.signal`) makes the adapter wrap it
- * with Readable.toWeb, whose queue holds up to 16,384 chunks, so a fast client
- * could fill memory with a 50 MB body. Absent in tests (`app.request`).
- */
-function nodeIncoming(c: Context): IncomingMessage | undefined {
-  const incoming = (c.env as { incoming?: unknown } | undefined)?.incoming;
-  return incoming instanceof Readable ? (incoming as IncomingMessage) : undefined;
-}
-
-/**
  * `Bearer hark_upl_…` (an upload grant), else a normal agent token with
  * interactions:create. An upload token works nowhere else: every other
  * route hashes it as an API token and finds nothing.
@@ -827,21 +823,38 @@ export const uploadsAgentRoute = new Hono<UploadEnv>()
       slot.release();
       return c.json(UPLOAD_IN_PROGRESS, 409);
     }
+    // Streaming under its own pace rules from here, not the 5-minute deadline.
+    liftBodyDeadline(c);
     const pace = new UploadPaceMonitor();
     const verified = new VerifyingStream(
       { size: row.size, sha256: row.sha256 },
       UPLOAD_SNIFF_BYTES,
     );
+    const source = incoming ?? Readable.fromWeb(c.req.raw.body as unknown as NodeReadableStream);
     try {
       // Streams the request straight to storage through the pace and size
       // checks; nothing is buffered, and a body longer than declared fails at
-      // its first extra byte (also when it arrives chunked).
-      const source = incoming ?? Readable.fromWeb(c.req.raw.body as unknown as NodeReadableStream);
-      pipeline(source, pace, verified, () => undefined);
+      // its first extra byte (also when it arrives chunked). Errors travel
+      // downstream only: a client abort or a pace failure ends everything
+      // (the pace failure also cuts the client off), while a storage failure
+      // just stops reading, so the client can still be told to retry.
+      source.once("error", (error) => pace.destroy(error));
+      pace.once("error", (error) => {
+        verified.destroy(error);
+        if (error instanceof UploadPaceError) source.destroy();
+      });
+      verified.once("error", () => {
+        source.unpipe(pace);
+        pace.unpipe(verified);
+        source.pause();
+      });
+      source.pipe(pace).pipe(verified);
       await store.put(row.blobKey, verified, { size: row.size, sha256: row.sha256 });
     } catch (error) {
       await store.delete(row.blobKey).catch(() => undefined);
       releaseUploadClaim(row.id);
+      // Whatever is still arriving is discarded with the connection, never drained.
+      c.header("Connection", "close");
       if (error instanceof BlobMismatchError) {
         return c.json(
           {
@@ -855,13 +868,23 @@ export const uploadsAgentRoute = new Hono<UploadEnv>()
         );
       }
       if (error instanceof UploadPaceError) {
-        c.header("Connection", "close");
         return c.json({ error: error.message, code: "upload_too_slow", reason: error.reason }, 408);
       }
-      if (incoming ? !incoming.complete : c.req.raw.signal.aborted) {
+      // The client went away: nobody is left to answer (logged as 499).
+      if (incoming ? incoming.destroyed : c.req.raw.signal.aborted) {
         return new Response(null, { status: 499 });
       }
-      throw error;
+      // Storage failed (S3 reset or throttled, disk full): the client is still
+      // there and can send the file again (spec review P2-5).
+      console.error("Ask upload: storage failed", error);
+      c.header("Retry-After", String(STORAGE_RETRY_AFTER_SECONDS));
+      return c.json(
+        {
+          error: "Storing the file failed on Hark's side. Upload it again in a few seconds.",
+          code: "storage_unavailable",
+        },
+        503,
+      );
     } finally {
       slot.release();
     }
@@ -885,6 +908,21 @@ export const uploadsAgentRoute = new Hono<UploadEnv>()
 // ---------------------------------------------------------------------------
 // Attachment bytes for the owner's signed-in devices
 // ---------------------------------------------------------------------------
+
+let lastDeniedReport = 0;
+let deniedSinceReport = 0;
+
+/** At most one log line a minute for objects S3 refused to read. */
+function reportDeniedRead(): void {
+  deniedSinceReport += 1;
+  const now = Date.now();
+  if (now - lastDeniedReport < 60_000) return;
+  console.error(
+    `Ask attachments: storage refused to read ${deniedSinceReport} object(s) the database lists; served as 404. If every attachment does this, check ATTACHMENTS_* and the bucket policy.`,
+  );
+  lastDeniedReport = now;
+  deniedSinceReport = 0;
+}
 
 /** Policy for attachment responses; app.ts keeps secureHeaders from replacing it. */
 export const ATTACHMENT_CSP = "default-src 'none'; sandbox";
@@ -966,7 +1004,17 @@ export const asksSessionRoute = new Hono<AuthedEnv>()
         headers,
       });
     }
-    const blob = await store.get(upload.blobKey, range ?? undefined);
+    let blob: Awaited<ReturnType<typeof store.get>>;
+    try {
+      blob = await store.get(upload.blobKey, range ?? undefined);
+    } catch (error) {
+      if (!(error instanceof BlobAccessDeniedError)) throw error;
+      // The database lists the object, S3 won't show it: without ListBucket a
+      // missing key reads as 403, so it is treated as gone. Logged, because a
+      // wrong key or endpoint policy looks the same (code review P2-6).
+      reportDeniedRead();
+      blob = null;
+    }
     if (!blob) return c.json({ error: "Attachment not found", code: "not_found" }, 404);
     if (range) {
       headers.set("Content-Range", `bytes ${range.start}-${range.end}/${upload.size}`);

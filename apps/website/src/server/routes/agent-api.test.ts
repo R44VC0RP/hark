@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -26,6 +28,8 @@ afterAll(() => rmSync(ATTACHMENTS_DIR, { recursive: true, force: true }));
 
 const sent = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 const pushState = vi.hoisted(() => ({ accept: true }));
+/** Runs while a create awaits its allowance check: a window for races. */
+const allowanceHook = vi.hoisted(() => ({ run: undefined as undefined | (() => Promise<void>) }));
 
 vi.mock("../lib/billing", () => ({
   getBilling: async (user: { id: string }) => ({
@@ -41,7 +45,12 @@ vi.mock("../lib/billing", () => ({
     },
     usage: { notificationsRemaining: 100 },
   }),
-  checkNotificationAllowance: async () => true,
+  checkNotificationAllowance: async () => {
+    const run = allowanceHook.run;
+    allowanceHook.run = undefined;
+    await run?.();
+    return true;
+  },
   trackNotification: async () => undefined,
   hasAutumn: () => false,
   clearBillingCache: () => undefined,
@@ -1266,6 +1275,490 @@ describe("ask uploads", () => {
     const key = (await uploadRow(id))?.blobKey ?? "";
     expect(await blobStore()?.get(key)).not.toBeNull();
     expect(await deleteAccountAskUploads("user_b")).toBeGreaterThan(0);
+    expect(await blobStore()?.get(key)).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Code-review fixes: real-server body deadlines and upload pace, slots,
+// storage failures, the S3 driver, lenient settings, races, account deletion
+// ---------------------------------------------------------------------------
+
+describe("ask uploads under @hono/node-server", () => {
+  let port = 0;
+  let close: () => Promise<void> = async () => undefined;
+
+  beforeAll(async () => {
+    const { serve } = await import("@hono/node-server");
+    await new Promise<void>((resolve) => {
+      const server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" }, () => resolve());
+      close = () => new Promise((done) => server.close(() => done()));
+      server.on("listening", () => {
+        port = (server.address() as AddressInfo).port;
+      });
+    });
+  });
+  afterAll(() => close());
+
+  interface Sent {
+    status?: number;
+    body?: string;
+    headers?: Record<string, unknown>;
+    error?: string;
+    ms: number;
+  }
+
+  /** Sends chunks with a gap between them; stops writing (without ending) after `stallAfter`. */
+  function send(
+    path: string,
+    headers: Record<string, string>,
+    chunks: Buffer[],
+    gapMs: number,
+    stallAfter = Number.POSITIVE_INFINITY,
+  ): Promise<Sent> {
+    const started = Date.now();
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (result: Omit<Sent, "ms">) => {
+        if (settled) return;
+        settled = true;
+        resolve({ ...result, ms: Date.now() - started });
+        req.destroy();
+      };
+      const req = httpRequest({ host: "127.0.0.1", port, path, method: "POST", headers }, (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk) => {
+          body += chunk;
+        });
+        res.on("end", () => done({ status: res.statusCode, body, headers: res.headers }));
+        res.on("error", (error) => done({ error: error.message }));
+      });
+      req.on("error", (error: NodeJS.ErrnoException) =>
+        done({ error: error.code ?? error.message }),
+      );
+      let index = 0;
+      const next = () => {
+        if (settled) return;
+        if (index >= chunks.length || index >= stallAfter) {
+          if (index >= chunks.length) req.end();
+          return;
+        }
+        req.write(chunks[index]);
+        index += 1;
+        setTimeout(next, gapMs);
+      };
+      next();
+    });
+  }
+
+  const chunksOf = (bytes: Buffer, count: number) =>
+    Array.from({ length: count }, (_, i) =>
+      bytes.subarray(
+        Math.floor((i * bytes.length) / count),
+        Math.floor(((i + 1) * bytes.length) / count),
+      ),
+    );
+
+  it("cuts off a trickled body to any other route at the 5-minute deadline, as before", async () => {
+    const { BODY_DEADLINE } = await import("../lib/node-request");
+    BODY_DEADLINE.ms = 300;
+    try {
+      const trickle = await send(
+        "/api/agent/interactions",
+        {
+          authorization: `Bearer ${FULL}`,
+          "content-type": "application/json",
+          "content-length": "1000",
+        },
+        Array.from({ length: 40 }, () => Buffer.from(" ")),
+        50,
+      );
+      expect(trickle.status).toBe(408);
+      expect(trickle.ms).toBeGreaterThanOrEqual(250);
+      expect(trickle.ms).toBeLessThan(1_500);
+    } finally {
+      BODY_DEADLINE.ms = 300_000;
+    }
+  });
+
+  it("lets an upload that has started streaming run past that deadline under its own pace rules", async () => {
+    const { BODY_DEADLINE } = await import("../lib/node-request");
+    BODY_DEADLINE.ms = 300;
+    try {
+      const bytes = Buffer.alloc(256 * 1024, 7);
+      const created = (await (await startUpload(FULL, "slow.bin", bytes)).json()) as {
+        upload: { id: string };
+      };
+      const slow = await send(
+        `/api/agent/uploads/${created.upload.id}/content`,
+        { authorization: `Bearer ${FULL}`, "content-length": String(bytes.length) },
+        chunksOf(bytes, 16),
+        60,
+      );
+      expect(slow.ms).toBeGreaterThan(600);
+      expect(slow.status).toBe(200);
+      expect(JSON.parse(slow.body ?? "{}")).toMatchObject({ upload: { status: "ready" } });
+    } finally {
+      BODY_DEADLINE.ms = 300_000;
+    }
+  });
+
+  it("cuts off a stalled upload, releases its claim and slot, and keeps no partial file", async () => {
+    const { UPLOAD_PACE, acquireUploadSlot } = await import("../lib/asks");
+    const saved = { ...UPLOAD_PACE };
+    Object.assign(UPLOAD_PACE, { idleMs: 200, checkEveryMs: 20 });
+    try {
+      const bytes = Buffer.alloc(64 * 1024, 3);
+      const created = (await (await startUpload(FULL, "stall.bin", bytes)).json()) as {
+        upload: { id: string };
+      };
+      const path = `/api/agent/uploads/${created.upload.id}/content`;
+      const headers = { authorization: `Bearer ${FULL}`, "content-length": String(bytes.length) };
+      const stalled = await send(path, headers, chunksOf(bytes, 4), 10, 2);
+      expect(stalled.status === 408 || stalled.error !== undefined).toBe(true);
+      expect(stalled.ms).toBeLessThan(1_500);
+      await vi.waitFor(async () =>
+        expect((await uploadRow(created.upload.id))?.status).toBe("pending"),
+      );
+      const row = await uploadRow(created.upload.id);
+      expect(existsSync(join(ATTACHMENTS_DIR, `${row?.blobKey}.part`))).toBe(false);
+      // All three of the account's slots are free again.
+      const held = [1, 2, 3].map(() => acquireUploadSlot("user_a", null));
+      expect(held.every((slot) => slot.ok)).toBe(true);
+      for (const slot of held) if (slot.ok) slot.release();
+      const again = await send(path, headers, [bytes], 0);
+      expect(again.status).toBe(200);
+    } finally {
+      Object.assign(UPLOAD_PACE, saved);
+    }
+  });
+
+  it("answers 503 storage_unavailable with Retry-After when storage fails mid-upload", async () => {
+    const { setBlobStoreForTests, blobStore } = await import("../lib/blob-store");
+    const real = blobStore();
+    if (!real) throw new Error("disk store expected");
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    setBlobStoreForTests({
+      async put(_key, body) {
+        await new Promise((resolve) => body.once("data", resolve));
+        throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+      },
+      get: (key, range) => real.get(key, range),
+      delete: (key) => real.delete(key),
+    });
+    try {
+      const bytes = Buffer.alloc(512 * 1024, 5);
+      const created = (await (await startUpload(FULL, "flaky.bin", bytes)).json()) as {
+        upload: { id: string };
+      };
+      const failed = await send(
+        `/api/agent/uploads/${created.upload.id}/content`,
+        { authorization: `Bearer ${FULL}`, "content-length": String(bytes.length) },
+        chunksOf(bytes, 32),
+        5,
+      );
+      expect(failed.status).toBe(503);
+      expect(failed.headers?.["retry-after"]).toBe("5");
+      expect(JSON.parse(failed.body ?? "{}")).toMatchObject({ code: "storage_unavailable" });
+      expect((await uploadRow(created.upload.id))?.status).toBe("pending");
+    } finally {
+      setBlobStoreForTests(undefined);
+      errors.mockRestore();
+    }
+  });
+});
+
+describe("ask upload limits on the route", () => {
+  it("holds 3 content uploads per account and 8 per server, and frees them on every exit", async () => {
+    const { acquireUploadSlot } = await import("../lib/asks");
+    const bytes = Buffer.from("slot bytes");
+    const created = (await (await startUpload(FULL, "slot.txt", bytes)).json()) as {
+      upload: { id: string };
+    };
+    const mine = [1, 2, 3].map(() => acquireUploadSlot("user_a", null));
+    const busy = await sendContent(FULL, created.upload.id, bytes);
+    expect(busy.status).toBe(429);
+    expect(busy.headers.get("retry-after")).toBe("5");
+    expect(await busy.json()).toMatchObject({ code: "uploads_busy" });
+    for (const slot of mine) if (slot.ok) slot.release();
+
+    const server = Array.from({ length: 8 }, (_, i) => acquireUploadSlot(`user_slot_${i}`, null));
+    expect((await sendContent(FULL, created.upload.id, bytes)).status).toBe(503);
+    for (const slot of server) if (slot.ok) slot.release();
+
+    // A failed request frees its slot too.
+    expect((await sendContent(FULL, created.upload.id, Buffer.from("slot bytez"))).status).toBe(
+      400,
+    );
+    const after = [1, 2, 3].map(() => acquireUploadSlot("user_a", null));
+    expect(after.every((slot) => slot.ok)).toBe(true);
+    for (const slot of after) if (slot.ok) slot.release();
+    expect((await sendContent(FULL, created.upload.id, bytes)).status).toBe(200);
+  });
+
+  it("accepts a chunked body only when allowed, capped at the declared size", async () => {
+    const { env } = await import("../env");
+    const bytes = Buffer.from("chunked upload bytes");
+    const stream = (data: Buffer) =>
+      Readable.toWeb(Readable.from([data])) as unknown as ReadableStream;
+    const chunked = (id: string, data: Buffer) =>
+      app.request(`/api/agent/uploads/${id}/content`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${FULL}` },
+        body: stream(data),
+        duplex: "half",
+      } as RequestInit);
+    const created = (await (await startUpload(FULL, "chunked.txt", bytes)).json()) as {
+      upload: { id: string };
+    };
+    expect((await chunked(created.upload.id, bytes)).status).toBe(411);
+    env.ATTACHMENTS_ALLOW_CHUNKED = true;
+    try {
+      const longer = await chunked(created.upload.id, Buffer.concat([bytes, Buffer.from("extra")]));
+      expect(longer.status).toBe(400);
+      expect(await longer.json()).toMatchObject({ code: "size_mismatch" });
+      expect((await chunked(created.upload.id, bytes)).status).toBe(200);
+    } finally {
+      env.ATTACHMENTS_ALLOW_CHUNKED = false;
+    }
+  });
+
+  it("never attaches an upload the sweep deletes while the ask is being created", async () => {
+    const { sweepAskUploads } = await import("../lib/asks");
+    const make = async (name: string) => {
+      const id = await uploadFile(FULL, name, Buffer.from(`race bytes ${name}`));
+      await db
+        .update(schema.askUpload)
+        .set({ createdAt: new Date(Date.now() - 25 * 3_600_000) })
+        .where(eq(schema.askUpload.id, id));
+      return id;
+    };
+    const swept = await make("swept.txt");
+    // The hourly sweep runs while the create waits on its allowance check.
+    allowanceHook.run = async () => {
+      await sweepAskUploads();
+    };
+    const lost = await call("POST", "/api/agent/asks", FULL, {
+      title: "Race?",
+      prompt: "P",
+      attachments: [{ uploadId: swept }],
+    });
+    expect(lost.status).toBe(410);
+    expect(await lost.json()).toMatchObject({ code: "upload_expired" });
+    expect(
+      await db.select().from(schema.askAttachment).where(eq(schema.askAttachment.uploadId, swept)),
+    ).toEqual([]);
+
+    // Attached first, the same upload survives the sweep with its bytes.
+    const kept = await make("kept.txt");
+    expect(
+      (
+        await call("POST", "/api/agent/asks", FULL, {
+          title: "Race?",
+          prompt: "P",
+          attachments: [{ uploadId: kept }],
+        })
+      ).status,
+    ).toBe(201);
+    await sweepAskUploads();
+    const row = await uploadRow(kept);
+    expect(row?.status).toBe("ready");
+    expect(existsSync(join(ATTACHMENTS_DIR, row?.blobKey ?? "x"))).toBe(true);
+  });
+});
+
+describe("S3 blob driver through a fake client", () => {
+  type Command = { constructor: { name: string }; input: Record<string, unknown> };
+
+  async function fake(respond: (command: Command, body: Buffer | null) => unknown) {
+    const commands: Array<{ name: string; input: Record<string, unknown> }> = [];
+    const { createS3BlobStore } = await import("../lib/blob-store");
+    const store = createS3BlobStore(
+      { bucket: "bucket", region: "us-east-1", accessKeyId: "id", secretAccessKey: "secret" },
+      {
+        send: (async (command: Command, options?: { abortSignal?: AbortSignal }) => {
+          commands.push({ name: command.constructor.name, input: command.input });
+          let body: Buffer | null = null;
+          if (command.input.Body instanceof Readable) {
+            // Like the SDK: it reads the body and waits for its end, ignoring the
+            // body's own errors; only the abort signal ends the request early.
+            const stream = command.input.Body as Readable;
+            const parts: Buffer[] = [];
+            await new Promise<void>((resolve, reject) => {
+              stream.on("data", (part: Buffer) => parts.push(part));
+              stream.on("end", () => resolve());
+              stream.on("error", () => undefined);
+              options?.abortSignal?.addEventListener("abort", () => reject(new Error("aborted")));
+            });
+            body = Buffer.concat(parts);
+          }
+          return respond(command, body);
+        }) as never,
+      },
+    );
+    return { store, commands };
+  }
+
+  it("puts one object with its checksum, aborts on a mismatch, reads ranges and deletes", async () => {
+    const bytes = Buffer.from("0123456789");
+    const { store, commands } = await fake((command, body) => {
+      if (command.constructor.name === "GetObjectCommand") {
+        return {
+          Body: Readable.from([Buffer.from("2345")]),
+          ContentRange: "bytes 2-5/10",
+          ContentLength: 4,
+        };
+      }
+      return { received: body?.length };
+    });
+    await store.put("asks/user_s3/upl_s3ok", Readable.from([bytes]), {
+      size: 10,
+      sha256: sha256(bytes),
+    });
+    expect(commands[0]).toMatchObject({
+      name: "PutObjectCommand",
+      input: {
+        Bucket: "bucket",
+        Key: "asks/user_s3/upl_s3ok",
+        ContentLength: 10,
+        ContentType: "application/octet-stream",
+        ChecksumSHA256: Buffer.from(sha256(bytes), "hex").toString("base64"),
+      },
+    });
+    await expect(
+      store.put("asks/user_s3/upl_s3bad", Readable.from([bytes]), {
+        size: 10,
+        sha256: "0".repeat(64),
+      }),
+    ).rejects.toMatchObject({ reason: "checksum_mismatch" });
+    const got = await store.get("asks/user_s3/upl_s3ok", { start: 2, end: 5 });
+    expect(commands.at(-1)).toMatchObject({
+      name: "GetObjectCommand",
+      input: { Range: "bytes=2-5" },
+    });
+    expect(got?.size).toBe(10);
+    expect(Buffer.concat((await got?.body.toArray()) ?? []).toString()).toBe("2345");
+    await store.delete("asks/user_s3/upl_s3ok");
+    expect(commands.at(-1)).toMatchObject({
+      name: "DeleteObjectCommand",
+      input: { Key: "asks/user_s3/upl_s3ok" },
+    });
+  });
+
+  it("reads a missing key as missing and a refused one as a typed error", async () => {
+    const { NoSuchKey, S3ServiceException } = await import("@aws-sdk/client-s3");
+    const { BlobAccessDeniedError } = await import("../lib/blob-store");
+    const missing = await fake(() => {
+      throw new NoSuchKey({
+        message: "The specified key does not exist.",
+        $metadata: { httpStatusCode: 404 },
+      });
+    });
+    expect(await missing.store.get("asks/user_s3/upl_gone")).toBeNull();
+    const denied = await fake(() => {
+      throw new S3ServiceException({
+        name: "AccessDenied",
+        $fault: "client",
+        $metadata: { httpStatusCode: 403 },
+        message: "Access Denied",
+      });
+    });
+    await expect(denied.store.get("asks/user_s3/upl_gone")).rejects.toBeInstanceOf(
+      BlobAccessDeniedError,
+    );
+    const broken = await fake(() => {
+      throw new S3ServiceException({
+        name: "InternalError",
+        $fault: "server",
+        $metadata: { httpStatusCode: 500 },
+        message: "We encountered an internal error.",
+      });
+    });
+    await expect(broken.store.get("asks/user_s3/upl_gone")).rejects.toMatchObject({
+      name: "InternalError",
+    });
+  });
+});
+
+describe("startup with attachment settings", () => {
+  it("never stops the server over a wrong or missing ATTACHMENTS_* value", async () => {
+    const saved = { ...process.env };
+    const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      throw new Error(`process.exit(${code})`);
+    }) as never);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const cases: Array<[Record<string, string>, string, RegExp | null]> = [
+      [{ ATTACHMENTS_DRIVER: "S3x" }, "off", /must be disk, s3 or off/],
+      [{ ATTACHMENTS_DRIVER: "disk" }, "off", /disk is not allowed in production/],
+      [
+        { ATTACHMENTS_DRIVER: "s3", ATTACHMENTS_BUCKET: "b" },
+        "off",
+        /needs ATTACHMENTS_ACCESS_KEY_ID/,
+      ],
+      [
+        {
+          ATTACHMENTS_DRIVER: "s3",
+          ATTACHMENTS_BUCKET: "b",
+          ATTACHMENTS_ACCESS_KEY_ID: "k",
+          ATTACHMENTS_SECRET_ACCESS_KEY: " ",
+        },
+        "off",
+        /SECRET_ACCESS_KEY/,
+      ],
+      [
+        {
+          ATTACHMENTS_DRIVER: "S3",
+          ATTACHMENTS_BUCKET: "b",
+          ATTACHMENTS_ACCESS_KEY_ID: "k",
+          ATTACHMENTS_SECRET_ACCESS_KEY: "s",
+        },
+        "s3",
+        null,
+      ],
+      [{}, "off", null],
+    ];
+    try {
+      for (const [index, [settings, driver, problem]] of cases.entries()) {
+        for (const key of Object.keys(process.env))
+          if (key.startsWith("ATTACHMENTS_")) delete process.env[key];
+        Object.assign(process.env, {
+          NODE_ENV: "production",
+          BETTER_AUTH_SECRET: "x".repeat(32),
+          APP_URL: "https://hark.example",
+          ...settings,
+        });
+        const path = `../env?startup=${index}`;
+        const fresh = (await import(/* @vite-ignore */ path)) as typeof import("../env");
+        expect(fresh.env.ATTACHMENTS_DRIVER).toBe(driver);
+        if (problem) expect(fresh.attachmentsProblem).toMatch(problem);
+        else expect(fresh.attachmentsProblem).toBeNull();
+        errors.mockClear();
+        fresh.assertRuntimeEnv();
+        if (problem)
+          expect(
+            errors.mock.calls.some((call) => /Ask attachments are OFF/.test(String(call[0]))),
+          ).toBe(true);
+      }
+      expect(exit).not.toHaveBeenCalled();
+    } finally {
+      process.env = saved;
+      exit.mockRestore();
+      errors.mockRestore();
+      warnings.mockRestore();
+    }
+  });
+});
+
+describe("account deletion", () => {
+  it("deletes the account's stored objects before its rows go", async () => {
+    const { beforeDeleteUser } = await vi.importActual<typeof import("../auth")>("../auth");
+    const { blobStore } = await import("../lib/blob-store");
+    const id = await uploadFile(FOREIGN, "goodbye.txt", Buffer.from("goodbye bytes"));
+    const key = (await uploadRow(id))?.blobKey ?? "";
+    expect(await blobStore()?.get(key)).not.toBeNull();
+    await beforeDeleteUser("user_b");
     expect(await blobStore()?.get(key)).toBeNull();
   });
 });

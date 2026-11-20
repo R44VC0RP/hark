@@ -692,6 +692,59 @@ describe("ask attachments and history", () => {
     }
   });
 
+  it("answers 404 when S3 has no object for a listed attachment, whether it says 404 or 403", async () => {
+    const path = await seedAsk("int_blob_s3", {
+      id: "upl_blob_s3",
+      kind: "image",
+      contentType: "image/png",
+      name: "s3.png",
+    });
+    const { NoSuchKey, S3ServiceException } = await import("@aws-sdk/client-s3");
+    const { createS3BlobStore, setBlobStoreForTests } = await import("../lib/blob-store");
+    const options = {
+      bucket: "b",
+      region: "us-east-1",
+      accessKeyId: "id",
+      secretAccessKey: "secret",
+    };
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      setBlobStoreForTests(
+        createS3BlobStore(options, {
+          send: (async () => {
+            throw new NoSuchKey({ message: "missing", $metadata: { httpStatusCode: 404 } });
+          }) as never,
+        }),
+      );
+      const missing = await get(path);
+      expect(missing.status).toBe(404);
+      expect(await missing.json()).toMatchObject({ code: "not_found" });
+
+      // Without s3:ListBucket, S3 answers 403 for a missing key.
+      setBlobStoreForTests(
+        createS3BlobStore(options, {
+          send: (async () => {
+            throw new S3ServiceException({
+              name: "AccessDenied",
+              $fault: "client",
+              $metadata: { httpStatusCode: 403 },
+              message: "Access Denied",
+            });
+          }) as never,
+        }),
+      );
+      const denied = await get(path);
+      expect(denied.status).toBe(404);
+      expect(await denied.json()).toMatchObject({ code: "not_found" });
+      expect(
+        errors.mock.calls.some((call) => /storage refused to read/.test(String(call[0]))),
+      ).toBe(true);
+    } finally {
+      setBlobStoreForTests(undefined);
+      errors.mockRestore();
+    }
+  });
+
   it("serves unknown types as downloads and says when an attachment expired", async () => {
     const file = await seedAsk("int_blob_file", {
       id: "upl_blob_file",

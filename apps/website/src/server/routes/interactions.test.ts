@@ -13,6 +13,8 @@ const billingState = vi.hoisted(() => ({
   accountPerMinute: 10_000,
   allowance: true,
   acceptPush: true,
+  /** Runs while a create awaits its allowance check: a window for races. */
+  beforeAllowance: undefined as undefined | (() => Promise<void>),
 }));
 
 vi.mock("../lib/billing", () => ({
@@ -29,7 +31,12 @@ vi.mock("../lib/billing", () => ({
     },
     usage: { notificationsRemaining: billingState.allowance ? 100 : 0 },
   }),
-  checkNotificationAllowance: async () => billingState.allowance,
+  checkNotificationAllowance: async () => {
+    const hook = billingState.beforeAllowance;
+    billingState.beforeAllowance = undefined;
+    await hook?.();
+    return billingState.allowance;
+  },
   trackNotification: async (_userId: string, eventId: string) => tracked.push(eventId),
   hasAutumn: () => false,
   clearBillingCache: () => undefined,
@@ -92,6 +99,7 @@ afterEach(() => {
   billingState.accountPerMinute = 10_000;
   billingState.allowance = true;
   billingState.acceptPush = true;
+  billingState.beforeAllowance = undefined;
   tracked.length = 0;
   liveActivityPushes.length = 0;
 });
@@ -1680,17 +1688,22 @@ describe("asks", () => {
 
   it("ranks Needs You: classic prompts and now asks, then soon, then later", async () => {
     const { eq } = await import("drizzle-orm");
+    // Rows created in the same millisecond have no defined order.
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
     await db
       .update(schema.interaction)
       .set({ status: "canceled" })
       .where(eq(schema.interaction.status, "pending"));
     const later = await newAsk({ title: "Later", prompt: "P", priority: "later" });
+    await tick();
     const soon = await newAsk({ title: "Soon", prompt: "P" });
+    await tick();
     const classic = (await (
       await createInteraction({ title: "Classic", prompt: "P", kind: "reply" })
     ).json()) as {
       interaction: { id: string };
     };
+    await tick();
     const now = await newAsk({ title: "Now", prompt: "P", priority: "now" });
     const listed = (await (await app.request("/api/interactions")).json()) as {
       interactions: Array<{ id: string }>;
@@ -1866,5 +1879,144 @@ describe("asks", () => {
     expect((await askFromAgent("int_sweep_ask_a")).message).toMatch(
       /^Nobody answered before it expired at /,
     );
+  });
+});
+
+describe("asks: races, guards and failures (code review)", () => {
+  it("refuses to replace an ask whose answer lands while the replacement is being created", async () => {
+    const first = await newAsk({ title: "Ship?", prompt: "Ready.", kind: "yes_no" });
+    // The person answers while the create waits on its allowance check,
+    // after the request was parsed and before its transaction.
+    billingState.beforeAllowance = async () => {
+      expect((await answerAsk(first.id, { action: "yes", note: "Go" })).status).toBe(200);
+    };
+    const replaced = await createAsk({
+      title: "Ship today?",
+      prompt: "Ready.",
+      kind: "yes_no",
+      replaces: first.id,
+    });
+    expect(replaced.status).toBe(409);
+    expect(await replaced.json()).toMatchObject({ code: "ask_answered" });
+    expect(await askFromAgent(first.id)).toMatchObject({
+      status: "yes",
+      answer: { type: "yes", label: "Yes", note: "Go" },
+      replacedById: null,
+    });
+    const { eq } = await import("drizzle-orm");
+    const children = await db
+      .select()
+      .from(schema.interaction)
+      .where(eq(schema.interaction.replacesId, first.id));
+    expect(children).toEqual([]);
+  });
+
+  it("never answers an ask through the webhook-token or Live Activity routes", async () => {
+    const { interactionDeviceResponseToken } = await import("./hooks");
+    const ask = await newAsk({
+      title: "Pick?",
+      prompt: "P",
+      options: [{ label: "A" }, { label: "B" }],
+    });
+    const viaToken = await app.request(`/api/interaction-responses/${ask.id}/respond`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        action: "approve",
+        deviceId: "dev_1",
+        responseToken: interactionDeviceResponseToken(ask.id, "dev_1"),
+      }),
+    });
+    expect(viaToken.status).toBe(404);
+    expect((await askFromAgent(ask.id)).status).toBe("pending");
+
+    // A Live Activity prompt whose row claims to be an ask (no route makes one).
+    const created = await createInteraction({
+      title: "Deploy",
+      prompt: "Ship?",
+      kind: "approval",
+      presentation: "live_activity",
+      expiresInSeconds: 600,
+    });
+    const body = (await created.json()) as { interaction: { id: string; actionDigest: string } };
+    const { eq } = await import("drizzle-orm");
+    await db
+      .update(schema.interaction)
+      .set({ format: "ask", kind: "choice" })
+      .where(eq(schema.interaction.id, body.interaction.id));
+    const [row] = await db
+      .select()
+      .from(schema.interaction)
+      .where(eq(schema.interaction.id, body.interaction.id));
+    const [delivery] = await db
+      .select()
+      .from(schema.liveActivityDelivery)
+      .innerJoin(
+        schema.liveActivity,
+        eq(schema.liveActivity.id, schema.liveActivityDelivery.activityId),
+      )
+      .where(eq(schema.liveActivity.interactionId, body.interaction.id));
+    const deliveryRow = delivery?.live_activity_delivery;
+    const credential = createLiveActivityInteractionCredential({
+      interactionId: body.interaction.id,
+      deliveryId: deliveryRow?.id ?? "",
+      deviceId: deliveryRow?.deviceId ?? "",
+      actionDigest: body.interaction.actionDigest,
+      expiresAt: row?.expiresAt ?? new Date(0),
+    });
+    const viaActivity = await app.request(
+      `/api/live-activity-interactions/${body.interaction.id}/respond`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "approve",
+          credential,
+          deliveryId: deliveryRow?.id,
+          deviceId: deliveryRow?.deviceId,
+        }),
+      },
+    );
+    expect(viaActivity.status).toBe(404);
+    const [after] = await db
+      .select()
+      .from(schema.interaction)
+      .where(eq(schema.interaction.id, body.interaction.id));
+    expect(after?.status).toBe("pending");
+  });
+
+  it("ends a grant's event streams instead of throwing when a database read fails", async () => {
+    const asks = await import("../lib/asks");
+    const closed: string[] = [];
+    const unregisterOwn = asks.registerAskStream(() => closed.push("own"), {
+      tokenId: "tok_full",
+      userId: "user_1",
+    });
+    const unregisterOther = asks.registerAskStream(() => closed.push("other"), {
+      tokenId: "tok_other",
+      userId: "user_1",
+    });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const select = vi.spyOn(db, "select").mockImplementation(() => {
+      throw new Error("SQLITE_BUSY: database is locked");
+    });
+    try {
+      expect(asks.askEventsAfter("tok_full", { closedAt: 0, id: "" }, {}, 10)).toEqual([]);
+      expect(closed).toEqual(["own"]);
+      // Not "revoked": that would end the client's watch for good.
+      expect(asks.grantIsActive("tok_other")).toBe(true);
+      expect(closed).toEqual(["own", "other"]);
+      // Logged once for both failures (at most once a minute).
+      expect(
+        errors.mock.calls.filter((call) => String(call[0]).startsWith("ask.closed:")),
+      ).toHaveLength(1);
+    } finally {
+      select.mockRestore();
+      errors.mockRestore();
+      unregisterOwn();
+      unregisterOther();
+    }
+    expect(asks.countAskStreams({ tokenId: "tok_full", userId: "user_1" }).grant).toBe(0);
+    expect(asks.grantIsActive("tok_full")).toBe(true);
   });
 });

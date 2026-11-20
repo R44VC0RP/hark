@@ -180,18 +180,22 @@ const server = serve(
  * WAL data only lands in the main database file on a clean close. Without this,
  * `hark.sqlite` stays stale and any file-level backup of it is effectively empty.
  */
+/** When shutdown stops waiting for open requests: before Docker's 10-s stop timeout, leaving the checkpoint time. */
+const SHUTDOWN_HARD_CLOSE_MS = 7_000;
 let shuttingDown = false;
 function shutdown(signal: NodeJS.Signals): void {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log(`Received ${signal}, checkpointing SQLite and shutting down.`);
-  // Event streams never end on their own: send each its final frame (clients
-  // reconnect to the next process), then drop what is left after 2 s so the
-  // checkpoint below runs well inside Docker's 10-s stop timeout.
+  // Event streams never end on their own: send each its final frame now
+  // (clients reconnect to the next process). server.close() lets the other
+  // requests in flight finish; whatever is still open at 7 s (long-polls, an
+  // MCP ask still waiting) is cut, so the WAL checkpoint below runs before
+  // Docker's SIGKILL at 10 s (code review P2-8).
   closeAskStreams();
   setTimeout(() => {
     (server as { closeAllConnections?: () => void }).closeAllConnections?.();
-  }, 2_000).unref();
+  }, SHUTDOWN_HARD_CLOSE_MS).unref();
   server.close(() => {
     try {
       sqlite.pragma("wal_checkpoint(TRUNCATE)");

@@ -61,10 +61,17 @@ export const ASK_QUOTAS = {
   concurrentPerServer: 8,
   /** Content uploads from one client IP at once (when TRUSTED_CLIENT_IP_HEADER is set). */
   concurrentPerClientIp: 3,
-  /** Open ask.closed event streams. */
+  /**
+   * Open ask.closed event streams. Each holds a stateless MCP server and its
+   * SSE response for up to an hour: about 190 KB of heap and 420 KB of RSS
+   * measured per stream (code review P2-4; 153 KB of heap for the server
+   * object alone). 400 streams cost about 165 MB of RSS, inside the share a
+   * 2 GiB t4g.small can give them next to Hark's own ~200-300 MB, the
+   * other containers and the OS. Four accounts are needed to fill it.
+   */
   streamsPerGrant: 50,
-  streamsPerAccount: 200,
-  streamsPerServer: 2_000,
+  streamsPerAccount: 100,
+  streamsPerServer: 400,
 } as const;
 
 /**
@@ -531,8 +538,64 @@ export function formatAskCursor(cursor: AskCursor): string {
   return `ac1:${cursor.closedAt}:${cursor.id}`;
 }
 
-/** This token's closes strictly after `after`, ordered by (closed_at, id). */
+const STREAM_FAILURE_LOG_MS = 60_000;
+let lastStreamFailureLog = 0;
+let unreportedStreamFailures = 0;
+
+/**
+ * A database read an event stream depends on failed (SQLITE_BUSY past the
+ * busy timeout, an I/O error): end this grant's streams with the final
+ * result, so their clients reconnect from their saved cursor and lose
+ * nothing, and log it, at most once a minute (spec review P2-2). The stream
+ * code runs outside any request handler, so a throw here would be an
+ * unhandled rejection and stop the whole server.
+ */
+function streamReadFailed(tokenId: string, error: unknown): void {
+  const now = Date.now();
+  if (now - lastStreamFailureLog >= STREAM_FAILURE_LOG_MS) {
+    const more = unreportedStreamFailures
+      ? ` (+${unreportedStreamFailures} since the last report)`
+      : "";
+    console.error(
+      `ask.closed: a database read failed; ending this grant's event streams${more}`,
+      error,
+    );
+    lastStreamFailureLog = now;
+    unreportedStreamFailures = 0;
+  } else {
+    unreportedStreamFailures += 1;
+  }
+  for (const stream of [...streams]) {
+    if (stream.owner?.tokenId !== tokenId) continue;
+    streams.delete(stream);
+    try {
+      stream.close();
+    } catch (closeError) {
+      console.error("Failed to close an ask event stream", closeError);
+    }
+  }
+}
+
+/**
+ * This token's closes strictly after `after`, ordered by (closed_at, id).
+ * Never throws: on a database error it ends the grant's streams (see
+ * streamReadFailed) and returns nothing.
+ */
 export function askEventsAfter(
+  tokenId: string,
+  after: AskCursor,
+  filter: { askId?: string; sessionId?: string },
+  limit: number,
+): InteractionRow[] {
+  try {
+    return queryAskEventsAfter(tokenId, after, filter, limit);
+  } catch (error) {
+    streamReadFailed(tokenId, error);
+    return [];
+  }
+}
+
+function queryAskEventsAfter(
   tokenId: string,
   after: AskCursor,
   filter: { askId?: string; sessionId?: string },
@@ -620,14 +683,24 @@ export function askForToken(tokenId: string, askId: string): InteractionRow | nu
   );
 }
 
-/** The api_token row exists, isn't revoked and hasn't expired. */
+/**
+ * The api_token row exists, isn't revoked and hasn't expired. Never throws:
+ * on a database error it ends the grant's streams (see streamReadFailed) and
+ * answers true, because false would tell the client its access was revoked,
+ * which ends its watch for good.
+ */
 export function grantIsActive(tokenId: string): boolean {
-  const token = db
-    .select({ revokedAt: apiToken.revokedAt, expiresAt: apiToken.expiresAt })
-    .from(apiToken)
-    .where(eq(apiToken.id, tokenId))
-    .get();
-  return Boolean(token && !token.revokedAt && (!token.expiresAt || token.expiresAt > new Date()));
+  try {
+    const token = db
+      .select({ revokedAt: apiToken.revokedAt, expiresAt: apiToken.expiresAt })
+      .from(apiToken)
+      .where(eq(apiToken.id, tokenId))
+      .get();
+    return Boolean(token && !token.revokedAt && (!token.expiresAt || token.expiresAt > new Date()));
+  } catch (error) {
+    streamReadFailed(tokenId, error);
+    return true;
+  }
 }
 
 interface AskStream {

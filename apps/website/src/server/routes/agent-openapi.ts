@@ -889,7 +889,7 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
       status: 201,
       response: object({ upload: ref("Upload"), needsContent: bool }),
       description:
-        "Also accepts an upload token (`Bearer hark_upl_…`). A ready upload with the same SHA-256 and size from the last 7 days is reused (`needsContent: false`). 429 `quota_exceeded` (`limit`: storage or daily), 409 `token_limit`, 413 `file_too_large`.",
+        "Also accepts an upload token (`Bearer hark_upl_…`). An earlier upload is reused (`needsContent: false`, `reused: true`) only when the same token sends the same file name, SHA-256 and size, and that upload is ready and either attached to an ask or less than 23 hours old. 429 `quota_exceeded` (`limit`: storage or daily), 409 `token_limit`, 413 `file_too_large`.",
     },
   },
   "/uploads/{id}/content": {
@@ -904,7 +904,7 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
       },
       response: wrap("upload", ref("Upload")),
       description:
-        "Only the credential that started the upload. 400 `size_mismatch` / `checksum_mismatch`, 409 `upload_not_pending`, 411 `length_required`, 429/503 `uploads_busy` (Retry-After).",
+        "Only the credential that started the upload. 400 `size_mismatch` / `checksum_mismatch`, 408 `upload_too_slow` (stalled 30 s, under 64 KiB/s after the first minute, or over 15 minutes), 409 `upload_in_progress` (another request is sending it; start a new upload) or `upload_not_pending`, 411 `length_required`, 429/503 `uploads_busy` (Retry-After), 503 `storage_unavailable` (Hark couldn't store it; upload it again after Retry-After).",
     },
   },
   "/activities": {

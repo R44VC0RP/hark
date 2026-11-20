@@ -1858,7 +1858,7 @@ export interface UploadTokenResponse {
   maxFiles: number;
   maxBytes: number;
   maxFileBytes: number;
-  /** Exactly what to run, with the files appended. HARK_API_URL is included when this server isn't https://hark.fyi. */
+  /** Exactly what to run, with the files appended. Always starts with HARK_API_URL=<this server's origin>. */
   command: string;
 }
 

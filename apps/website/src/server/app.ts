@@ -5,6 +5,7 @@ import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import { auth } from "./auth";
 import { env } from "./env";
+import { armBodyDeadline } from "./lib/node-request";
 import { reportServerError } from "./lib/ops";
 import { canonicalOrigin, isLegacyRequest } from "./lib/origins";
 import { INTERNAL_AGENT_TOKEN } from "./middleware";
@@ -186,6 +187,9 @@ async function uploadContentLimit(c: Context, next: Next): Promise<Response | un
   return undefined;
 }
 app.use("*", (c, next) => {
+  // Node's own requestTimeout is 16 minutes for uploads (index.ts); every
+  // request gets the previous 5-minute receive deadline back here.
+  armBodyDeadline(c);
   if (c.req.path === MCP_PATH) return mcpBodyLimit(c, next);
   if (c.req.method === "POST" && UPLOAD_CONTENT_PATH.test(c.req.path)) {
     return uploadContentLimit(c, next);

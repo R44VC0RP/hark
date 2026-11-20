@@ -593,14 +593,9 @@ export class HarkStack extends cdk.Stack {
         resources: [attachmentsBucket.arnForObjects("asks/*")],
       }),
     );
-    // With ListBucket a missing key reads as 404 NoSuchKey rather than 403.
-    attachmentsUser.addToPolicy(
-      new iam.PolicyStatement({
-        actions: ["s3:ListBucket"],
-        resources: [attachmentsBucket.bucketArn],
-        conditions: { StringLike: { "s3:prefix": ["asks/*"] } },
-      }),
-    );
+    // No s3:ListBucket: without it S3 answers 403 for a missing key, and the
+    // server, which knows from its database that the object should exist,
+    // serves that as 404 (code review P2-6). The user can't list key names.
     attachmentsBucket.addToResourcePolicy(
       new iam.PolicyStatement({
         sid: "AttachmentsUserOnlyThroughTheVpcEndpoint",
