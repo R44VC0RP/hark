@@ -186,9 +186,11 @@ jq -en --arg body "$UNTRUSTED_BODY" '
 
 ## Ask the User
 
-For a quick approval, yes/no or short reply that you wait for, use `notify ask` (MCP `ask`).
-For choices between options, files or a longer explanation, or whenever you shouldn't block, send
-an ask instead (next section).
+`notify ask` (MCP `ask`) blocks you until the answer comes (up to 10 minutes per call). Use it only
+when you need a quick approval, yes/no or short reply within minutes and can't continue without it.
+If the user may answer later (they said they're away, or you will end your turn), or for choices,
+files, a longer explanation or Yes/No buttons with your own labels, send an ask instead (next
+section). Custom button labels on `notify ask` need `--live-activity`.
 
 Pass exactly one response type:
 

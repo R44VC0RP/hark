@@ -183,7 +183,7 @@ export const MCP_TOOLS: McpToolSpec[] = [
     openWorld: true,
     idempotency: true,
     custom: "ask",
-    guidance: `Sends an approval, yes/no, or reply prompt to the user's phone and waits up to \`timeoutSeconds\` (default ${ASK_DEFAULT_TIMEOUT_SECONDS}, max ${ASK_MAX_TIMEOUT_SECONDS}) for their answer. If it times out, keep waiting with \`interactions_wait\` using the returned ID. Only a person can answer; you cannot answer for them. For choices, Markdown, attachments, or when you shouldn't block, use asks_create. ${URL_GUIDANCE}`,
+    guidance: `Sends an approval, yes/no, or reply prompt to the user's phone and waits up to \`timeoutSeconds\` (default ${ASK_DEFAULT_TIMEOUT_SECONDS}, max ${ASK_MAX_TIMEOUT_SECONDS}) for their answer. If it times out, keep waiting with \`interactions_wait\` using the returned ID. Only a person can answer; you cannot answer for them. It blocks you: use it only when you need the answer within a few minutes and can't continue without it. If the user may answer later (they said they're away, or you will end your turn), or for choices, Markdown, attachments or Yes/No buttons with your own labels, use asks_create. primaryLabel and secondaryLabel work here only with presentation: live_activity. ${URL_GUIDANCE}`,
   },
   {
     name: "asks_create",

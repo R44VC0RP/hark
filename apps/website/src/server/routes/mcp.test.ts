@@ -757,7 +757,7 @@ describe("MCP asks and the ask.closed event", () => {
       "harkctl 0.9 or newer must already be installed",
     );
     expect(byName.get("ask")?.description).toContain(
-      "For choices, Markdown, attachments, or when you shouldn't block, use asks_create.",
+      "If the user may answer later (they said they're away, or you will end your turn), or for choices, Markdown, attachments or Yes/No buttons with your own labels, use asks_create.",
     );
     // Uploads are harkctl's: no tool for them.
     expect(tools.MCP_EXCLUDED_OPERATIONS["POST /uploads"]).toContain("harkctl");
