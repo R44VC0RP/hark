@@ -302,9 +302,12 @@ export default function InboxScreen() {
         // arrived while away took the place of the row under the finger
         // (AR1-03, orchestrator ruling 3).
         const arrived = Date.now() + LIST_CHANGE_MS;
-        shownIds(shownRequests(next.pending, currentSettledRequests(), currentHandledIds(), null))
-          .filter((id, index) => was[index] !== id)
-          .forEach((id) => arrivedAt.current.set(id, arrived));
+        const placed = shownIds(
+          shownRequests(next.pending, currentSettledRequests(), currentHandledIds(), null),
+        );
+        for (const [index, id] of placed.entries()) {
+          if (was[index] !== id) arrivedAt.current.set(id, arrived);
+        }
       }
     } else if (before.summary && visible) {
       // In sight, a request that left the open list (answered on another
