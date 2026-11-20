@@ -321,9 +321,10 @@ Uploads not attached to an ask are deleted after a day. With harkctl alone,
 `harkctl ask create … --attach before.png --caption "Before"` uploads with your login.
 
 Add up to 5 `links` (`{ "title", "url" }`, http or https) for pull requests, artifacts and dashboards.
-OpenCode sends your session ID with every tool call and harkctl adds repo, branch, machine and
-directory when it uploads; without uploads, pass `context: { "repo", "branch", "model", "machine" }`
-when you know them.
+OpenCode sends your session ID with every tool call and harkctl adds the session title, model,
+repo, branch, machine and directory when it uploads. Without uploads, `harkctl ask context` prints
+the same `{ "context": { … } }` to pass as `context`; or pass `context: { "repo", "branch", "model",
+"machine" }` with what you know.
 
 ### Send It
 
@@ -401,6 +402,9 @@ Use the first that works:
    `asks_get` (or `asks_list`) before going on: an answer may be waiting.
 2. **`asks_wait`** `{ "id", "timeoutSeconds" }` (up to 600 seconds per call) while you have nothing else to
    do. It returns `timedOut: true` when there is no answer yet; the ask stays open on their phone.
+   Use it whenever you can't watch: no OpenCode, or `automation_create` is missing or fails (for
+   example "Event automations require experimental.mcp_events"). If the user asked you to carry on
+   once they answer, keep calling it until the ask closes; don't stop and ask them to tell you.
 3. **`asks_get`** `{ "id" }` later, for example when the user is back. `asks_list` shows your open asks and
    those closed in the last 7 days.
 

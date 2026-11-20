@@ -358,7 +358,7 @@ export const SESSION_WATCH_EXPIRES = "in 8 days";
 export const WATCHING_NOTE =
   "A Hark watch for this session is open: it will wake you when they answer. Don't create another.";
 export const NOT_WATCHING_NOTE =
-  "No Hark watch is open for this session. Look at automation_list: if a Hark ask.closed watch for this session is active, leave it; if it is paused, resume it with automation_resume (it replays what it missed); if there is none, create one with automation_create using trigger (add server: the name of this Hark server in your config, the prefix of this tool's name), action and expires below. A watch ends by itself 5 minutes after this session's last open ask closed.";
+  "No Hark watch is open for this session. Look at automation_list: if a Hark ask.closed watch for this session is active, leave it; if it is paused, resume it with automation_resume (it replays what it missed); if there is none, create one with automation_create using trigger (add server: the name of this Hark server in your config, the prefix of this tool's name), action and expires below. A watch ends by itself 5 minutes after this session's last open ask closed. If automation_create is missing or fails (event automations off), wait with asks_wait instead.";
 
 /** Session watches streaming in this process, by grant and session (for wake.opencode.watching). */
 const sessionStreams = new Map<string, number>();
