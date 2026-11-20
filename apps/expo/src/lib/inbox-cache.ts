@@ -3,9 +3,11 @@ import * as SecureStore from "expo-secure-store";
 import { useSyncExternalStore } from "react";
 import { ANSWER_LABELS } from "../components/inbox/format";
 import { ApiError, api } from "./api";
+import { actionOfStatus, answeredOptions, answerText, isAsk } from "./asks";
 import {
   DEVICE_ID_KEY,
   flushInteractionResponses,
+  type InteractionAnswer,
   leaveAnswerToQueue,
   onQueuedResponseDone,
   removeQueuedAnswer,
@@ -27,7 +29,19 @@ export interface CachedInteraction {
   projectName: string | null;
 }
 
-export type RequestAnswer = "approve" | "deny" | "yes" | "no" | "reply";
+/**
+ * The answers a request can get. Classic prompts take the first five; asks
+ * also take a choice, Ask for More Context and Dismiss (SPEC 2.6).
+ */
+export type RequestAnswer =
+  | "approve"
+  | "deny"
+  | "yes"
+  | "no"
+  | "reply"
+  | "choose"
+  | "more_context"
+  | "dismiss";
 
 /**
  * Why an answer waits in the retry queue: no response at all (no
@@ -39,15 +53,17 @@ export type QueueReason = "offline" | "slow";
  * Why a request the Inbox shows stopped waiting: answered here, answered
  * here without a connection (the answer waits in the retry queue), answered
  * on another device (with History's word for the answer, "Approved", when
- * the server gave it), past its expiry, withdrawn by whoever asked, or gone
- * for a reason the app could not learn.
+ * the server gave it), past its expiry, withdrawn by whoever asked (or, for
+ * an ask, replaced by a newer version), or gone for a reason the app could
+ * not learn. `text` is how an ask's row words its answer (the chosen
+ * label, a custom "Merge Now"); classic rows use History's words.
  */
 export type RequestOutcome =
-  | { kind: "answered"; answer: RequestAnswer }
-  | { kind: "queued"; answer: RequestAnswer; reason: QueueReason }
-  | { kind: "answeredElsewhere"; result: string }
+  | { kind: "answered"; answer: RequestAnswer; text?: string }
+  | { kind: "queued"; answer: RequestAnswer; reason: QueueReason; text?: string }
+  | { kind: "answeredElsewhere"; result: string; answer?: RequestAnswer }
   | { kind: "expired" }
-  | { kind: "withdrawn" }
+  | { kind: "withdrawn"; replaced?: { by: string | null } }
   | { kind: "gone" };
 
 /** A request that stopped waiting while on screen, still shown in place in the Inbox. */
@@ -56,13 +72,28 @@ export interface SettledRequest {
   outcome: RequestOutcome;
 }
 
+/** An answer given here, as its row words it. */
+interface GivenAnswer {
+  interaction: InboxInteractionDto;
+  answer: RequestAnswer;
+  text?: string;
+}
+
+/**
+ * An unsent answer in the ask sheet (SPEC 6.6): the typed note (or reply)
+ * and the options selected with it. Kept only while it has text, like a
+ * reply draft.
+ */
+export interface AskDraft {
+  note: string;
+  selected: string[];
+}
+
 const interactions = new Map<string, CachedInteraction>();
 /** Answers given here that wait in the retry queue, until it sends or drops them. */
-const queuedAnswers = new Map<
-  string,
-  { interaction: InboxInteractionDto; answer: RequestAnswer }
->();
+const queuedAnswers = new Map<string, GivenAnswer>();
 const drafts = new Map<string, string>();
+const askDrafts = new Map<string, AskDraft>();
 let handled: ReadonlySet<string> = new Set();
 let settled: ReadonlyMap<string, SettledRequest> = new Map();
 const listeners = new Set<() => void>();
@@ -86,18 +117,24 @@ export function cachedInteraction(id: string): CachedInteraction | null {
 /**
  * Called once a response was sent (or queued) for this request. The Inbox
  * keeps the row where it is and shows the answer in place of its buttons
- * until `clearSettledRequests()`.
+ * until `clearSettledRequests()`. `text` words an ask's answer (the
+ * chosen label); without it an ask's row says its default words.
  */
 export function markInteractionHandled(
   interaction: InboxInteractionDto,
   answer: RequestAnswer,
+  text: string | undefined = answerText(interaction, { action: answer }),
 ): void {
   const { id } = interaction;
   if (handled.has(id)) return;
   handled = new Set([...handled, id]);
-  settled = new Map([...settled, [id, { interaction, outcome: { kind: "answered", answer } }]]);
+  settled = new Map([
+    ...settled,
+    [id, { interaction, outcome: { kind: "answered", answer, ...(text ? { text } : {}) } }],
+  ]);
   interactions.delete(id);
   drafts.delete(id);
+  askDrafts.delete(id);
   notify();
 }
 
@@ -111,18 +148,25 @@ export function markInteractionQueued(
   interaction: InboxInteractionDto,
   answer: RequestAnswer,
   reason: QueueReason,
+  text: string | undefined = answerText(interaction, { action: answer }),
 ): void {
   const { id } = interaction;
   if (handled.has(id)) return;
   handled = new Set([...handled, id]);
   settled = new Map([
     ...settled,
-    [id, { interaction, outcome: { kind: "queued", answer, reason } }],
+    [id, { interaction, outcome: { kind: "queued", answer, reason, ...(text ? { text } : {}) } }],
   ]);
-  queuedAnswers.set(id, { interaction, answer });
+  queuedAnswers.set(id, { interaction, answer, ...(text ? { text } : {}) });
   interactions.delete(id);
   drafts.delete(id);
+  askDrafts.delete(id);
   notify();
+}
+
+/** An answer given here, settled as answered (sent, or delivered by the queue). */
+function answered({ interaction, answer, text }: GivenAnswer): SettledRequest {
+  return { interaction, outcome: { kind: "answered", answer, ...(text ? { text } : {}) } };
 }
 
 /** A row still on screen takes its real outcome (a queued answer resolved). */
@@ -138,10 +182,8 @@ function resettle(request: SettledRequest): void {
  * back; else the row says how it closed (answered here or on another
  * device, expired, withdrawn).
  */
-async function settleRefused(
-  interaction: InboxInteractionDto,
-  mayHaveArrived: RequestAnswer,
-): Promise<void> {
+async function settleRefused(given: GivenAnswer): Promise<void> {
+  const { interaction } = given;
   const open = await api.listPendingInteractions().then(
     (result) => result.interactions,
     () => null,
@@ -157,11 +199,13 @@ async function settleRefused(
   // An earlier attempt may have reached the server after all (one that
   // timed out, lost its response, or was out when the app was closed or
   // killed), and the queue's retry was then refused as already answered:
-  // a request that closed with exactly this answer got this answer.
+  // a request that closed with exactly this answer got this answer. An
+  // ask's outcome already says so (the server records the device).
   const ours =
+    !isAsk(interaction) &&
     closed.outcome.kind === "answeredElsewhere" &&
-    closed.outcome.result === ANSWER_LABELS[mayHaveArrived];
-  resettle(ours ? { interaction, outcome: { kind: "answered", answer: mayHaveArrived } } : closed);
+    closed.outcome.result === ANSWER_LABELS[given.answer];
+  resettle(ours ? answered(given) : closed);
 }
 
 /**
@@ -180,10 +224,7 @@ function lateAttemptArrived(id: string): void {
   const queued = queuedAnswers.get(id);
   if (!queued) return;
   queuedAnswers.delete(id);
-  resettle({
-    interaction: queued.interaction,
-    outcome: { kind: "answered", answer: queued.answer },
-  });
+  resettle(answered(queued));
 }
 
 onQueuedResponseDone((id, delivered) => {
@@ -192,10 +233,7 @@ onQueuedResponseDone((id, delivered) => {
   queuedAnswers.delete(id);
   if (delivered) {
     lateAttempts.delete(id);
-    resettle({
-      interaction: queued.interaction,
-      outcome: { kind: "answered", answer: queued.answer },
-    });
+    resettle(answered(queued));
     return;
   }
   // Refused (already answered, withdrawn, expired, changed). If the first
@@ -208,14 +246,7 @@ onQueuedResponseDone((id, delivered) => {
         new Promise<boolean>((resolve) => setTimeout(() => resolve(false), LATE_ATTEMPT_WAIT_MS)),
       ])
     : Promise.resolve(false);
-  void arrived.then((yes) =>
-    yes
-      ? resettle({
-          interaction: queued.interaction,
-          outcome: { kind: "answered", answer: queued.answer },
-        })
-      : settleRefused(queued.interaction, queued.answer),
-  );
+  void arrived.then((yes) => (yes ? resettle(answered(queued)) : settleRefused(queued)));
 });
 
 /**
@@ -231,13 +262,21 @@ onQueuedResponseDone((id, delivered) => {
 export async function showQueuedAnswers(open: readonly InboxInteractionDto[]): Promise<void> {
   const byId = new Map(open.map((item) => [item.id, item]));
   let found = false;
-  const orphans: { interaction: InboxInteractionDto; answer: RequestAnswer }[] = [];
+  const orphans: GivenAnswer[] = [];
   await visitQueuedAnswers((answers) => {
     const waiting = new Set(answers.map((item) => item.interactionId));
     for (const { interactionId, input } of answers) {
       const interaction = byId.get(interactionId);
       if (!interaction || handled.has(interactionId)) continue;
-      markInteractionQueued(interaction, input.action, "slow");
+      markInteractionQueued(
+        interaction,
+        input.action,
+        "slow",
+        answerText(interaction, {
+          action: input.action,
+          options: input.action === "choose" ? input.options : undefined,
+        }),
+      );
       found = true;
     }
     for (const [id, queued] of queuedAnswers) {
@@ -247,7 +286,7 @@ export async function showQueuedAnswers(open: readonly InboxInteractionDto[]): P
     }
   });
   if (found) void flushInteractionResponses();
-  for (const { interaction, answer } of orphans) void settleRefused(interaction, answer);
+  for (const orphan of orphans) void settleRefused(orphan);
 }
 
 /**
@@ -286,10 +325,36 @@ export function clearSettledRequests(): void {
 const EXPIRY_SLACK_MS = 60_000;
 
 /**
- * What happened to requests that left the server's open list: past their
- * expiry, answered (History's response feed has the answer, but not where
- * it was given), else withdrawn by whoever asked. Without the feed it
- * can't tell answered from withdrawn.
+ * What closed an ask, from the server's own record of it: which answer and
+ * on which device, withdrawn or replaced by a newer version, or expired
+ * (SPEC 6.1: "Updated" and "Withdrawn" are exact). Still open but no longer
+ * listed (past the list's limit) reads as gone, so the row stays in place.
+ */
+export function askOutcome(latest: InboxInteractionDto, deviceId: string | null): RequestOutcome {
+  const action = actionOfStatus(latest.status);
+  if (action) {
+    const text =
+      answerText(latest, { action, options: answeredOptions(latest.ask?.answer ?? null) }) ??
+      ANSWER_LABELS[action];
+    return deviceId !== null && latest.respondingDeviceId === deviceId
+      ? { kind: "answered", answer: action, text }
+      : { kind: "answeredElsewhere", result: text, answer: action };
+  }
+  if (latest.status === "expired") return { kind: "expired" };
+  if (latest.status === "canceled") {
+    return latest.ask?.cancelReason === "replaced"
+      ? { kind: "withdrawn", replaced: { by: latest.ask.replacedById } }
+      : { kind: "withdrawn" };
+  }
+  return { kind: "gone" };
+}
+
+/**
+ * What happened to requests that left the server's open list. Asks ask the
+ * server (`GET /api/interactions/:id`). Classic prompts: past their expiry,
+ * answered (History's response feed has the answer, but not where it was
+ * given), else withdrawn by whoever asked; without the feed it can't tell
+ * answered from withdrawn.
  */
 export async function outcomesOf(
   vanished: readonly InboxInteractionDto[],
@@ -297,14 +362,31 @@ export async function outcomesOf(
 ): Promise<SettledRequest[]> {
   const expired = (item: InboxInteractionDto) =>
     Date.parse(item.expiresAt) <= now + EXPIRY_SLACK_MS;
+  const asks = vanished.filter(isAsk);
+  const deviceId =
+    asks.length > 0 ? await SecureStore.getItemAsync(DEVICE_ID_KEY).catch(() => null) : null;
+  const askOutcomes = new Map(
+    await Promise.all(
+      asks.map(async (ask) => {
+        const outcome = await api.getInteraction(ask.id).then(
+          ({ interaction }) => askOutcome(interaction, deviceId),
+          (error: unknown): RequestOutcome | null =>
+            error instanceof ApiError && error.status === 404 ? { kind: "gone" } : null,
+        );
+        return [ask.id, outcome] as const;
+      }),
+    ),
+  );
   let answers: Map<string, string | null> | null = new Map();
-  if (vanished.some((item) => !expired(item))) {
+  if (vanished.some((item) => !expired(item) && !askOutcomes.get(item.id))) {
     answers = await api.listActivityFeed("response", 0).then(
       (page) => new Map(page.items.map((entry) => [entry.id, entry.result])),
       () => null,
     );
   }
   return vanished.map((interaction): SettledRequest => {
+    const asked = askOutcomes.get(interaction.id);
+    if (asked) return { interaction, outcome: asked };
     const result = answers?.get(`response:${interaction.id}`);
     if (result) return { interaction, outcome: { kind: "answeredElsewhere", result } };
     if (expired(interaction)) return { interaction, outcome: { kind: "expired" } };
@@ -342,7 +424,7 @@ export const ANSWER_WAIT_MS = 10_000;
  */
 export async function sendAnswer(
   interaction: InboxInteractionDto,
-  answer: { action: Exclude<RequestAnswer, "reply"> } | { action: "reply"; response: string },
+  answer: InteractionAnswer,
 ): Promise<"sent" | "taken" | QueueReason> {
   const deviceId = await SecureStore.getItemAsync(DEVICE_ID_KEY);
   if (!deviceId) throw new Error("This device isn’t registered with Hark.");
@@ -408,6 +490,20 @@ export function replyDraft(id: string): string {
   return drafts.get(id) ?? "";
 }
 
+/** An ask's unsent note (or reply) and the options selected with it. */
+export function askDraft(id: string): AskDraft | null {
+  return askDrafts.get(id) ?? null;
+}
+
+/** Keeps the draft while it has text; without text there is nothing to keep. */
+export function saveAskDraft(id: string, draft: AskDraft): void {
+  const had = askDrafts.has(id);
+  if (draft.note.trim()) askDrafts.set(id, { note: draft.note, selected: [...draft.selected] });
+  else askDrafts.delete(id);
+  // The Inbox row says when a draft waits ("Edit Draft…"); only its presence matters.
+  if (had !== askDrafts.has(id)) notify();
+}
+
 export function saveReplyDraft(id: string, text: string): void {
   const had = drafts.has(id);
   if (text.trim()) drafts.set(id, text);
@@ -440,6 +536,11 @@ export function useHandledInteractionIds(): ReadonlySet<string> {
 /** Whether an unsent reply is saved for this request. */
 export function useHasReplyDraft(id: string): boolean {
   return useSyncExternalStore(subscribe, () => drafts.has(id));
+}
+
+/** Whether an unsent note or reply is saved for this ask. */
+export function useHasAskDraft(id: string): boolean {
+  return useSyncExternalStore(subscribe, () => askDrafts.has(id));
 }
 
 /** Requests that stopped waiting while on screen and still show in place, with what happened. */

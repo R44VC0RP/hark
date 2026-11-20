@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   submit: undefined as
     | ((id: string, input: Record<string, unknown>) => Promise<unknown>)
     | undefined,
+  cacheFolders: new Set<string>(),
 }));
 
 vi.mock("expo-secure-store", () => ({
@@ -27,6 +28,23 @@ vi.mock("expo-notifications", () => ({
 }));
 
 vi.mock("expo-router", () => ({ router: { push: vi.fn() } }));
+
+// Sign-out empties the ask attachments' cache folder (SPEC 6.3).
+vi.mock("expo-file-system", () => ({
+  Paths: { cache: "file:///cache/" },
+  Directory: class Directory {
+    path: string;
+    constructor(...parts: string[]) {
+      this.path = parts.join("");
+    }
+    get exists() {
+      return state.cacheFolders.has(this.path);
+    }
+    delete() {
+      state.cacheFolders.delete(this.path);
+    }
+  },
+}));
 
 vi.mock("react-native", () => ({
   Linking: { openURL: vi.fn(async () => undefined) },
@@ -108,6 +126,27 @@ function defaultResponse(url: string) {
     actionIdentifier: "expo.modules.notifications.actions.DEFAULT",
     notification: {
       request: { content: { data: { url } } },
+    },
+  } as never;
+}
+
+function askResponse(actionIdentifier: string, data: Record<string, unknown> = {}) {
+  return {
+    actionIdentifier,
+    notification: {
+      request: {
+        content: {
+          data: {
+            v: 1,
+            interactionId: "int_ask",
+            interactionKind: "choice",
+            actionDigest: DIGEST,
+            format: "ask",
+            priority: "now",
+            ...data,
+          },
+        },
+      },
     },
   } as never;
 }
@@ -303,6 +342,126 @@ describe("interaction response queue", () => {
 
     await Promise.all([flushInteractionResponses(), flushInteractionResponses()]);
     expect(state.submissions.map(({ id }) => id)).toEqual(["int_once"]);
+  });
+});
+
+describe("asks", () => {
+  it("opens the ask sheet when an ask's notification is tapped", async () => {
+    await handleNotificationResponse(askResponse("expo.modules.notifications.actions.DEFAULT"));
+    expect(router.push).toHaveBeenCalledWith({
+      pathname: "/asks/[id]",
+      params: { id: "int_ask" },
+    });
+    expect(Linking.openURL).not.toHaveBeenCalled();
+    expect(state.submissions).toHaveLength(0);
+  });
+
+  it("opens the sheet for an ask pushed without an action category", async () => {
+    // Asks with a body, attachments or links come without lock-screen
+    // actions: the only way in is the tap, which lands on the sheet.
+    await handleNotificationResponse(
+      askResponse("expo.modules.notifications.actions.DEFAULT", { categoryId: undefined }),
+    );
+    expect(router.push).toHaveBeenCalledWith({
+      pathname: "/asks/[id]",
+      params: { id: "int_ask" },
+    });
+  });
+
+  it("answers an ask from the lock screen through the same queue", async () => {
+    state.store.set(DEVICE_ID_KEY, "dev_1");
+    await handleNotificationResponse(askResponse("HARK_YES", { interactionKind: "yes_no" }));
+    expect(state.submissions).toEqual([
+      { id: "int_ask", input: { action: "yes", actionDigest: DIGEST, deviceId: "dev_1" } },
+    ]);
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("keeps a choice, Ask for More Context and Dismiss in the queue's stored shape", async () => {
+    await submitInteractionResponse("int_choice", {
+      action: "choose",
+      options: ["Wait for the migration"],
+      note: "Ping me when it's merged.",
+      actionDigest: DIGEST,
+    });
+    await submitInteractionResponse("int_more", {
+      action: "more_context",
+      note: "What does each option cost?",
+      actionDigest: DIGEST,
+    });
+    await submitInteractionResponse("int_dismiss", { action: "dismiss", actionDigest: DIGEST });
+    expect(state.submissions).toHaveLength(0);
+    expect(JSON.parse(state.store.get(QUEUE_KEY) ?? "[]")).toEqual([
+      {
+        interactionId: "int_choice",
+        input: {
+          action: "choose",
+          options: ["Wait for the migration"],
+          note: "Ping me when it's merged.",
+          actionDigest: DIGEST,
+        },
+      },
+      {
+        interactionId: "int_more",
+        input: {
+          action: "more_context",
+          note: "What does each option cost?",
+          actionDigest: DIGEST,
+        },
+      },
+      { interactionId: "int_dismiss", input: { action: "dismiss", actionDigest: DIGEST } },
+    ]);
+
+    state.store.set(DEVICE_ID_KEY, "dev_1");
+    await flushInteractionResponses();
+    expect(state.submissions).toEqual([
+      {
+        id: "int_choice",
+        input: {
+          action: "choose",
+          options: ["Wait for the migration"],
+          note: "Ping me when it's merged.",
+          actionDigest: DIGEST,
+          deviceId: "dev_1",
+        },
+      },
+      {
+        id: "int_more",
+        input: {
+          action: "more_context",
+          note: "What does each option cost?",
+          actionDigest: DIGEST,
+          deviceId: "dev_1",
+        },
+      },
+      { id: "int_dismiss", input: { action: "dismiss", actionDigest: DIGEST, deviceId: "dev_1" } },
+    ]);
+    expect(state.store.has(QUEUE_KEY)).toBe(false);
+  });
+
+  it("never sends an ask's answer with a webhook response token", async () => {
+    // A stored entry that can't exist today (asks carry no token): it is
+    // dropped instead of reaching the token route with an action it refuses.
+    state.store.set(DEVICE_ID_KEY, "dev_1");
+    state.store.set(
+      QUEUE_KEY,
+      JSON.stringify([
+        {
+          interactionId: "int_odd",
+          input: { action: "choose", options: ["A"], actionDigest: DIGEST },
+          responseToken: "r".repeat(43),
+        },
+      ]),
+    );
+    await flushInteractionResponses();
+    expect(state.submissions).toHaveLength(0);
+    expect(state.store.has(QUEUE_KEY)).toBe(false);
+  });
+
+  it("forgets downloaded attachments with the queue on sign-out", async () => {
+    state.cacheFolders.add("file:///cache/asks");
+    await clearInteractionResponses();
+    expect(state.cacheFolders.has("file:///cache/asks")).toBe(false);
   });
 });
 

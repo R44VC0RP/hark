@@ -88,6 +88,13 @@ export const api = {
   listEvents: (limit = 20) => request<{ events: EventDto[] }>(`/api/events?limit=${limit}`),
   listPendingInteractions: () =>
     request<{ interactions: InboxInteractionDto[] }>("/api/interactions"),
+  /**
+   * One of your requests in any status (SPEC 2.2): the ask sheet, push taps
+   * and what closed a request the Inbox showed. 404 when it isn't yours or
+   * the server predates asks.
+   */
+  getInteraction: (id: string) =>
+    request<{ interaction: InboxInteractionDto }>(`/api/interactions/${encodeURIComponent(id)}`),
   listActiveActivities: () => request<{ activities: InboxLiveActivityDto[] }>("/api/activities"),
   listActivityFeed: (filter: "all" | InboxActivityKind, page: number) =>
     request<InboxActivityPageDto>(`/api/activity-feed?filter=${filter}&page=${page}`),
@@ -256,6 +263,14 @@ export const api = {
       { method: "POST", body: JSON.stringify({ responseToken }) },
     ),
 };
+
+/**
+ * The address of an ask attachment's bytes (`AskAttachmentDto.path`, an API
+ * path), fetched with the session cookie; never a public URL (SPEC 2.7).
+ */
+export function attachmentUrl(path: string): string {
+  return `${API_URL}${path}`;
+}
 
 export type OncallMeShiftDto = OncallShiftDto & {
   groupId: string;

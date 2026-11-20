@@ -1,6 +1,11 @@
-import { HARK_PAGE_CATEGORY_ID, notificationWithdrawalPushDataSchema } from "@hark/contracts";
+import {
+  HARK_PAGE_CATEGORY_ID,
+  interactionClosedPushDataSchema,
+  notificationWithdrawalPushDataSchema,
+} from "@hark/contracts";
 import * as Notifications from "expo-notifications";
 import * as TaskManager from "expo-task-manager";
+import { emitAskClosed } from "./asks";
 import { claimedPageId, emitPageClaimed } from "./teams";
 
 export const NOTIFICATION_WITHDRAWAL_TASK = "hark-notification-withdrawal-v1";
@@ -36,6 +41,19 @@ export function withdrawalEventId(payload: unknown): string | null {
   for (const candidate of payloadCandidates(payload)) {
     const parsed = notificationWithdrawalPushDataSchema.safeParse(candidate);
     if (parsed.success) return parsed.data.eventId;
+  }
+  return null;
+}
+
+/**
+ * Interaction ID from a silent `interaction.closed` command (SPEC 5.3): an
+ * ask closed on the server (answered anywhere, withdrawn, replaced,
+ * expired), in any envelope shape.
+ */
+export function closedInteractionId(payload: unknown): string | null {
+  for (const candidate of payloadCandidates(payload)) {
+    const parsed = interactionClosedPushDataSchema.safeParse(candidate);
+    if (parsed.success) return parsed.data.interactionId;
   }
   return null;
 }
@@ -85,6 +103,29 @@ function presentedEventId(payload: unknown): string | null {
   return null;
 }
 
+function presentedInteractionId(payload: unknown): string | null {
+  for (const candidate of payloadCandidates(payload)) {
+    if (typeof candidate.interactionId === "string" && candidate.interactionId.length > 0) {
+      return candidate.interactionId;
+    }
+  }
+  return null;
+}
+
+/** Clears a closed request's notifications, so none offers an answer that can't count. */
+export async function dismissNotificationsForInteraction(interactionId: string): Promise<number> {
+  const presented = await Notifications.getPresentedNotificationsAsync();
+  const matching = presented.filter(
+    (notification) => presentedInteractionId(notification.request.content.data) === interactionId,
+  );
+  await Promise.all(
+    matching.map((notification) =>
+      Notifications.dismissNotificationAsync(notification.request.identifier),
+    ),
+  );
+  return matching.length;
+}
+
 export async function dismissNotificationsForEvent(eventId: string): Promise<number> {
   const presented = await Notifications.getPresentedNotificationsAsync();
   const matching = presented.filter(
@@ -111,6 +152,19 @@ export async function handleNotificationWithdrawalTask({
     emitPageClaimed(pageId);
     try {
       const dismissed = await dismissNotificationsForPage(pageId);
+      return dismissed > 0
+        ? Notifications.BackgroundNotificationTaskResult.NewData
+        : Notifications.BackgroundNotificationTaskResult.NoData;
+    } catch {
+      return Notifications.BackgroundNotificationTaskResult.Failed;
+    }
+  }
+  const interactionId = closedInteractionId(data);
+  if (interactionId) {
+    // The Inbox and an open ask sheet show what happened now, not on their next poll.
+    emitAskClosed(interactionId);
+    try {
+      const dismissed = await dismissNotificationsForInteraction(interactionId);
       return dismissed > 0
         ? Notifications.BackgroundNotificationTaskResult.NewData
         : Notifications.BackgroundNotificationTaskResult.NoData;
