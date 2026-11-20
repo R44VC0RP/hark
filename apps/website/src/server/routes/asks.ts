@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { IncomingMessage } from "node:http";
 import { pipeline, Readable } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import {
@@ -687,6 +688,17 @@ export const asksAgentRoute = new Hono<AgentEnv>()
 type UploadEnv = AgentEnv & { Variables: { upload: UploadOwner } };
 
 /**
+ * The Node request under @hono/node-server. Upload bytes are read from it
+ * directly: touching `c.req.raw.body` (or `.signal`) makes the adapter wrap it
+ * with Readable.toWeb, whose queue holds up to 16,384 chunks, so a fast client
+ * could fill memory with a 50 MB body. Absent in tests (`app.request`).
+ */
+function nodeIncoming(c: Context): IncomingMessage | undefined {
+  const incoming = (c.env as { incoming?: unknown } | undefined)?.incoming;
+  return incoming instanceof Readable ? (incoming as IncomingMessage) : undefined;
+}
+
+/**
  * `Bearer hark_upl_…` (an upload grant), else a normal agent token with
  * interactions:create. An upload token works nowhere else: every other
  * route hashes it as an API token and finds nothing.
@@ -795,7 +807,8 @@ export const uploadsAgentRoute = new Hono<UploadEnv>()
     if (chunked && !env.ATTACHMENTS_ALLOW_CHUNKED) {
       return c.json({ error: "Content-Length is required", code: "length_required" }, 411);
     }
-    if (!c.req.raw.body || (!chunked && Number(length) !== row.size)) {
+    const incoming = nodeIncoming(c);
+    if ((!incoming && !c.req.raw.body) || (!chunked && Number(length) !== row.size)) {
       return c.json(
         { error: `Content-Length must be the declared size, ${row.size}`, code: "size_mismatch" },
         400,
@@ -823,7 +836,7 @@ export const uploadsAgentRoute = new Hono<UploadEnv>()
       // Streams the request straight to storage through the pace and size
       // checks; nothing is buffered, and a body longer than declared fails at
       // its first extra byte (also when it arrives chunked).
-      const source = Readable.fromWeb(c.req.raw.body as unknown as NodeReadableStream);
+      const source = incoming ?? Readable.fromWeb(c.req.raw.body as unknown as NodeReadableStream);
       pipeline(source, pace, verified, () => undefined);
       await store.put(row.blobKey, verified, { size: row.size, sha256: row.sha256 });
     } catch (error) {
@@ -845,7 +858,9 @@ export const uploadsAgentRoute = new Hono<UploadEnv>()
         c.header("Connection", "close");
         return c.json({ error: error.message, code: "upload_too_slow", reason: error.reason }, 408);
       }
-      if (c.req.raw.signal.aborted) return new Response(null, { status: 499 });
+      if (incoming ? !incoming.complete : c.req.raw.signal.aborted) {
+        return new Response(null, { status: 499 });
+      }
       throw error;
     } finally {
       slot.release();
@@ -968,4 +983,3 @@ export const asksSessionRoute = new Hono<AuthedEnv>()
       headers,
     });
   });
-

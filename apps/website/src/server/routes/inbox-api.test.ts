@@ -1,12 +1,20 @@
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
 import type {
   InboxNotificationDetailDto,
   InboxNotificationPageDto,
   InboxProjectsDto,
 } from "@hark/contracts";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 process.env.NODE_ENV = "test";
 process.env.DATABASE_URL = ":memory:";
+const ATTACHMENTS_DIR = mkdtempSync(join(tmpdir(), "hark-inbox-api-"));
+process.env.ATTACHMENTS_DIR = ATTACHMENTS_DIR;
+afterAll(() => rmSync(ATTACHMENTS_DIR, { recursive: true, force: true }));
 
 const authState = vi.hoisted(() => ({ userId: "user_a" as string | null }));
 
@@ -576,5 +584,203 @@ describe("legacy activity feed bounding", () => {
     };
     const jumbo = body.items.find((item) => item.id === "event:evt_jumbo_nosummary");
     expect(jumbo?.detail).toBe("x".repeat(2_000));
+  });
+});
+
+describe("ask attachments and history", () => {
+  const BYTES = Buffer.from("0123456789abcdefghij");
+  const SHA = createHash("sha256").update(BYTES).digest("hex");
+
+  async function seedAsk(
+    id: string,
+    upload: { id: string; kind: string; contentType: string; name: string; status?: string },
+    userId = "user_a",
+  ) {
+    const { blobStore } = await import("../lib/blob-store");
+    const blobKey = `asks/${userId}/${upload.id}`;
+    await blobStore()?.put(blobKey, Readable.from([BYTES]), { size: BYTES.length, sha256: SHA });
+    const now = new Date(BASE);
+    await db.insert(schema.askUpload).values({
+      id: upload.id,
+      userId,
+      tokenId: userId === "user_a" ? "tok_a" : "tok_b",
+      name: upload.name,
+      size: BYTES.length,
+      sha256: SHA,
+      contentType: upload.contentType,
+      kind: upload.kind,
+      blobKey,
+      status: upload.status ?? "ready",
+      createdAt: now,
+    });
+    await db.insert(schema.interaction).values({
+      id,
+      userId,
+      requesterTokenId: userId === "user_a" ? "tok_a" : "tok_b",
+      title: "Which one?",
+      prompt: "Pick.",
+      kind: "reply",
+      choices: ["reply"],
+      actionDigest: "d",
+      format: "ask",
+      priority: "soon",
+      expiresAt: new Date(Date.now() + 86_400_000),
+      createdAt: now,
+    });
+    const attachmentId = `att_${upload.id.slice(4)}`;
+    await db.insert(schema.askAttachment).values({
+      id: attachmentId,
+      interactionId: id,
+      uploadId: upload.id,
+      position: 0,
+      name: upload.name,
+    });
+    return `/api/asks/${id}/attachments/${attachmentId}`;
+  }
+
+  it("serves an attachment to its owner with ranges, caching and a locked-down policy", async () => {
+    const path = await seedAsk("int_blob_png", {
+      id: "upl_blob_png",
+      kind: "image",
+      contentType: "image/png",
+      name: 'shot "1"\r\n.png',
+    });
+    const full = await get(path);
+    expect(full.status).toBe(200);
+    expect(Buffer.from(await full.arrayBuffer()).toString()).toBe(BYTES.toString());
+    expect(Object.fromEntries(full.headers)).toMatchObject({
+      "content-type": "image/png",
+      "content-length": String(BYTES.length),
+      "accept-ranges": "bytes",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "cross-origin-resource-policy": "same-origin",
+      "cache-control": "private, max-age=86400",
+      etag: `"${SHA}"`,
+      "content-disposition": "inline; filename=\"shot 1.png\"; filename*=UTF-8''shot%201.png",
+    });
+
+    const ranged = await app.request(path, { headers: { range: "bytes=2-5" } });
+    expect(ranged.status).toBe(206);
+    expect(await ranged.text()).toBe("2345");
+    expect(ranged.headers.get("content-range")).toBe(`bytes 2-5/${BYTES.length}`);
+    expect(ranged.headers.get("content-length")).toBe("4");
+    const suffix = await app.request(path, { headers: { range: "bytes=-3" } });
+    expect(await suffix.text()).toBe("hij");
+    const unsatisfiable = await app.request(path, { headers: { range: "bytes=50-60" } });
+    expect(unsatisfiable.status).toBe(416);
+    expect(unsatisfiable.headers.get("content-range")).toBe(`bytes */${BYTES.length}`);
+    expect((await app.request(path, { headers: { range: "bytes=0-1,4-5" } })).status).toBe(416);
+
+    const cached = await app.request(path, { headers: { "if-none-match": `"${SHA}"` } });
+    expect(cached.status).toBe(304);
+    expect(await cached.text()).toBe("");
+
+    authState.userId = "user_b";
+    try {
+      const foreign = await get(path);
+      expect(foreign.status).toBe(404);
+      expect(await foreign.json()).toMatchObject({ code: "not_found" });
+    } finally {
+      authState.userId = "user_a";
+    }
+    authState.userId = null;
+    try {
+      expect((await get(path)).status).toBe(401);
+    } finally {
+      authState.userId = "user_a";
+    }
+  });
+
+  it("serves unknown types as downloads and says when an attachment expired", async () => {
+    const file = await seedAsk("int_blob_file", {
+      id: "upl_blob_file",
+      kind: "file",
+      contentType: "application/octet-stream",
+      name: "page.html",
+    });
+    const download = await get(file);
+    expect(download.headers.get("content-type")).toBe("application/octet-stream");
+    expect(download.headers.get("content-disposition")).toMatch(/^attachment; /);
+    expect(download.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+
+    const gone = await seedAsk("int_blob_gone", {
+      id: "upl_blob_gone",
+      kind: "image",
+      contentType: "image/png",
+      name: "old.png",
+      status: "deleted",
+    });
+    const expired = await get(gone);
+    expect(expired.status).toBe(410);
+    expect(await expired.json()).toMatchObject({ code: "attachment_expired" });
+    const detail = (await (await get("/api/interactions/int_blob_gone")).json()) as {
+      interaction: { ask: { attachments: Array<{ path: string | null }> } };
+    };
+    expect(detail.interaction.ask.attachments[0]?.path).toBeNull();
+    expect((await get("/api/asks/int_blob_png/attachments/att_nope")).status).toBe(404);
+  });
+
+  it("words ask answers in History and links them to the ask", async () => {
+    const now = new Date(BASE + 3_600_000);
+    const row = (id: string, values: Record<string, unknown>) => ({
+      id,
+      userId: "user_a",
+      requesterTokenId: "tok_a",
+      title: `History ${id}`,
+      prompt: "P",
+      kind: "choice",
+      choices: ["A"],
+      actionDigest: "d",
+      format: "ask",
+      priority: "soon",
+      expiresAt: now,
+      createdAt: now,
+      respondedAt: now,
+      ...values,
+    });
+    const long = Array.from({ length: 8 }, (_, index) => `Option number ${index} with words`);
+    await db.insert(schema.interaction).values([
+      row("int_hist_one", {
+        status: "answered",
+        answer: { type: "options", options: ["Wait"], recommended: true },
+      }),
+      row("int_hist_many", {
+        status: "answered",
+        answer: { type: "options", options: long, recommended: false },
+      }),
+      row("int_hist_yes", { status: "yes", kind: "yes_no", primaryLabel: "Merge Now" }),
+      row("int_hist_no", { status: "no", kind: "yes_no", secondaryLabel: null }),
+      row("int_hist_more", { status: "more_context", answer: { type: "more_context" } }),
+      row("int_hist_dismissed", { status: "dismissed", answer: { type: "dismissed" } }),
+      row("int_hist_replied", {
+        status: "replied",
+        kind: "reply",
+        answer: { type: "text", text: "x" },
+      }),
+      row("int_hist_classic", { status: "approved", kind: "approval", format: null }),
+    ]);
+    const items: Array<{ id: string; result: string | null; askId?: string | null }> = [];
+    for (let page = 0; page < 5; page += 1) {
+      const response = (await (
+        await get(`/api/activity-feed?filter=response&page=${page}`)
+      ).json()) as {
+        items: typeof items;
+      };
+      items.push(...response.items);
+      if (response.items.length < 20) break;
+    }
+    const result = (id: string) => items.find((item) => item.id === `response:${id}`);
+    expect(result("int_hist_one")).toMatchObject({ result: "Wait", askId: "int_hist_one" });
+    const many = result("int_hist_many")?.result ?? "";
+    expect(many.endsWith("…")).toBe(true);
+    expect(many.length).toBe(81);
+    expect(result("int_hist_yes")?.result).toBe("Merge Now");
+    expect(result("int_hist_no")?.result).toBe("No");
+    expect(result("int_hist_more")?.result).toBe("Asked for More Context");
+    expect(result("int_hist_dismissed")?.result).toBe("Dismissed");
+    expect(result("int_hist_replied")?.result).toBe("Replied");
+    expect(result("int_hist_classic")).toMatchObject({ result: "Approved" });
+    expect(result("int_hist_classic")).not.toHaveProperty("askId");
   });
 });

@@ -1,3 +1,8 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
 import type {
   AgentNotificationWithdrawResponse,
   ApiTokenDto,
@@ -11,10 +16,13 @@ import type {
   ServiceCreatedResponse,
 } from "@hark/contracts";
 import { eq } from "drizzle-orm";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 process.env.NODE_ENV = "test";
 process.env.DATABASE_URL = ":memory:";
+const ATTACHMENTS_DIR = mkdtempSync(join(tmpdir(), "hark-agent-api-"));
+process.env.ATTACHMENTS_DIR = ATTACHMENTS_DIR;
+afterAll(() => rmSync(ATTACHMENTS_DIR, { recursive: true, force: true }));
 
 const sent = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 const pushState = vi.hoisted(() => ({ accept: true }));
@@ -677,5 +685,587 @@ describe("agent feedback", () => {
     const limited = await call("POST", "/api/agent/feedback", FOREIGN, { message: "one too many" });
     expect(limited.status).toBe(429);
     expect(await limited.json()).toMatchObject({ code: "rate_limited" });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Ask uploads: upload tokens, streamed content, quotas, attaching, retention
+// ---------------------------------------------------------------------------
+
+const PNG = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  Buffer.from("not really a picture"),
+]);
+const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+
+async function uploadToken(secret = FULL): Promise<string> {
+  const response = await call("POST", "/api/agent/asks/upload-token", secret, {});
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { uploadToken: string }).uploadToken;
+}
+
+async function startUpload(secret: string, name: string, bytes: Buffer, extra: object = {}) {
+  return call("POST", "/api/agent/uploads", secret, {
+    name,
+    size: bytes.length,
+    sha256: sha256(bytes),
+    ...extra,
+  });
+}
+
+function sendContent(
+  secret: string | null,
+  id: string,
+  bytes: Buffer,
+  headers: Record<string, string> = {},
+) {
+  return app.request(`/api/agent/uploads/${id}/content`, {
+    method: "POST",
+    headers: {
+      ...(secret ? { authorization: `Bearer ${secret}` } : {}),
+      "content-type": "application/octet-stream",
+      "content-length": String(bytes.length),
+      ...headers,
+    },
+    body: new Uint8Array(bytes),
+  });
+}
+
+async function uploadFile(secret: string, name: string, bytes: Buffer, extra: object = {}) {
+  const created = await startUpload(secret, name, bytes, extra);
+  expect(created.status).toBe(201);
+  const body = (await created.json()) as { upload: { id: string }; needsContent: boolean };
+  if (body.needsContent)
+    expect((await sendContent(secret, body.upload.id, bytes)).status).toBe(200);
+  return body.upload.id;
+}
+
+async function uploadRow(id: string) {
+  const [row] = await db.select().from(schema.askUpload).where(eq(schema.askUpload.id, id));
+  return row;
+}
+
+describe("ask uploads", () => {
+  it("issues upload tokens that can only upload", async () => {
+    const response = await call("POST", "/api/agent/asks/upload-token", FULL, {});
+    expect(response.status).toBe(201);
+    const issued = (await response.json()) as {
+      uploadToken: string;
+      command: string;
+      maxFiles: number;
+      maxBytes: number;
+      maxFileBytes: number;
+      expiresAt: string;
+    };
+    expect(issued.uploadToken).toMatch(/^hark_upl_[A-Za-z0-9_-]{43}$/);
+    expect(issued).toMatchObject({ maxFiles: 20, maxBytes: 524_288_000, maxFileBytes: 52_428_800 });
+    expect(issued.command).toMatch(
+      new RegExp(
+        `^HARK_API_URL=https?://\\S+ HARK_UPLOAD_TOKEN=${issued.uploadToken} harkctl ask upload$`,
+      ),
+    );
+    expect(Date.parse(issued.expiresAt) - Date.now()).toBeLessThanOrEqual(15 * 60_000);
+    const grants = await db.select().from(schema.askUploadGrant);
+    expect(JSON.stringify(grants)).not.toContain(issued.uploadToken);
+
+    for (const [method, path] of [
+      ["GET", "/api/agent/asks"],
+      ["POST", "/api/agent/asks"],
+      ["GET", "/api/agent/auth/status"],
+      ["POST", "/api/agent/asks/upload-token"],
+      ["GET", "/api/agent/interactions"],
+    ] as const) {
+      expect(
+        (await call(method, path, issued.uploadToken, method === "POST" ? {} : undefined)).status,
+      ).toBe(401);
+    }
+    expect((await call("POST", "/api/agent/asks/upload-token", READ_ONLY, {})).status).toBe(403);
+    expect((await startUpload(READ_ONLY, "a.png", PNG)).status).toBe(403);
+  });
+
+  it("streams a file with an upload token, sniffs its type and attaches it", async () => {
+    const token = await uploadToken();
+    const created = await startUpload(token, "../shots/before.png", PNG, {
+      contentType: "text/html",
+      context: { repo: "hark", branch: "asks", sessionId: "ses_upload01" },
+    });
+    expect(created.status).toBe(201);
+    const { upload, needsContent } = (await created.json()) as {
+      upload: { id: string; name: string; status: string };
+      needsContent: boolean;
+    };
+    expect(needsContent).toBe(true);
+    expect(upload).toMatchObject({ name: ".._shots_before.png", status: "pending" });
+    const content = await sendContent(token, upload.id, PNG);
+    expect(content.status).toBe(200);
+    expect(await content.json()).toMatchObject({
+      upload: { status: "ready", kind: "image", contentType: "image/png", reused: false },
+    });
+    const row = await uploadRow(upload.id);
+    expect(row?.blobKey).toBe(`asks/user_a/${upload.id}`);
+    expect(existsSync(join(ATTACHMENTS_DIR, row?.blobKey ?? "x"))).toBe(true);
+    // Done once: a second content request is refused.
+    expect((await sendContent(token, upload.id, PNG)).status).toBe(409);
+
+    sent.length = 0;
+    const ask = await call("POST", "/api/agent/asks", FULL, {
+      title: "Which screenshot?",
+      prompt: "Pick one.",
+      kind: "yes_no",
+      attachments: [{ uploadId: upload.id, caption: "Before" }],
+    });
+    expect(ask.status).toBe(201);
+    const { ask: created2 } = (await ask.json()) as { ask: { id: string } };
+    expect(sent[0]).not.toHaveProperty("categoryId");
+    const detail = (await (
+      await call("GET", `/api/agent/interactions/${created2.id}`, FULL)
+    ).json()) as {
+      interaction: { ask: { attachments: unknown[]; context: Record<string, unknown> } };
+    };
+    expect(detail.interaction.ask.attachments).toEqual([
+      {
+        id: expect.stringMatching(/^att_/),
+        name: ".._shots_before.png",
+        caption: "Before",
+        kind: "image",
+        contentType: "image/png",
+        size: PNG.length,
+        path: expect.stringMatching(new RegExp(`^/api/asks/${created2.id}/attachments/att_`)),
+      },
+    ]);
+    expect(detail.interaction.ask.context).toMatchObject({
+      repo: "hark",
+      branch: "asks",
+      sessionId: "ses_upload01",
+      openUrl: "opencode://session/ses_upload01",
+    });
+  });
+
+  it("refuses bad content before or while reading it, and keeps the upload retryable", async () => {
+    const token = await uploadToken();
+    const created = (await (await startUpload(token, "a.txt", PNG)).json()) as {
+      upload: { id: string };
+    };
+    const id = created.upload.id;
+
+    const wrong = Buffer.from(PNG);
+    wrong[PNG.length - 1] = 0;
+    const mismatch = await sendContent(token, id, wrong);
+    expect(mismatch.status).toBe(400);
+    expect(await mismatch.json()).toMatchObject({ code: "checksum_mismatch" });
+    const row = await uploadRow(id);
+    expect(row?.status).toBe("pending");
+    expect(existsSync(join(ATTACHMENTS_DIR, row?.blobKey ?? "x"))).toBe(false);
+    expect(existsSync(join(ATTACHMENTS_DIR, `${row?.blobKey}.part`))).toBe(false);
+
+    const short = await sendContent(token, id, PNG.subarray(1));
+    expect(short.status).toBe(400);
+    expect(await short.json()).toMatchObject({ code: "size_mismatch" });
+
+    // No Content-Length (a chunked body): refused before anything reads it,
+    // with or without credentials.
+    for (const secret of [token, null]) {
+      const chunked = await app.request(`/api/agent/uploads/${id}/content`, {
+        method: "POST",
+        headers: secret ? { authorization: `Bearer ${secret}` } : {},
+        body: Readable.toWeb(Readable.from([PNG])) as unknown as ReadableStream,
+        duplex: "half",
+      } as RequestInit);
+      expect(chunked.status).toBe(411);
+    }
+    const tooLarge = await sendContent(null, id, PNG, { "content-length": "52428801" });
+    expect(tooLarge.status).toBe(413);
+    expect((await sendContent(null, id, PNG)).status).toBe(401);
+    // Another credential, even of the same account, can't send this upload's bytes.
+    expect((await sendContent(FULL, id, PNG)).status).toBe(404);
+    expect((await sendContent(FOREIGN, id, PNG)).status).toBe(404);
+
+    // One request owns an upload at a time.
+    await db
+      .update(schema.askUpload)
+      .set({ status: "uploading" })
+      .where(eq(schema.askUpload.id, id));
+    const busy = await sendContent(token, id, PNG);
+    expect(busy.status).toBe(409);
+    expect(await busy.json()).toMatchObject({ code: "upload_in_progress" });
+    await db.update(schema.askUpload).set({ status: "pending" }).where(eq(schema.askUpload.id, id));
+    expect((await sendContent(token, id, PNG)).status).toBe(200);
+  });
+
+  it("reuses an identical upload only for the same token and name", async () => {
+    const bytes = Buffer.from("same bytes for dedup");
+    const first = await uploadFile(FULL, "notes.txt", bytes);
+    const again = await startUpload(FULL, "notes.txt", bytes);
+    expect(again.status).toBe(201);
+    expect(await again.json()).toMatchObject({
+      needsContent: false,
+      upload: { id: first, reused: true },
+    });
+    const renamed = (await (await startUpload(FULL, "other.txt", bytes)).json()) as {
+      upload: { id: string };
+    };
+    expect(renamed.upload.id).not.toBe(first);
+    const viaToken = (await (
+      await startUpload(await uploadToken(), "notes.txt", bytes)
+    ).json()) as {
+      upload: { id: string };
+    };
+    // An upload token acts for the token that issued it, so this one matches too.
+    expect(viaToken.upload.id).toBe(first);
+    const foreign = (await (await startUpload(FOREIGN, "notes.txt", bytes)).json()) as {
+      upload: { id: string };
+    };
+    expect(foreign.upload.id).not.toBe(first);
+  });
+
+  it("enforces per-token, storage, daily and token-issuing limits", async () => {
+    const token = await uploadToken();
+    await db.update(schema.askUploadGrant).set({ filesUsed: 20 });
+    const limited = await startUpload(token, "x.txt", Buffer.from("x1"));
+    expect(limited.status).toBe(409);
+    expect(await limited.json()).toMatchObject({ code: "token_limit" });
+
+    const now = new Date();
+    const filler = (id: string, size: number, status: string) => ({
+      id,
+      userId: "user_a",
+      tokenId: "tok_full",
+      name: "big.bin",
+      size,
+      sha256: "0".repeat(64),
+      blobKey: `asks/user_a/${id}`,
+      status,
+      createdAt: now,
+    });
+    await db.insert(schema.askUpload).values(filler("upl_quota_storage", 2 * 1024 ** 3, "pending"));
+    const storage = await startUpload(FULL, "y.txt", Buffer.from("y1"));
+    expect(storage.status).toBe(429);
+    expect(await storage.json()).toMatchObject({ code: "quota_exceeded", limit: "storage" });
+    await db.delete(schema.askUpload).where(eq(schema.askUpload.id, "upl_quota_storage"));
+
+    // Failed attempts count toward the day too (deleted rows are kept).
+    await db
+      .insert(schema.askUpload)
+      .values(
+        Array.from({ length: 200 }, (_, index) => filler(`upl_quota_day_${index}`, 1, "deleted")),
+      );
+    const daily = await startUpload(FULL, "z.txt", Buffer.from("z1"));
+    expect(daily.status).toBe(429);
+    expect(daily.headers.get("retry-after")).toMatch(/^\d+$/);
+    expect(await daily.json()).toMatchObject({ code: "quota_exceeded", limit: "daily" });
+    const { like } = await import("drizzle-orm");
+    await db.delete(schema.askUpload).where(like(schema.askUpload.id, "upl_quota_day_%"));
+
+    const tooLarge = await startUpload(FULL, "huge.bin", Buffer.from("h"), { size: 52_428_801 });
+    expect(tooLarge.status).toBe(413);
+
+    await db.insert(schema.askUploadGrant).values(
+      Array.from({ length: 30 }, (_, index) => ({
+        id: `upg_quota_${index}`,
+        userId: "user_b",
+        tokenId: "tok_foreign",
+        tokenHash: `quota_hash_${index}`,
+        maxFiles: 20,
+        maxBytes: 1,
+        createdAt: now,
+        expiresAt: new Date(now.getTime() + 60_000),
+      })),
+    );
+    const tokens = await call("POST", "/api/agent/asks/upload-token", FOREIGN, {});
+    expect(tokens.status).toBe(429);
+    expect(await tokens.json()).toMatchObject({ limit: "tokens" });
+  });
+
+  it("stops an upload token with its grant or its issuing token", async () => {
+    const token = await uploadToken();
+    const { resolveUploadToken } = await import("../lib/asks");
+    expect(resolveUploadToken(token)).toMatchObject({ userId: "user_a", tokenId: "tok_full" });
+    await db
+      .update(schema.askUploadGrant)
+      .set({ expiresAt: new Date(Date.now() - 1) })
+      .where(
+        eq(schema.askUploadGrant.tokenHash, (await import("../lib/asks")).hashUploadToken(token)),
+      );
+    expect((await startUpload(token, "late.txt", Buffer.from("late"))).status).toBe(401);
+
+    const another = await uploadToken();
+    await db
+      .update(schema.apiToken)
+      .set({ revokedAt: new Date() })
+      .where(eq(schema.apiToken.id, "tok_full"));
+    expect((await startUpload(another, "late.txt", Buffer.from("late"))).status).toBe(401);
+    await db
+      .update(schema.apiToken)
+      .set({ revokedAt: null })
+      .where(eq(schema.apiToken.id, "tok_full"));
+    expect((await startUpload(another, "late.txt", Buffer.from("late"))).status).toBe(201);
+  });
+
+  it("attaches only this account's ready uploads younger than a week", async () => {
+    const ask = (uploadId: string) =>
+      call("POST", "/api/agent/asks", FULL, {
+        title: "Q?",
+        prompt: "P",
+        attachments: [{ uploadId }],
+      });
+    const unknown = await ask("upl_AAAAAAAAAAAAAAAA");
+    expect(unknown.status).toBe(400);
+    expect(await unknown.json()).toMatchObject({ code: "upload_not_found" });
+    const foreign = await uploadFile(FOREIGN, "theirs.txt", Buffer.from("theirs"));
+    expect((await ask(foreign)).status).toBe(400);
+    const pending = (await (
+      await startUpload(FULL, "pending.txt", Buffer.from("pending"))
+    ).json()) as {
+      upload: { id: string };
+    };
+    const notReady = await ask(pending.upload.id);
+    expect(notReady.status).toBe(409);
+    expect(await notReady.json()).toMatchObject({ code: "upload_not_ready" });
+    const old = await uploadFile(FULL, "old.txt", Buffer.from("old enough"));
+    await db
+      .update(schema.askUpload)
+      .set({ createdAt: new Date(Date.now() - 8 * 86_400_000) })
+      .where(eq(schema.askUpload.id, old));
+    const expired = await ask(old);
+    expect(expired.status).toBe(410);
+    expect(await expired.json()).toMatchObject({ code: "upload_expired" });
+  });
+
+  it("answers 503 for uploads while attachments are off; asks without files still work", async () => {
+    const { setBlobStoreForTests } = await import("../lib/blob-store");
+    setBlobStoreForTests(null);
+    try {
+      const token = await call("POST", "/api/agent/asks/upload-token", FULL, {});
+      expect(token.status).toBe(503);
+      expect(await token.json()).toMatchObject({ code: "uploads_unavailable" });
+      expect((await startUpload(FULL, "a.txt", Buffer.from("a"))).status).toBe(503);
+      expect(
+        (await call("POST", "/api/agent/asks", FULL, { title: "Q?", prompt: "P" })).status,
+      ).toBe(201);
+    } finally {
+      setBlobStoreForTests(undefined);
+    }
+  });
+
+  it("stores with the disk driver atomically and reads ranges", async () => {
+    const { createDiskBlobStore, BlobMismatchError } = await import("../lib/blob-store");
+    const root = mkdtempSync(join(tmpdir(), "hark-disk-"));
+    try {
+      const store = createDiskBlobStore(root);
+      const bytes = Buffer.from("0123456789");
+      await store.put("asks/user_x/upl_disk", Readable.from([bytes]), {
+        size: 10,
+        sha256: sha256(bytes),
+      });
+      const ranged = await store.get("asks/user_x/upl_disk", { start: 2, end: 5 });
+      expect(ranged?.size).toBe(10);
+      expect(Buffer.concat((await ranged?.body.toArray()) ?? []).toString()).toBe("2345");
+      await expect(
+        store.put("asks/user_x/upl_bad", Readable.from([bytes]), {
+          size: 10,
+          sha256: "0".repeat(64),
+        }),
+      ).rejects.toBeInstanceOf(BlobMismatchError);
+      await expect(
+        store.put("asks/user_x/upl_long", Readable.from([bytes]), {
+          size: 9,
+          sha256: sha256(bytes),
+        }),
+      ).rejects.toMatchObject({ reason: "size_mismatch" });
+      expect(existsSync(join(root, "asks/user_x/upl_bad"))).toBe(false);
+      expect(existsSync(join(root, "asks/user_x/upl_bad.part"))).toBe(false);
+      expect(await store.get("asks/user_x/missing")).toBeNull();
+      await store.delete("asks/user_x/upl_disk");
+      await store.delete("asks/user_x/upl_disk");
+      expect(await store.get("asks/user_x/upl_disk")).toBeNull();
+      await expect(store.get("../etc/passwd")).rejects.toThrow("Invalid blob key");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("decides the served type from the bytes, not the declared type", async () => {
+    const { classifyUpload } = await import("../lib/asks");
+    const of = (
+      head: Buffer | string,
+      name = "file",
+      declaredType: string | null = null,
+      size?: number,
+    ) =>
+      classifyUpload({
+        head: Buffer.isBuffer(head) ? head : Buffer.from(head, "latin1"),
+        name,
+        declaredType,
+        size: size ?? head.length,
+      });
+    expect(of(PNG)).toEqual({ kind: "image", contentType: "image/png" });
+    expect(of(Buffer.from([0xff, 0xd8, 0xff, 0xe0]))).toMatchObject({ contentType: "image/jpeg" });
+    expect(of("GIF89a")).toMatchObject({ contentType: "image/gif" });
+    expect(of("RIFF\0\0\0\0WEBPVP8 ")).toMatchObject({ contentType: "image/webp" });
+    expect(of("\0\0\0\x18ftypheic")).toMatchObject({ kind: "image", contentType: "image/heic" });
+    expect(of("\0\0\0\x18ftypisom")).toEqual({ kind: "video", contentType: "video/mp4" });
+    expect(of("\0\0\0\x14ftypqt  ")).toEqual({ kind: "video", contentType: "video/quicktime" });
+    expect(of("%PDF-1.7")).toEqual({ kind: "pdf", contentType: "application/pdf" });
+    expect(of("hello\n", "log.txt")).toEqual({
+      kind: "text",
+      contentType: "text/plain; charset=utf-8",
+    });
+    expect(of('{"a":1}', "data", "application/json")).toMatchObject({ kind: "text" });
+    expect(of("<svg onload=alert(1)>", "x.svg", "image/svg+xml")).toEqual({
+      kind: "file",
+      contentType: "application/octet-stream",
+    });
+    expect(of("<html>", "page.html", "text/html")).toMatchObject({ kind: "file" });
+    expect(of("a\0b", "bin.txt")).toMatchObject({ kind: "file" });
+    expect(of("big", "big.txt", null, 2 * 1024 * 1024)).toMatchObject({ kind: "file" });
+  });
+
+  it("cuts off uploads that stall, trickle or run too long", async () => {
+    const { UploadPaceMonitor, UploadPaceError } = await import("../lib/asks");
+    const pace = {
+      idleMs: 40,
+      minBytesPerSecond: 1_000_000,
+      graceMs: 60,
+      deadlineMs: 10_000,
+      checkEveryMs: 10,
+    };
+    const failure = (monitor: InstanceType<typeof UploadPaceMonitor>) =>
+      new Promise<unknown>((resolve) => monitor.once("error", resolve));
+    const idle = new UploadPaceMonitor({ ...pace, minBytesPerSecond: 0 });
+    expect(await failure(idle)).toMatchObject({ reason: "idle" });
+    const slow = new UploadPaceMonitor({ ...pace, idleMs: 10_000 });
+    slow.write(Buffer.from("x"));
+    expect(await failure(slow)).toMatchObject({ reason: "too_slow" });
+    const deadline = new UploadPaceMonitor({
+      ...pace,
+      idleMs: 10_000,
+      minBytesPerSecond: 0,
+      deadlineMs: 30,
+    });
+    const error = await failure(deadline);
+    expect(error).toBeInstanceOf(UploadPaceError);
+    expect(error).toMatchObject({ reason: "deadline" });
+  });
+
+  it("sweeps unfinished, stuck, unattached and long-closed uploads, keeping what open asks use", async () => {
+    const asks = await import("../lib/asks");
+    const { blobStore } = await import("../lib/blob-store");
+    const store = blobStore();
+    if (!store) throw new Error("disk store expected");
+    const now = Date.now();
+    const hours = (n: number) => new Date(now - n * 3_600_000);
+    const days = (n: number) => new Date(now - n * 86_400_000);
+    const bytes = Buffer.from("swept");
+    const row = (id: string, status: string, createdAt: Date) => ({
+      id,
+      userId: "user_a",
+      tokenId: "tok_full",
+      name: `${id}.txt`,
+      size: bytes.length,
+      sha256: sha256(bytes),
+      blobKey: `asks/user_a/${id}`,
+      status,
+      createdAt,
+    });
+    const rows = [
+      row("upl_sweep_pending", "pending", hours(2)),
+      row("upl_sweep_fresh", "pending", hours(0.5)),
+      row("upl_sweep_stuck", "uploading", hours(3)),
+      row("upl_sweep_loose", "ready", hours(25)),
+      row("upl_sweep_young", "ready", hours(5)),
+      row("upl_sweep_closed", "ready", days(40)),
+      row("upl_sweep_open", "ready", days(40)),
+      row("upl_sweep_gone", "deleted", days(3)),
+    ];
+    await db.insert(schema.askUpload).values(rows);
+    for (const item of rows) {
+      await store.put(item.blobKey, Readable.from([bytes]), {
+        size: bytes.length,
+        sha256: item.sha256,
+      });
+    }
+    const interactionRow = (id: string, status: string, closedAt: Date | null) => ({
+      id,
+      userId: "user_a",
+      requesterTokenId: "tok_full",
+      title: "Swept",
+      prompt: "P",
+      kind: "reply",
+      status,
+      choices: ["reply"],
+      actionDigest: "d",
+      format: "ask",
+      expiresAt: new Date(now + 86_400_000),
+      createdAt: days(39),
+      closedAt,
+    });
+    await db
+      .insert(schema.interaction)
+      .values([
+        interactionRow("int_sweep_closed", "dismissed", days(31)),
+        interactionRow("int_sweep_open_a", "dismissed", days(31)),
+        interactionRow("int_sweep_open_b", "pending", null),
+      ]);
+    await db.insert(schema.askAttachment).values([
+      {
+        id: "att_sweep_1",
+        interactionId: "int_sweep_closed",
+        uploadId: "upl_sweep_closed",
+        position: 0,
+        name: "a",
+      },
+      {
+        id: "att_sweep_2",
+        interactionId: "int_sweep_open_a",
+        uploadId: "upl_sweep_open",
+        position: 0,
+        name: "a",
+      },
+      {
+        id: "att_sweep_3",
+        interactionId: "int_sweep_open_b",
+        uploadId: "upl_sweep_open",
+        position: 0,
+        name: "a",
+      },
+    ]);
+    const result = await asks.sweepAskUploads();
+    // Earlier tests leave an 8-day-old unattached upload, swept here too.
+    expect(result).toMatchObject({ pending: 1, stuck: 1, retired: 1 });
+    expect(result.unattached).toBeGreaterThanOrEqual(1);
+    expect(result.pruned).toBeGreaterThanOrEqual(1);
+    const status = async (id: string) => (await uploadRow(id))?.status;
+    expect(await status("upl_sweep_pending")).toBe("deleted");
+    expect(await status("upl_sweep_fresh")).toBe("pending");
+    expect(await status("upl_sweep_stuck")).toBe("deleted");
+    expect(await status("upl_sweep_loose")).toBe("deleted");
+    expect(await status("upl_sweep_young")).toBe("ready");
+    expect(await status("upl_sweep_closed")).toBe("deleted");
+    expect(await status("upl_sweep_open")).toBe("ready");
+    expect(await uploadRow("upl_sweep_gone")).toBeUndefined();
+    for (const id of [
+      "upl_sweep_pending",
+      "upl_sweep_stuck",
+      "upl_sweep_loose",
+      "upl_sweep_closed",
+    ]) {
+      expect(await store.get(`asks/user_a/${id}`)).toBeNull();
+    }
+    expect(await store.get("asks/user_a/upl_sweep_open")).not.toBeNull();
+    // Kept long enough for the daily quota, then pruned.
+    expect(await uploadRow("upl_sweep_pending")).toBeDefined();
+    expect(asks.ATTACHMENTS_LIFECYCLE_DAYS * 86_400_000).toBeGreaterThan(
+      asks.ASK_RETENTION.attachMaxAgeMs + 604_800_000 + asks.ASK_RETENTION.closedAskMs,
+    );
+  });
+
+  it("deletes an account's stored objects before its rows go", async () => {
+    const { deleteAccountAskUploads } = await import("../lib/asks");
+    const { blobStore } = await import("../lib/blob-store");
+    const id = await uploadFile(FOREIGN, "account.txt", Buffer.from("account bytes"));
+    const key = (await uploadRow(id))?.blobKey ?? "";
+    expect(await blobStore()?.get(key)).not.toBeNull();
+    expect(await deleteAccountAskUploads("user_b")).toBeGreaterThan(0);
+    expect(await blobStore()?.get(key)).toBeNull();
   });
 });

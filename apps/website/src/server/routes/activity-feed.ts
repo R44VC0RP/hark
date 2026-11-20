@@ -29,6 +29,7 @@ interface ActivityFeedRow {
   url: string | null;
   result: string | null;
   createdAt: number;
+  askId: string | null;
   total: number;
 }
 
@@ -63,6 +64,7 @@ function readActivityFeed(
       url,
       result,
       created_at as createdAt,
+      ask_id as askId,
       count(*) over () as total
     from (
       select
@@ -77,7 +79,8 @@ function readActivityFeed(
         coalesce(e.summary, substr(e.body, 1, 2000)) as detail,
         e.url as url,
         null as result,
-        e.created_at as created_at
+        e.created_at as created_at,
+        null as ask_id
       from event e
       inner join service s on s.id = e.service_id
       where s.user_id = ${userId}
@@ -93,7 +96,8 @@ function readActivityFeed(
         coalesce(n.summary, substr(n.body, 1, 2000)) as detail,
         n.url as url,
         null as result,
-        n.created_at as created_at
+        n.created_at as created_at,
+        null as ask_id
       from agent_notification n
       left join api_token t on t.id = n.requester_token_id
       where n.user_id = ${userId}
@@ -108,19 +112,36 @@ function readActivityFeed(
         i.title as title,
         i.prompt as detail,
         i.url as url,
-        case i.status
-          when 'approved' then 'Approved'
-          when 'denied' then 'Denied'
-          when 'yes' then 'Yes'
-          when 'no' then 'No'
+        case
+          -- Asks: the chosen labels, or the custom label the person tapped.
+          when i.status = 'answered' then (
+            select case when length(labels) > 80 then substr(labels, 1, 80) || '…' else labels end
+            from (
+              select group_concat(value, ', ') as labels
+              from json_each(i.answer, '$.options')
+            )
+          )
+          when i.format = 'ask' and i.status in ('yes', 'approved') and i.primary_label is not null
+            then i.primary_label
+          when i.format = 'ask' and i.status in ('no', 'denied') and i.secondary_label is not null
+            then i.secondary_label
+          when i.status = 'more_context' then 'Asked for More Context'
+          when i.status = 'dismissed' then 'Dismissed'
+          when i.status = 'approved' then 'Approved'
+          when i.status = 'denied' then 'Denied'
+          when i.status = 'yes' then 'Yes'
+          when i.status = 'no' then 'No'
           else 'Replied'
         end as result,
-        i.responded_at as created_at
+        i.responded_at as created_at,
+        case when i.format = 'ask' then i.id end as ask_id
       from interaction i
       left join api_token t on t.id = i.requester_token_id
       left join service s on s.id = i.requester_service_id
       where i.user_id = ${userId}
-        and i.status in ('approved', 'denied', 'yes', 'no', 'replied')
+        and i.status in (
+          'approved', 'denied', 'yes', 'no', 'replied', 'answered', 'more_context', 'dismissed'
+        )
         and i.responded_at is not null
 
       union all
@@ -145,7 +166,8 @@ function readActivityFeed(
           when 'end' then 'Completed'
           else 'Updated'
         end as result,
-        o.created_at as created_at
+        o.created_at as created_at,
+        null as ask_id
       from live_activity_operation o
       inner join live_activity a on a.id = o.activity_id
       left join api_token t on t.id = o.requester_token_id
@@ -169,6 +191,8 @@ function readActivityFeed(
     url: row.url,
     result: row.result,
     createdAt: new Date(row.createdAt).toISOString(),
+    // Additive: response rows of asks open the ask in new app builds.
+    ...(row.askId ? { askId: row.askId } : {}),
   }));
 
   return {

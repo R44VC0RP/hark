@@ -75,13 +75,21 @@ export const ASK_QUOTAS = {
  * The Node server's requestTimeout is raised to 16 minutes to match
  * (index.ts); its 60-s headersTimeout is unchanged.
  */
-export const UPLOAD_PACE = {
+export interface UploadPace {
+  idleMs: number;
+  minBytesPerSecond: number;
+  graceMs: number;
+  deadlineMs: number;
+  checkEveryMs: number;
+}
+
+export const UPLOAD_PACE: UploadPace = {
   idleMs: 30_000,
   minBytesPerSecond: 64 * 1024,
   graceMs: 60_000,
   deadlineMs: 15 * MINUTE,
   checkEveryMs: 5_000,
-} as const;
+};
 
 /** How long things are kept (SPEC 2.4). */
 export const ASK_RETENTION = {
@@ -1133,7 +1141,7 @@ export class UploadPaceMonitor extends Transform {
   #bytes = 0;
   readonly #timer: NodeJS.Timeout;
 
-  constructor(readonly pace: Omit<typeof UPLOAD_PACE, never> = UPLOAD_PACE) {
+  constructor(readonly pace: UploadPace = UPLOAD_PACE) {
     super();
     this.#timer = setInterval(() => this.#check(), pace.checkEveryMs);
     this.#timer.unref();
