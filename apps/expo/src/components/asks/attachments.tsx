@@ -337,10 +337,9 @@ function FileRow({
             ? "Opens full screen"
             : "Downloads it and opens the share sheet"
       }
-      accessibilityLabel={spoken(
-        `${attachment.name}, ${size}, ${kindWord}`,
-        gone ? subtitle : null,
-      )}
+      // The row's own title (caption, else name) so the spoken name contains
+      // the visible one (Voice Control, WCAG 2.5.3), as the tiles do.
+      accessibilityLabel={spoken(`${title}, ${size}, ${kindWord}`, gone ? subtitle : null)}
       accessibilityState={{ disabled: gone }}
       accessible
       disabled={gone}
