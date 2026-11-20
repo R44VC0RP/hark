@@ -32,8 +32,13 @@ const UPLOAD_RETRIES = 3;
 const ASK_KINDS = ["choice", "yes_no", "approval", "reply"];
 const ASK_PRIORITIES = ["now", "soon", "later"];
 const LIST_STATUSES = ["open", "closed", "all"];
-/** Upload refusals the server reports; they exit 10. */
-const REFUSAL_CODES = new Set(["file_too_large", "quota_exceeded", "token_limit"]);
+/** Upload refusals the server reports; they exit 10 (upload_too_slow: the link is too slow for the file). */
+const REFUSAL_CODES = new Set([
+  "file_too_large",
+  "quota_exceeded",
+  "token_limit",
+  "upload_too_slow",
+]);
 
 /** Declared types by extension; the server decides the served type from the bytes. */
 const CONTENT_TYPES = {
