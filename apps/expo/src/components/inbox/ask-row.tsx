@@ -40,11 +40,13 @@ interface AskRowProps {
  * An ask in Needs You or Later (SPEC 6.1), built like `RequestRow` so it
  * settles the same way: who asks and from which repo, the title, the prompt
  * (3 lines: the sheet has the rest), the recommendation, and "Now · 13 min
- * left · 2 Attachments", then its answers. Yes/no and approval answer in
- * one tap, and so does Accept (every recommended option); Choose… and
- * Reply… open the sheet, as does the text. Once it stops waiting, the row
- * keeps its exact size: the meta line and the buttons stay laid out,
- * invisible and inert, and what happened is drawn over their space.
+ * left · 2 Attachments", then its answers. When the title and prompt are the
+ * whole question, yes/no and approval answer in one tap, and so does Accept
+ * (every recommended option); Choose… and Reply… open the sheet. An ask with
+ * a body, attachments or links has one prominent Review… instead. The text
+ * opens the sheet too. Once it stops waiting, the row keeps its exact size:
+ * the meta line and the buttons stay laid out, invisible and inert, and
+ * what happened is drawn over their space.
  */
 export const AskRow = memo(function AskRow({
   item,
@@ -63,8 +65,14 @@ export const AskRow = memo(function AskRow({
   // A saved note or reply shows on the button, as Mail marks drafts.
   const draft = useHasAskDraft(item.id);
   const ask = item.ask;
-  const binary = binaryAnswers(item);
+  // An ask with a body, attachments or links can't be answered from what
+  // the row shows: its one button opens the sheet, where the answers are
+  // (orchestrator ruling on SPEC 6.1). One-tap answers stay for asks whose
+  // title and prompt are the whole question.
+  const review = ask.body !== null || ask.attachments.length > 0 || ask.links.length > 0;
+  const binary = review ? null : binaryAnswers(item);
   const recommended = item.kind === "choice" ? recommendedLabels(ask) : [];
+  const accepts = !review && recommended.length > 0;
   const where = ask.context?.repo ?? projectName;
   const attachments = ask.attachments.length;
   const attachmentWords =
@@ -77,9 +85,16 @@ export const AskRow = memo(function AskRow({
 
   const open = (reply: boolean) => onOpen(item, reply);
   const accept = () => onAnswer(item, { action: "choose", options: recommended });
-  // The bordered button that opens the sheet: Choose…, Reply…, or Edit Draft… with a draft.
-  const sheetButton =
-    item.kind === "reply"
+  // The button that opens the sheet: Review… (prominent, the row's one
+  // action), Choose…, Reply…, or Edit Draft… with a draft.
+  const sheetButton = review
+    ? {
+        title: draft ? "Edit Draft…" : "Review…",
+        symbol: draft ? ("pencil" as const) : undefined,
+        hint: draft ? "Opens your saved answer" : "Opens the request to read it and answer",
+        reply: false,
+      }
+    : item.kind === "reply"
       ? {
           title: draft ? "Edit Draft…" : "Reply…",
           symbol: draft ? ("pencil" as const) : ("arrowshape.turn.up.left" as const),
@@ -104,14 +119,16 @@ export const AskRow = memo(function AskRow({
             { name: "primary", label: binary.primary.label },
             { name: "secondary", label: binary.secondary.label },
           ]
-        : item.kind === "reply"
-          ? [{ name: "reply", label: "Reply" }]
-          : [
-              ...(recommended.length > 0
-                ? [{ name: "accept", label: `Accept, ${recommended.join(", ")}` }]
-                : []),
-              { name: "choose", label: "Choose" },
-            ]),
+        : review
+          ? [{ name: "review", label: "Review" }]
+          : item.kind === "reply"
+            ? [{ name: "reply", label: "Reply" }]
+            : [
+                ...(accepts
+                  ? [{ name: "accept", label: `Accept, ${recommended.join(", ")}` }]
+                  : []),
+                { name: "choose", label: "Choose" },
+              ]),
   ];
   const onAccessibilityAction = (event: AccessibilityActionEvent) => {
     const name = event.nativeEvent.actionName;
@@ -119,8 +136,8 @@ export const AskRow = memo(function AskRow({
     if (inactive) return;
     if (name === "primary" && binary) onAnswer(item, { action: binary.primary.action });
     else if (name === "secondary" && binary) onAnswer(item, { action: binary.secondary.action });
-    else if (name === "accept" && recommended.length > 0) accept();
-    else if (name === "choose") open(false);
+    else if (name === "accept" && accepts) accept();
+    else if (name === "choose" || name === "review") open(false);
     else if (name === "reply") open(true);
   };
   const source = where ? `${item.sourceName}, ${where}` : item.sourceName;
@@ -264,11 +281,13 @@ export const AskRow = memo(function AskRow({
               disabled={inactive}
               onPress={() => open(sheetButton.reply)}
               style={stacked ? null : styles.action}
-              symbol={sheetButton.symbol}
+              // Beside Accept it is half a row (120 pt on iPad): the label
+              // alone, as SPEC 6.1 has it; full width it leads with its symbol.
+              symbol={accepts ? undefined : sheetButton.symbol}
               title={sheetButton.title}
-              variant="bordered"
+              variant={review ? "prominent" : "bordered"}
             />
-            {recommended.length > 0 ? (
+            {accepts ? (
               <Button
                 accessibilityHint={`Sends ${recommended.join(", ")}`}
                 busy={sending}

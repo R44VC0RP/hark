@@ -78,14 +78,14 @@ function BlockView({ block, tone }: { block: Block; tone: Tone }) {
           variant={heading.variant}
           weight={heading.weight}
         >
-          <Spans spans={block.spans} variant={heading.variant} />
+          <Spans spans={block.spans} tone={tone} variant={heading.variant} />
         </Text>
       );
     }
     case "paragraph":
       return (
         <Text color={tone} selectable variant="body">
-          <Spans spans={block.spans} variant="body" />
+          <Spans spans={block.spans} tone={tone} variant="body" />
         </Text>
       );
     case "list":
@@ -108,9 +108,18 @@ function BlockView({ block, tone }: { block: Block; tone: Tone }) {
 
 /**
  * Inline runs inside their paragraph's `Text`. Nested spans repeat the
- * paragraph's variant (the `Text` primitive sets size and Dynamic Type).
+ * paragraph's variant and colour (the `Text` primitive sets size, Dynamic
+ * Type and a colour of its own).
  */
-function Spans({ spans, variant }: { spans: readonly Span[]; variant: TextVariant }) {
+function Spans({
+  spans,
+  variant,
+  tone,
+}: {
+  spans: readonly Span[];
+  variant: TextVariant;
+  tone: Tone;
+}) {
   return (
     <>
       {spans.map((span, index) => {
@@ -118,6 +127,7 @@ function Spans({ spans, variant }: { spans: readonly Span[]; variant: TextVarian
         return (
           <Text
             accessibilityRole={link ? "link" : undefined}
+            color={tone}
             // biome-ignore lint/suspicious/noArrayIndexKey: a paragraph's spans are fixed.
             key={index}
             onPress={
@@ -309,7 +319,7 @@ function TableView({ table, tone }: { table: Extract<Block, { type: "table" }>; 
                 variant="subheadline"
                 weight="600"
               >
-                <Spans spans={cell} variant="subheadline" />
+                <Spans spans={cell} tone={tone} variant="subheadline" />
               </Text>
             </View>
           ))}
@@ -326,7 +336,7 @@ function TableView({ table, tone }: { table: Extract<Block, { type: "table" }>; 
                   style={[styles.cell, { width: widths[column] }]}
                 >
                   <Text align={align(column)} color={tone} selectable variant="subheadline">
-                    <Spans spans={row[column] ?? []} variant="subheadline" />
+                    <Spans spans={row[column] ?? []} tone={tone} variant="subheadline" />
                   </Text>
                 </View>
               ))}
