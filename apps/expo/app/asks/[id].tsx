@@ -54,6 +54,7 @@ import { formatAgo, formatDateTime, formatTimeLeft, spokenTime } from "../../src
 import { alertFailure, haptic } from "../../src/lib/haptics";
 import { linkDestinationLabel, openExternalLink } from "../../src/lib/inbox-body";
 import {
+  type AskDraft,
   answerFailure,
   askDraft,
   cachedInteraction,
@@ -143,6 +144,15 @@ export default function AskSheet() {
   return <AskContent focusReply={params.focus === "reply"} id={id} key={id} />;
 }
 
+/** A draft's choices, else the recommendation (one, or every one of several). */
+function initialSelection(draft: AskDraft | null, item: AskInteraction | null): string[] {
+  if (draft) return draft.selected;
+  const ask = item?.ask;
+  if (!ask || item.kind !== "choice") return [];
+  const recommended = recommendedLabels(ask);
+  return ask.multiple || recommended.length === 1 ? recommended : [];
+}
+
 function initialLoaded(id: string): Loaded {
   const cached = cachedInteraction(id)?.interaction;
   if (cached && isAsk(cached)) return cached;
@@ -178,12 +188,15 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
   const ask = item?.ask ?? null;
   const binary = item ? binaryAnswers(item) : null;
   // Selection keys: an option's label, or the yes/no action (labels may repeat).
-  const [selected, setSelected] = useState<string[]>(() => {
-    if (draft) return draft.selected;
-    if (!ask || !item || item.kind !== "choice") return [];
-    const recommended = recommendedLabels(ask);
-    return ask.multiple || recommended.length === 1 ? recommended : [];
-  });
+  const [selected, setSelected] = useState<string[]>(() => initialSelection(draft, item));
+  // A sheet opened from a link or a push loads the request after its first
+  // render: its recommendation is selected once, when it arrives.
+  const selectionSeeded = useRef(item !== null);
+  useEffect(() => {
+    if (selectionSeeded.current || !item) return;
+    selectionSeeded.current = true;
+    setSelected(initialSelection(draft, item));
+  }, [draft, item]);
   const [note, setNote] = useState(() => draft?.note ?? "");
   const noteText = note.trim();
   const json = useRef(item ? JSON.stringify(item) : "");
