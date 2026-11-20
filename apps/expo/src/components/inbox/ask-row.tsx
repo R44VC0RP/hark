@@ -43,7 +43,7 @@ interface AskRowProps {
  * left · 2 Attachments", then its answers. When the title and prompt are the
  * whole question, yes/no and approval answer in one tap, and so does Accept
  * (every recommended option); Choose… and Reply… open the sheet. An ask with
- * a body, attachments or links has one prominent Review… instead. The text
+ * a body, attachments or links has one bordered Review… instead. The text
  * opens the sheet too. Once it stops waiting, the row keeps its exact size:
  * the meta line and the buttons stay laid out, invisible and inert, and
  * what happened is drawn over their space.
@@ -89,12 +89,13 @@ export const AskRow = memo(function AskRow({
 
   const open = (reply: boolean) => onOpen(item, reply);
   const accept = () => onAnswer(item, { action: "choose", options: recommended });
-  // The button that opens the sheet: Review… (prominent, the row's one
-  // action), Choose…, Reply…, or Edit Draft… with a draft.
+  // The button that opens the sheet: Review…, Choose…, Reply…, or Edit
+  // Draft… with a draft. All bordered: filled accent is for buttons that
+  // answer (AV-09); these only open the sheet.
   const sheetButton = review
     ? {
         title: draft ? "Edit Draft…" : "Review…",
-        symbol: draft ? ("pencil" as const) : undefined,
+        symbol: draft ? ("pencil" as const) : ("doc.text.magnifyingglass" as const),
         hint: draft ? "Opens your saved answer" : "Opens the request to read it and answer",
         reply: false,
       }
@@ -242,7 +243,12 @@ export const AskRow = memo(function AskRow({
         {item.prompt}
       </Text>
       {recommendation ? (
-        <Text numberOfLines={stacked ? undefined : 2} variant="subheadline">
+        // Dims with the title once settled, so it never outranks it (AV-10).
+        <Text
+          color={settled ? "secondaryLabel" : "label"}
+          numberOfLines={stacked ? undefined : 2}
+          variant="subheadline"
+        >
           {recommendation}
         </Text>
       ) : null}
@@ -293,7 +299,7 @@ export const AskRow = memo(function AskRow({
               // alone, as SPEC 6.1 has it; full width it leads with its symbol.
               symbol={accepts ? undefined : sheetButton.symbol}
               title={sheetButton.title}
-              variant={review ? "prominent" : "bordered"}
+              variant="bordered"
             />
             {accepts ? (
               <Button

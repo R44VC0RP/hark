@@ -173,8 +173,9 @@ export function sendWords(
 }
 
 /**
- * What an ask's row says once it was answered (SPEC 6.1): the chosen label
- * or "2 Chosen", a custom yes/no label, else History's word ("Approved",
+ * What an ask's row says once it was answered (SPEC 6.1): the chosen labels
+ * ("iOS, Android", as History says them, AV-10), a custom yes/no label, else
+ * History's word ("Approved",
  * "Replied"). Undefined for classic prompts, whose rows keep History's words.
  */
 export function answerText(
@@ -186,7 +187,7 @@ export function answerText(
     case "choose": {
       const options = answer.options ?? [];
       if (options.length === 0) return ANSWER_LABELS.choose;
-      return options.length === 1 ? options[0] : `${options.length} Chosen`;
+      return options.join(", ");
     }
     case "approve":
     case "yes":
