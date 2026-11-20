@@ -157,7 +157,7 @@ function trustedOrigins(request?: Request): string[] {
  * Runs before Better Auth deletes an account: revoke Apple grants first (the
  * step that can fail), then hand over or delete the user's teams.
  */
-async function beforeDeleteUser(userId: string): Promise<void> {
+export async function beforeDeleteUser(userId: string): Promise<void> {
   try {
     await revokeAppleGrantsForUser(userId);
   } catch (error) {
