@@ -3,8 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   API_TOKEN_SCOPE_DESCRIPTIONS,
   API_TOKEN_SCOPES,
+  type AskMessageInput,
   agentNotificationCreateSchema,
   appleNativeTokenExchangeSchema,
+  askCreateSchema,
+  askMessage,
   deviceRegisterSchema,
   inboxMarkAllReadSchema,
   interactionCreateSchema,
@@ -24,6 +27,7 @@ import {
   serviceCreateSchema,
   teamNameSchema,
   truncateToUtf8Bytes,
+  uploadCreateSchema,
   utf8ByteLength,
   webhookRequestSchema,
 } from "./index";
@@ -407,6 +411,267 @@ describe("interaction schemas", () => {
   });
 });
 
+describe("askCreateSchema", () => {
+  const base = { title: "Merge #7012 now?", prompt: "The billing migration is still running." };
+  const issues = (input: unknown) => {
+    const result = askCreateSchema.safeParse(input);
+    return result.success
+      ? []
+      : result.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
+  };
+
+  it("accepts each kind and resolves choice or reply when kind is left out (rule 1)", () => {
+    const options = [{ label: "Merge now" }, { label: "Wait", recommended: true }];
+    expect(issues({ ...base, options })).toEqual([]);
+    expect(issues({ ...base })).toEqual([]);
+    expect(
+      issues({ ...base, kind: "yes_no", primaryLabel: "Merge Now", secondaryLabel: "Wait" }),
+    ).toEqual([]);
+    expect(issues({ ...base, kind: "approval" })).toEqual([]);
+    expect(issues({ ...base, kind: "choice", options, multiple: true })).toEqual([]);
+  });
+
+  it("adds no defaults, so parsed output matches the request", () => {
+    expect(askCreateSchema.parse({ ...base })).toEqual(base);
+  });
+
+  it("needs options for a choice and refuses them elsewhere (rules 2 and 3)", () => {
+    expect(issues({ ...base, kind: "choice" })).toEqual(["options: A choice needs 2 to 8 options"]);
+    expect(issues({ ...base, kind: "reply", options: [{ label: "A" }, { label: "B" }] })).toEqual([
+      "options: options are only for kind choice",
+    ]);
+    expect(issues({ ...base, options: [{ label: "Only one" }] }).length).toBeGreaterThan(0);
+    expect(
+      issues({
+        ...base,
+        options: Array.from({ length: 9 }, (_, index) => ({ label: `O${index}` })),
+      }).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("needs option labels that differ ignoring case (rule 4)", () => {
+    expect(issues({ ...base, options: [{ label: "Wait" }, { label: "wait" }] })).toEqual([
+      "options: Option labels must be different",
+    ]);
+  });
+
+  it("allows multiple only on a choice (rule 5)", () => {
+    expect(issues({ ...base, kind: "yes_no", multiple: true })).toEqual([
+      "multiple: multiple is only for kind choice",
+    ]);
+  });
+
+  it("allows one recommendation unless multiple (rule 6)", () => {
+    const options = [
+      { label: "A", recommended: true },
+      { label: "B", recommended: true },
+    ];
+    expect(issues({ ...base, options })).toEqual([
+      "options: Recommend at most one option, or set multiple",
+    ]);
+    expect(issues({ ...base, options, multiple: true })).toEqual([]);
+  });
+
+  it("allows custom labels only on yes_no and approval (rule 7)", () => {
+    expect(issues({ ...base, primaryLabel: "Go" })).toEqual([
+      "primaryLabel: Custom labels are only for yes_no and approval",
+    ]);
+    expect(
+      issues({ ...base, options: [{ label: "A" }, { label: "B" }], secondaryLabel: "No" }),
+    ).toEqual(["secondaryLabel: Custom labels are only for yes_no and approval"]);
+  });
+
+  it("attaches each upload once (rule 8)", () => {
+    const uploadId = "upl_AAAAAAAAAAAAAAAA";
+    expect(issues({ ...base, attachments: [{ uploadId }, { uploadId }] })).toEqual([
+      "attachments: Attach each upload once",
+    ]);
+    expect(issues({ ...base, attachments: [{ uploadId: "upl_short" }] }).length).toBeGreaterThan(0);
+  });
+
+  it("keeps one-line fields one line and strips invisible characters", () => {
+    expect(issues({ ...base, title: "Merge\nnow?" })).toEqual(["title: Must be a single line"]);
+    expect(askCreateSchema.parse({ ...base, title: "Merge\u202e now\u200b?" }).title).toBe(
+      "Merge now?",
+    );
+    expect(issues({ ...base, title: "\u200b" }).length).toBeGreaterThan(0);
+  });
+
+  it("bounds body, links, context, replaces and expiry", () => {
+    expect(issues({ ...base, body: "x".repeat(8_001) }).length).toBeGreaterThan(0);
+    expect(issues({ ...base, body: "気".repeat(5_500) })).toEqual([
+      "body: body must be at most 16384 bytes of UTF-8",
+    ]);
+    expect(
+      issues({ ...base, links: [{ title: "PR", url: "https://github.com/a/b/pull/1" }] }),
+    ).toEqual([]);
+    for (const url of ["javascript:alert(1)", "https://user:pass@example.com/", "ftp://x.y/"]) {
+      expect(issues({ ...base, links: [{ title: "PR", url }] }).length).toBeGreaterThan(0);
+    }
+    expect(
+      issues({ ...base, context: { sessionId: "ses_abc123XYZ", serverKey: "0123456789ab" } }),
+    ).toEqual([]);
+    expect(issues({ ...base, context: { sessionId: "ses_../../x" } }).length).toBeGreaterThan(0);
+    expect(issues({ ...base, context: { serverKey: "XYZ" } }).length).toBeGreaterThan(0);
+    expect(issues({ ...base, replaces: "int_AAAAAAAAAAAAAAAA" })).toEqual([]);
+    expect(issues({ ...base, replaces: "evt_AAAAAAAAAAAAAAAA" }).length).toBeGreaterThan(0);
+    expect(issues({ ...base, expiresInSeconds: 59 }).length).toBeGreaterThan(0);
+    expect(issues({ ...base, expiresInSeconds: 604_801 }).length).toBeGreaterThan(0);
+    expect(issues({ ...base, expiresInSeconds: 604_800 })).toEqual([]);
+  });
+
+  it("leaves the classic create schema's kinds unchanged", () => {
+    expect(
+      interactionCreateSchema.safeParse({ title: "T", prompt: "P", kind: "choice" }).success,
+    ).toBe(false);
+  });
+});
+
+describe("interactionResponseSchema for asks", () => {
+  const actionDigest = "b".repeat(64);
+  const device = { deviceId: "dev_1", actionDigest };
+
+  it("accepts every answer action with optional notes where they belong", () => {
+    for (const input of [
+      { action: "approve", ...device, note: "Ship it after lunch" },
+      { action: "no", ...device },
+      { action: "choose", options: ["Wait"], ...device, note: "Ping me" },
+      { action: "choose", options: ["A", "B"], ...device },
+      { action: "more_context", ...device },
+      { action: "more_context", ...device, note: "What does B break?" },
+      { action: "dismiss", ...device },
+    ]) {
+      expect(interactionResponseSchema.safeParse(input).success).toBe(true);
+    }
+  });
+
+  it("refuses empty choices, empty notes and long notes", () => {
+    for (const input of [
+      { action: "choose", options: [], ...device },
+      { action: "choose", options: [""], ...device },
+      { action: "yes", ...device, note: "" },
+      { action: "more_context", ...device, note: "x".repeat(2_001) },
+      { action: "dismiss", deviceId: "dev_1", actionDigest: "nope" },
+    ]) {
+      expect(interactionResponseSchema.safeParse(input).success).toBe(false);
+    }
+  });
+
+  it("drops a note on dismiss and reply rather than storing it", () => {
+    const parsed = interactionResponseSchema.parse({ action: "dismiss", ...device, note: "x" });
+    expect(parsed).toEqual({ action: "dismiss", ...device });
+  });
+});
+
+describe("askMessage", () => {
+  const ask: AskMessageInput = {
+    id: "int_8Kq2ZsVd0aR1xYbT",
+    status: "pending",
+    expiresAt: "2026-11-21T18:02:11.204Z",
+    answer: null,
+    cancelReason: null,
+    withdrawReason: null,
+    replacedById: null,
+  };
+
+  it("words every state", () => {
+    const rows: Array<[Partial<AskMessageInput>, string]> = [
+      [{}, "Waiting for the user's answer. It expires at 2026-11-21T18:02:11.204Z."],
+      [
+        {
+          status: "answered",
+          answer: {
+            type: "options",
+            options: ["Wait for the migration"],
+            recommended: true,
+            note: "Ping me when it's merged.",
+          },
+        },
+        'The user chose "Wait for the migration" (your recommendation). Their note: "Ping me when it\'s merged."',
+      ],
+      [
+        { status: "answered", answer: { type: "options", options: ["A"], recommended: false } },
+        'The user chose "A".',
+      ],
+      [
+        {
+          status: "answered",
+          answer: { type: "options", options: ["a", "b", "c"], recommended: true },
+        },
+        'The user chose "a", "b" and "c" (your recommendations).',
+      ],
+      [
+        {
+          status: "answered",
+          answer: { type: "options", options: ["a", "b"], recommended: false, note: "Both" },
+        },
+        'The user chose "a" and "b". Their note: "Both"',
+      ],
+      [{ status: "yes", answer: { type: "yes", label: "Yes" } }, 'The user answered "Yes".'],
+      [
+        { status: "yes", answer: { type: "yes", label: "Merge Now", note: "Go" } },
+        'The user answered "Merge Now" (yes). Their note: "Go"',
+      ],
+      [{ status: "no", answer: { type: "no", label: "Wait" } }, 'The user answered "Wait" (no).'],
+      [
+        { status: "approved", answer: { type: "approve", label: "Approve" } },
+        'The user answered "Approve".',
+      ],
+      [
+        { status: "denied", answer: { type: "deny", label: "Deny", note: 'Not "today"' } },
+        'The user answered "Deny". Their note: "Not "today""',
+      ],
+      [
+        { status: "replied", answer: { type: "text", text: "Use the staging DB" } },
+        'The user replied: "Use the staging DB"',
+      ],
+      [
+        { status: "more_context", answer: { type: "more_context" } },
+        'The user needs more context before answering. Explain what this is about, what each option leads to and what you recommend, then ask again with replaces: "int_8Kq2ZsVd0aR1xYbT".',
+      ],
+      [
+        { status: "more_context", answer: { type: "more_context", note: "Which DB?" } },
+        'The user needs more context before answering. Their note: "Which DB?" Explain what this is about, what each option leads to and what you recommend, then ask again with replaces: "int_8Kq2ZsVd0aR1xYbT".',
+      ],
+      [
+        { status: "dismissed", answer: { type: "dismissed" } },
+        "The user dismissed this ask without answering. Don't wait on it: use your judgment, or drop it.",
+      ],
+      [
+        { status: "expired" },
+        "Nobody answered before it expired at 2026-11-21T18:02:11.204Z. Decide without it, or ask again if it still matters.",
+      ],
+      [{ status: "canceled", cancelReason: "withdrawn" }, "You withdrew this ask."],
+      [
+        { status: "canceled", cancelReason: "withdrawn", withdrawReason: "Fixed it myself" },
+        'You withdrew this ask: "Fixed it myself".',
+      ],
+      [
+        { status: "canceled", cancelReason: "replaced", replacedById: "int_BBBBBBBBBBBBBBBB" },
+        "You replaced this ask with int_BBBBBBBBBBBBBBBB.",
+      ],
+    ];
+    for (const [overrides, expected] of rows) {
+      expect(askMessage({ ...ask, ...overrides })).toBe(expected);
+    }
+  });
+});
+
+describe("uploadCreateSchema", () => {
+  const upload = { name: "shot.png", size: 1, sha256: "c".repeat(64) };
+
+  it("bounds the size to 50 MiB and keeps the name a plain basename", () => {
+    expect(uploadCreateSchema.safeParse(upload).success).toBe(true);
+    expect(uploadCreateSchema.safeParse({ ...upload, size: 0 }).success).toBe(false);
+    expect(uploadCreateSchema.safeParse({ ...upload, size: 52_428_801 }).success).toBe(false);
+    expect(uploadCreateSchema.safeParse({ ...upload, sha256: "C".repeat(64) }).success).toBe(false);
+    expect(uploadCreateSchema.parse({ ...upload, name: "../a/b\\c\u0000\u202e.png" }).name).toBe(
+      ".._a_b_c.png",
+    );
+    expect(uploadCreateSchema.safeParse({ ...upload, name: "\u0000" }).success).toBe(false);
+  });
+});
+
 describe("Live Activity schemas", () => {
   it("accepts the fixed Hark schema and bounds progress", () => {
     const props = {
@@ -652,6 +917,29 @@ describe("pushDataSchema", () => {
         command: "notification.withdraw",
         eventId: "evt_1",
       }).success,
+    ).toBe(false);
+  });
+
+  it("accepts ask pushes and the silent interaction.closed command", () => {
+    const ask = {
+      v: 1,
+      interactionId: "int_1",
+      interactionKind: "choice",
+      sourceName: "Merge #7012?",
+      conversationId: "hark-ask-session-ses_abc123",
+      categoryId: "HARK_REPLY_V1",
+      actionDigest: "d".repeat(64),
+      format: "ask",
+      priority: "now",
+    };
+    expect(pushDataSchema.safeParse(ask).success).toBe(true);
+    expect(pushDataSchema.safeParse({ ...ask, priority: "urgent" }).success).toBe(false);
+    expect(
+      pushDataSchema.safeParse({ v: 1, command: "interaction.closed", interactionId: "int_1" })
+        .success,
+    ).toBe(true);
+    expect(
+      pushDataSchema.safeParse({ v: 1, command: "interaction.closed", interactionId: "" }).success,
     ).toBe(false);
   });
 });

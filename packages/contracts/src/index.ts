@@ -1057,7 +1057,11 @@ export interface DeviceAuthorizationTokenResponse {
   token: ApiTokenDto;
 }
 
-export const INTERACTION_KINDS = ["approval", "yes_no", "reply"] as const;
+/** Kinds the classic create schema and webhooks accept (unchanged values). */
+export const CLASSIC_INTERACTION_KINDS = ["approval", "yes_no", "reply"] as const;
+export type ClassicInteractionKind = (typeof CLASSIC_INTERACTION_KINDS)[number];
+/** Every kind a stored interaction can have; `choice` exists only on asks. */
+export const INTERACTION_KINDS = ["approval", "yes_no", "reply", "choice"] as const;
 export const interactionKindSchema = z.enum(INTERACTION_KINDS);
 export type InteractionKind = z.infer<typeof interactionKindSchema>;
 
@@ -1070,6 +1074,12 @@ export const INTERACTION_STATUSES = [
   "replied",
   "canceled",
   "expired",
+  /** Asks only: a choice was made. */
+  "answered",
+  /** Asks only: the person needs more context before answering. */
+  "more_context",
+  /** Asks only: the person dismissed it without answering. */
+  "dismissed",
 ] as const;
 export const interactionStatusSchema = z.enum(INTERACTION_STATUSES);
 export type InteractionStatus = z.infer<typeof interactionStatusSchema>;
@@ -1113,7 +1123,7 @@ export const interactionCreateSchema = z
   .object({
     title: z.string().trim().min(1, "Title is required").max(80),
     prompt: z.string().trim().min(1, "Prompt is required").max(2000),
-    kind: interactionKindSchema,
+    kind: z.enum(CLASSIC_INTERACTION_KINDS),
     imageUrl: publicHttpsUrlSchema.optional(),
     url: tapDestinationUrlSchema.optional(),
     deviceIds: z
@@ -1181,22 +1191,52 @@ export const interactionCreateSchema = z
   });
 export type InteractionCreateInput = z.infer<typeof interactionCreateSchema>;
 
+const interactionResponseDeviceId = z.string().trim().min(1).max(100);
+const interactionResponseDigest = z.string().regex(/^[a-f0-9]{64}$/);
+/** A note sent with an ask's answer; the server refuses notes on classic prompts. */
+const interactionResponseNote = z.string().trim().min(1).max(2_000).optional();
+
+/**
+ * What a signed-in device sends to answer. Classic prompts accept approve/deny,
+ * yes/no and reply without a note; asks also accept a note, `choose`,
+ * `more_context` and `dismiss` (the server checks which fit the kind).
+ */
 export const interactionResponseSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.enum(["approve", "deny"]),
-    deviceId: z.string().trim().min(1).max(100),
-    actionDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    deviceId: interactionResponseDeviceId,
+    actionDigest: interactionResponseDigest,
+    note: interactionResponseNote,
   }),
   z.object({
     action: z.enum(["yes", "no"]),
-    deviceId: z.string().trim().min(1).max(100),
-    actionDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    deviceId: interactionResponseDeviceId,
+    actionDigest: interactionResponseDigest,
+    note: interactionResponseNote,
   }),
   z.object({
     action: z.literal("reply"),
     response: z.string().trim().min(1, "Reply is required").max(4000),
-    deviceId: z.string().trim().min(1).max(100),
-    actionDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    deviceId: interactionResponseDeviceId,
+    actionDigest: interactionResponseDigest,
+  }),
+  z.object({
+    action: z.literal("choose"),
+    options: z.array(z.string().trim().min(1).max(80)).min(1).max(8),
+    deviceId: interactionResponseDeviceId,
+    actionDigest: interactionResponseDigest,
+    note: interactionResponseNote,
+  }),
+  z.object({
+    action: z.literal("more_context"),
+    deviceId: interactionResponseDeviceId,
+    actionDigest: interactionResponseDigest,
+    note: interactionResponseNote,
+  }),
+  z.object({
+    action: z.literal("dismiss"),
+    deviceId: interactionResponseDeviceId,
+    actionDigest: interactionResponseDigest,
   }),
 ]);
 export type InteractionResponseInput = z.infer<typeof interactionResponseSchema>;
@@ -1248,6 +1288,8 @@ export interface InteractionDto {
   createdAt: string;
   respondedAt: string | null;
   canceledAt: string | null;
+  /** Present on asks (`POST /api/agent/asks`); classic prompts and older servers omit it. */
+  ask?: AskDetailsDto;
 }
 
 export interface InboxInteractionDto extends InteractionDto {
@@ -1270,6 +1312,8 @@ export interface InboxActivityDto {
   url: string | null;
   result: string | null;
   createdAt: string;
+  /** The ask's interaction id on response rows of asks; absent elsewhere and on older servers. */
+  askId?: string | null;
 }
 
 export interface InboxActivityPageDto {
@@ -1286,6 +1330,511 @@ export interface InteractionCreateResponse {
   idempotent?: boolean;
   liveActivityId?: string;
   message?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Asks: richer prompts created with `POST /api/agent/asks` (stored as
+// interactions with format "ask"; classic prompts above are unchanged)
+// ---------------------------------------------------------------------------
+
+export const ASK_KINDS = ["choice", "yes_no", "approval", "reply"] as const;
+export type AskKind = (typeof ASK_KINDS)[number];
+export const ASK_PRIORITIES = ["now", "soon", "later"] as const;
+export type AskPriority = (typeof ASK_PRIORITIES)[number];
+export const ASK_CANCEL_REASONS = ["withdrawn", "replaced"] as const;
+export type AskCancelReason = (typeof ASK_CANCEL_REASONS)[number];
+export const ASK_ATTACHMENT_KINDS = ["image", "video", "pdf", "text", "file"] as const;
+export type AskAttachmentKind = (typeof ASK_ATTACHMENT_KINDS)[number];
+
+export const ASK_LIMITS = {
+  promptChars: 500,
+  bodyChars: 8_000,
+  bodyBytes: 16_384,
+  optionsMin: 2,
+  optionsMax: 8,
+  optionLabelChars: 80,
+  optionDetailChars: 200,
+  attachments: 10,
+  captionChars: 200,
+  links: 5,
+  linkTitleChars: 80,
+  noteChars: 2_000,
+  replyChars: 4_000,
+  withdrawReasonChars: 200,
+  expiresInSecondsMin: 60,
+  expiresInSecondsDefault: 86_400,
+  expiresInSecondsMax: 604_800,
+  fileBytes: 52_428_800, // 50 MiB
+} as const;
+
+/** Applied by the route when the request leaves it out (never a zod default). */
+export const ASK_DEFAULT_PRIORITY: AskPriority = "soon";
+
+export const ASK_EVENT_NAME = "ask.closed" as const;
+export const MCP_EVENTS_EXTENSION = "io.modelcontextprotocol/events" as const;
+export const MCP_EVENTS_SUBSCRIPTION_META = "io.modelcontextprotocol/subscriptionId" as const;
+export const OPENCODE_SESSION_META = "ai.opencode/sessionID" as const;
+/** Prefix of the short-lived, upload-only credential `asks_upload_token` issues. */
+export const ASK_UPLOAD_TOKEN_PREFIX = "hark_upl_" as const;
+
+/** Every code point is printable: at least U+0020 and not U+007F. */
+export function noControlCharacters(value: string): boolean {
+  for (const character of value) {
+    const code = character.codePointAt(0) as number;
+    if (code < 32 || code === 127) return false;
+  }
+  return true;
+}
+
+/** An http(s) URL without a user name or password. */
+export function isPlainWebUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      url.username === "" &&
+      url.password === ""
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** One line of display text: no control characters; sanitized with sanitizeDisplayText. */
+const askLine = (max: number) =>
+  z
+    .string()
+    .refine(noControlCharacters, "Must be a single line")
+    .overwrite(sanitizeDisplayText)
+    .min(1)
+    .max(max);
+
+export const askOptionSchema = z.object({
+  label: askLine(ASK_LIMITS.optionLabelChars),
+  detail: z.string().trim().min(1).max(ASK_LIMITS.optionDetailChars).optional(),
+  recommended: z.boolean().optional(),
+});
+export type AskOption = z.infer<typeof askOptionSchema>;
+
+export const askAttachmentRefSchema = z.object({
+  uploadId: z.string().regex(/^upl_[A-Za-z0-9_-]{16}$/),
+  /** Shown under the thumbnail or as the file row's title. */
+  caption: z.string().trim().min(1).max(ASK_LIMITS.captionChars).optional(),
+});
+export type AskAttachmentRef = z.infer<typeof askAttachmentRefSchema>;
+
+export const askLinkSchema = z.object({
+  title: askLine(ASK_LIMITS.linkTitleChars),
+  url: z
+    .url()
+    .max(2048)
+    .refine(isPlainWebUrl, "Links must be http or https, without a user name or password"),
+});
+export type AskLink = z.infer<typeof askLinkSchema>;
+
+export const ASK_SESSION_ID_PATTERN = /^ses_[A-Za-z0-9]{6,64}$/;
+
+export const askContextSchema = z.object({
+  sessionId: z.string().regex(ASK_SESSION_ID_PATTERN).optional(),
+  serverKey: z
+    .string()
+    .regex(/^[0-9a-f]{12}$/)
+    .optional(),
+  sessionTitle: askLine(120).optional(),
+  repo: askLine(100).optional(),
+  branch: askLine(200).optional(),
+  model: askLine(100).optional(),
+  machine: askLine(64).optional(),
+  directory: askLine(500).optional(),
+});
+export type AskContext = z.infer<typeof askContextSchema>;
+
+/** The kind an ask resolves to: `kind`, else choice with options, else reply. */
+export function resolveAskKind(value: {
+  kind?: AskKind | undefined;
+  options?: unknown[] | undefined;
+}): AskKind {
+  return value.kind ?? (value.options ? "choice" : "reply");
+}
+
+/**
+ * Create input for `POST /api/agent/asks`. No field has a zod default: the
+ * route applies defaults, so a request's parsed output (and its stored
+ * idempotency hash) never changes when a default does.
+ */
+export const askCreateSchema = z
+  .object({
+    title: askLine(80),
+    prompt: z.string().trim().min(1).max(ASK_LIMITS.promptChars),
+    body: z
+      .string()
+      .trim()
+      .min(1)
+      .max(ASK_LIMITS.bodyChars)
+      .refine(
+        (value) => utf8ByteLength(value) <= ASK_LIMITS.bodyBytes,
+        `body must be at most ${ASK_LIMITS.bodyBytes} bytes of UTF-8`,
+      )
+      .optional(),
+    kind: z.enum(ASK_KINDS).optional(),
+    options: z
+      .array(askOptionSchema)
+      .min(ASK_LIMITS.optionsMin)
+      .max(ASK_LIMITS.optionsMax)
+      .optional(),
+    multiple: z.boolean().optional(),
+    primaryLabel: interactionActionLabelSchema.optional(),
+    secondaryLabel: interactionActionLabelSchema.optional(),
+    priority: z.enum(ASK_PRIORITIES).optional(),
+    attachments: z.array(askAttachmentRefSchema).max(ASK_LIMITS.attachments).optional(),
+    links: z.array(askLinkSchema).max(ASK_LIMITS.links).optional(),
+    context: askContextSchema.optional(),
+    replaces: z
+      .string()
+      .regex(/^int_[A-Za-z0-9_-]{16}$/)
+      .optional(),
+    expiresInSeconds: z
+      .number()
+      .int()
+      .min(ASK_LIMITS.expiresInSecondsMin)
+      .max(ASK_LIMITS.expiresInSecondsMax)
+      .optional(),
+  })
+  .superRefine((value, context) => {
+    const kind = resolveAskKind(value);
+    if (kind === "choice" && !value.options) {
+      context.addIssue({
+        code: "custom",
+        path: ["options"],
+        message: "A choice needs 2 to 8 options",
+      });
+    }
+    if (kind !== "choice" && value.options) {
+      context.addIssue({
+        code: "custom",
+        path: ["options"],
+        message: "options are only for kind choice",
+      });
+    }
+    if (value.options) {
+      const labels = value.options.map((option) => option.label.toLowerCase());
+      if (new Set(labels).size !== labels.length) {
+        context.addIssue({
+          code: "custom",
+          path: ["options"],
+          message: "Option labels must be different",
+        });
+      }
+    }
+    if (kind !== "choice" && value.multiple !== undefined) {
+      context.addIssue({
+        code: "custom",
+        path: ["multiple"],
+        message: "multiple is only for kind choice",
+      });
+    }
+    if (
+      kind === "choice" &&
+      value.multiple !== true &&
+      (value.options ?? []).filter((option) => option.recommended === true).length > 1
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["options"],
+        message: "Recommend at most one option, or set multiple",
+      });
+    }
+    if (kind !== "yes_no" && kind !== "approval") {
+      for (const key of ["primaryLabel", "secondaryLabel"] as const) {
+        if (value[key] !== undefined) {
+          context.addIssue({
+            code: "custom",
+            path: [key],
+            message: "Custom labels are only for yes_no and approval",
+          });
+        }
+      }
+    }
+    if (value.attachments) {
+      const ids = value.attachments.map((attachment) => attachment.uploadId);
+      if (new Set(ids).size !== ids.length) {
+        context.addIssue({
+          code: "custom",
+          path: ["attachments"],
+          message: "Attach each upload once",
+        });
+      }
+    }
+  });
+export type AskCreateInput = z.infer<typeof askCreateSchema>;
+
+export const askWithdrawSchema = z.object({
+  reason: askLine(ASK_LIMITS.withdrawReasonChars).optional(),
+});
+export type AskWithdrawInput = z.infer<typeof askWithdrawSchema>;
+
+/** The answer an ask stored, as agents read it. */
+export type AskAnswer =
+  | { type: "options"; options: string[]; recommended: boolean; note?: string }
+  | { type: "yes" | "no" | "approve" | "deny"; label: string; note?: string }
+  | { type: "text"; text: string }
+  | { type: "more_context"; note?: string }
+  | { type: "dismissed" };
+
+export interface AskOptionDto {
+  label: string;
+  detail: string | null;
+  recommended: boolean;
+}
+export interface AskLinkDto {
+  title: string;
+  url: string;
+}
+export interface AskContextDto {
+  sessionId: string | null;
+  serverKey: string | null;
+  sessionTitle: string | null;
+  repo: string | null;
+  branch: string | null;
+  model: string | null;
+  machine: string | null;
+  directory: string | null;
+  /** opencode://session/<id>[?server=<key>] when sessionId is set. */
+  openUrl: string | null;
+}
+export interface AskAttachmentDto {
+  /** att_… */
+  id: string;
+  name: string;
+  caption: string | null;
+  kind: AskAttachmentKind;
+  /** As served. */
+  contentType: string;
+  /** Bytes. */
+  size: number;
+  /** API path to GET with the session cookie; null once deleted (30 days after the ask closed). */
+  path: string | null;
+}
+export interface AskDetailsDto {
+  priority: AskPriority;
+  body: string | null;
+  /** [] unless kind is choice. */
+  options: AskOptionDto[];
+  multiple: boolean;
+  attachments: AskAttachmentDto[];
+  links: AskLinkDto[];
+  context: AskContextDto | null;
+  answer: AskAnswer | null;
+  closedAt: string | null;
+  cancelReason: AskCancelReason | null;
+  withdrawReason: string | null;
+  replacesId: string | null;
+  replacedById: string | null;
+}
+
+/** What agents read (GET/LIST/WAIT/WITHDRAW on /api/agent/asks). */
+export interface AskDto {
+  id: string;
+  status: InteractionStatus;
+  kind: AskKind;
+  title: string;
+  priority: AskPriority;
+  createdAt: string;
+  expiresAt: string;
+  closedAt: string | null;
+  answer: AskAnswer | null;
+  message: string;
+  replacesId: string | null;
+  replacedById: string | null;
+  accepted: number;
+}
+
+export interface AskCreateResponse {
+  ask: AskDto;
+  accepted: number;
+  idempotent?: boolean;
+  /** Why nothing was pushed, e.g. "No active iOS devices are registered for this account." */
+  delivery?: string;
+  /** How to get the answer without blocking. */
+  wake: { event: typeof ASK_EVENT_NAME; arguments: { askId: string } };
+}
+
+export interface AskWithdrawResponse {
+  ask: AskDto;
+  changed: boolean;
+}
+
+/** `answer` values in an `ask.closed` event's payload. */
+export const ASK_EVENT_ANSWERS = [
+  "options",
+  "yes",
+  "no",
+  "approve",
+  "deny",
+  "text",
+  "more_context",
+  "dismissed",
+  "none",
+] as const;
+export type AskEventAnswer = (typeof ASK_EVENT_ANSWERS)[number];
+
+/** The minimal `ask.closed` payload: no answer text, note or body (read those with asks_get). */
+export interface AskClosedEventData {
+  askId: string;
+  status: Exclude<InteractionStatus, "pending">;
+  answer: AskEventAnswer;
+  title: string;
+  /** Omitted when the ask has no session. */
+  sessionId?: string;
+  closedAt: string;
+}
+
+/** What `askMessage` needs from an ask. */
+export interface AskMessageInput {
+  id: string;
+  status: InteractionStatus;
+  expiresAt: string;
+  answer: AskAnswer | null;
+  cancelReason: AskCancelReason | null;
+  withdrawReason: string | null;
+  replacedById: string | null;
+}
+
+const ASK_DEFAULT_ANSWER_LABELS = {
+  yes: "Yes",
+  no: "No",
+  approve: "Approve",
+  deny: "Deny",
+} as const;
+
+const ASK_STATUS_ANSWER_TYPES: Partial<
+  Record<InteractionStatus, keyof typeof ASK_DEFAULT_ANSWER_LABELS>
+> = { yes: "yes", no: "no", approved: "approve", denied: "deny" };
+
+function quoted(value: string): string {
+  return `"${value}"`;
+}
+
+function quotedList(values: readonly string[]): string {
+  const items = values.map(quoted);
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+function noteSentence(note: string | undefined): string {
+  return note ? ` Their note: ${quoted(note)}` : "";
+}
+
+/**
+ * The sentence an agent reads about an ask (`AskDto.message`): what happened
+ * and what to do next. User text is inserted as is, in straight quotes.
+ */
+export function askMessage(ask: AskMessageInput): string {
+  const answer = ask.answer;
+  switch (ask.status) {
+    case "pending":
+      return `Waiting for the user's answer. It expires at ${ask.expiresAt}.`;
+    case "answered": {
+      const options = answer?.type === "options" ? answer.options : [];
+      const recommended =
+        answer?.type === "options" && answer.recommended
+          ? options.length > 1
+            ? " (your recommendations)"
+            : " (your recommendation)"
+          : "";
+      const note = answer?.type === "options" ? answer.note : undefined;
+      return `The user chose ${quotedList(options)}${recommended}.${noteSentence(note)}`;
+    }
+    case "yes":
+    case "no":
+    case "approved":
+    case "denied": {
+      const fallback = ASK_STATUS_ANSWER_TYPES[ask.status] ?? "yes";
+      const type =
+        answer &&
+        (answer.type === "yes" ||
+          answer.type === "no" ||
+          answer.type === "approve" ||
+          answer.type === "deny")
+          ? answer
+          : { type: fallback, label: ASK_DEFAULT_ANSWER_LABELS[fallback], note: undefined };
+      const custom = type.label !== ASK_DEFAULT_ANSWER_LABELS[type.type] ? ` (${type.type})` : "";
+      return `The user answered ${quoted(type.label)}${custom}.${noteSentence(type.note)}`;
+    }
+    case "replied":
+      return `The user replied: ${quoted(answer?.type === "text" ? answer.text : "")}`;
+    case "more_context": {
+      const note = answer?.type === "more_context" ? answer.note : undefined;
+      return `The user needs more context before answering.${noteSentence(note)} Explain what this is about, what each option leads to and what you recommend, then ask again with replaces: ${quoted(ask.id)}.`;
+    }
+    case "dismissed":
+      return "The user dismissed this ask without answering. Don't wait on it: use your judgment, or drop it.";
+    case "expired":
+      return `Nobody answered before it expired at ${ask.expiresAt}. Decide without it, or ask again if it still matters.`;
+    case "canceled":
+      if (ask.cancelReason === "replaced") {
+        return ask.replacedById
+          ? `You replaced this ask with ${ask.replacedById}.`
+          : "You replaced this ask.";
+      }
+      return ask.withdrawReason
+        ? `You withdrew this ask: ${quoted(ask.withdrawReason)}.`
+        : "You withdrew this ask.";
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Ask uploads (files the agent's harkctl streams to Hark before the ask)
+// ---------------------------------------------------------------------------
+
+/** Display name of an upload: the basename with slashes as "_" and controls removed. */
+export function sanitizeUploadName(value: string): string {
+  let result = "";
+  for (const character of value) {
+    const code = character.codePointAt(0) as number;
+    if (character === "/" || character === "\\") result += "_";
+    else if (!isInvisibleOrControl(code)) result += character;
+  }
+  return result.trim();
+}
+
+export const uploadCreateSchema = z.object({
+  /** Basename; slashes become "_", controls are stripped. */
+  name: z.string().trim().overwrite(sanitizeUploadName).min(1).max(255),
+  size: z.number().int().min(1).max(ASK_LIMITS.fileBytes),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  contentType: z.string().trim().max(255).optional(),
+  context: askContextSchema.optional(),
+});
+export type UploadCreateInput = z.infer<typeof uploadCreateSchema>;
+
+export interface UploadDto {
+  id: string;
+  name: string;
+  size: number;
+  sha256: string;
+  status: "pending" | "ready";
+  kind: AskAttachmentKind | null;
+  contentType: string | null;
+  /** Unattached uploads are deleted at this time. */
+  expiresAt: string;
+  reused: boolean;
+}
+
+export interface UploadCreateResponse {
+  upload: UploadDto;
+  needsContent: boolean;
+}
+
+export interface UploadTokenResponse {
+  /** hark_upl_… */
+  uploadToken: string;
+  expiresAt: string;
+  maxFiles: number;
+  maxBytes: number;
+  maxFileBytes: number;
+  /** Exactly what to run, with the files appended. HARK_API_URL is included when this server isn't https://hark.fyi. */
+  command: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -2106,6 +2655,10 @@ export const interactionPushDataSchema = z.object({
     .optional(),
   avatarUrl: z.url().optional(),
   url: tapDestinationUrlSchema.optional(),
+  /** "ask" on asks; absent on classic prompts. Ignored by builds that predate it. */
+  format: z.literal("ask").optional(),
+  /** The ask's priority; absent on classic prompts. */
+  priority: z.enum(ASK_PRIORITIES).optional(),
 });
 export const notificationWithdrawalPushDataSchema = z.object({
   v: z.literal(PUSH_SCHEMA_VERSION),
@@ -2135,17 +2688,25 @@ export const oncallPageClaimedPushDataSchema = z.object({
   pageId: z.string().min(1),
   claimedBy: z.string(),
 });
+/** Silent command clearing an ask's notifications once it closes (answered anywhere, withdrawn, expired). */
+export const interactionClosedPushDataSchema = z.object({
+  v: z.literal(PUSH_SCHEMA_VERSION),
+  command: z.literal("interaction.closed"),
+  interactionId: z.string().min(1),
+});
 export const pushDataSchema = z.union([
   webhookPushDataSchema,
   interactionPushDataSchema,
   notificationWithdrawalPushDataSchema,
   oncallPagePushDataSchema,
   oncallPageClaimedPushDataSchema,
+  interactionClosedPushDataSchema,
 ]);
 export type OncallPagePushData = z.infer<typeof oncallPagePushDataSchema>;
 export type PushData = z.infer<typeof pushDataSchema>;
 export type InteractionPushData = z.infer<typeof interactionPushDataSchema>;
 export type NotificationWithdrawalPushData = z.infer<typeof notificationWithdrawalPushDataSchema>;
+export type InteractionClosedPushData = z.infer<typeof interactionClosedPushDataSchema>;
 
 // ---------------------------------------------------------------------------
 // Generic API envelope
