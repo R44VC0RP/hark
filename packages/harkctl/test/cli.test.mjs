@@ -2077,6 +2077,46 @@ test("ask upload retries a broken send with a new upload and never follows a red
       },
     );
 
+    // The server couldn't store the bytes (storage_unavailable): a new upload, after Retry-After.
+    let stored = 0;
+    let storageFailed = false;
+    const waits = [];
+    await withHttpServer(
+      (request) => {
+        if (request.path === "/api/agent/uploads") {
+          stored += 1;
+          const upload = uploadDto(`upl_${String(stored + 4).repeat(16)}`, request.body);
+          return { status: 201, body: { upload, needsContent: true } };
+        }
+        if (!storageFailed) {
+          storageFailed = true;
+          return {
+            status: 503,
+            headers: { "retry-after": "2" },
+            body: { error: "Couldn't store the file. Try again.", code: "storage_unavailable" },
+          };
+        }
+        const upload = uploadDto("upl_6666666666666666", request.body ?? {}, { status: "ready" });
+        return { body: { upload } };
+      },
+      async (apiUrl, requests) => {
+        const result = await execute(["ask", "upload", join(directory, "a.txt")], env(apiUrl), {
+          sleep: async (milliseconds) => waits.push(milliseconds),
+        });
+        assert.equal(result.exitCode, 0);
+        assert.deepEqual(
+          requests.map(({ method, path }) => `${method} ${path}`),
+          [
+            "POST /api/agent/uploads",
+            "POST /api/agent/uploads/upl_5555555555555555/content",
+            "POST /api/agent/uploads",
+            "POST /api/agent/uploads/upl_6666666666666666/content",
+          ],
+        );
+        assert.deepEqual(waits, [2000]);
+      },
+    );
+
     // A redirect is refused: the token never reaches the other server.
     await withHttpServer(
       () => ({ body: {} }),
@@ -2648,4 +2688,79 @@ test("ask list and withdraw call the ask routes", async () => {
   );
   await assert.rejects(execute(["ask", "list", "--status", "mine"], AGENT_ENV), /--status must be/);
   await assert.rejects(execute(["ask", "get"], AGENT_ENV), /requires an ask ID/);
+});
+
+test("interaction get and wait on an ask exit by the ask table; classic prompts keep theirs", async () => {
+  const interactionOf = (status, kind, ask = true) => ({
+    id: "int_aaaaaaaaaaaaaaaa",
+    kind,
+    status,
+    ...(ask ? { ask: { priority: "soon", answer: null } } : {}),
+  });
+  const cases = [
+    ["approval", "approved", 0],
+    ["approval", "replied", 11],
+    ["yes_no", "replied", 11],
+    ["choice", "answered", 0],
+    ["choice", "dismissed", 8],
+    ["choice", "more_context", 9],
+    ["choice", "canceled", 12],
+    ["reply", "replied", 0],
+    ["approval", "pending", 13],
+  ];
+  for (const [kind, status, exitCode] of cases) {
+    await withMockServer(
+      () => Response.json({ interaction: interactionOf(status, kind) }),
+      async () => {
+        const got = await execute(["interaction", "get", "int_aaaaaaaaaaaaaaaa"], AGENT_ENV);
+        assert.equal(got.exitCode, exitCode, `get ${kind} ${status}`);
+      },
+    );
+    if (status === "pending") continue;
+    await withMockServer(
+      () => Response.json({ interaction: interactionOf(status, kind), timedOut: false }),
+      async () => {
+        const waited = await execute(
+          ["interaction", "wait", "int_aaaaaaaaaaaaaaaa", "--timeout", "0"],
+          AGENT_ENV,
+        );
+        assert.equal(waited.exitCode, exitCode, `wait ${kind} ${status}`);
+      },
+    );
+  }
+  // A still-open ask after the timeout: 13. A classic prompt: 4, as before.
+  for (const [ask, exitCode] of [
+    [true, 13],
+    [false, 4],
+  ]) {
+    await withMockServer(
+      () =>
+        Response.json({ interaction: interactionOf("pending", "approval", ask), timedOut: true }),
+      async () => {
+        const waited = await execute(
+          ["interaction", "wait", "int_aaaaaaaaaaaaaaaa", "--timeout", "0"],
+          AGENT_ENV,
+        );
+        assert.equal(waited.exitCode, exitCode);
+      },
+    );
+  }
+  // Classic prompts are unchanged, pending included.
+  for (const [status, exitCode] of [
+    ["pending", 0],
+    ["approved", 0],
+    ["replied", 0],
+    ["denied", 5],
+    ["no", 5],
+    ["expired", 4],
+    ["canceled", 4],
+  ]) {
+    await withMockServer(
+      () => Response.json({ interaction: interactionOf(status, "approval", false) }),
+      async () => {
+        const got = await execute(["interaction", "get", "int_aaaaaaaaaaaaaaaa"], AGENT_ENV);
+        assert.equal(got.exitCode, exitCode, `classic ${status}`);
+      },
+    );
+  }
 });

@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { chmod, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
 import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
-import { askCommand } from "./ask.mjs";
+import { askCommand, askExitCode } from "./ask.mjs";
 import { main as permissionsMain } from "./permissions/cli.mjs";
 
 export const DEFAULT_API_URL = "https://hark.fyi";
@@ -657,6 +657,10 @@ export async function readStdinFor(options, command) {
 }
 
 function interactionExitCode(interaction) {
+  // An ask read through the classic commands exits by the ask table, so
+  // `interaction wait <ask> && deploy` can't run on Dismiss, More Context or a
+  // typed reply to an approval. Classic prompts keep their codes.
+  if (interaction.ask) return askExitCode(interaction);
   if (interaction.status === "denied" || interaction.status === "no") return 5;
   if (interaction.status === "canceled" || interaction.status === "expired") return 4;
   return 0;
@@ -1698,7 +1702,8 @@ export async function execute(argv, env = process.env, overrides = {}) {
     const body = await waitForInteraction(config, id, timeout, runtime);
     return {
       body,
-      exitCode: body.timedOut ? 4 : interactionExitCode(body.interaction),
+      // A still-open ask exits 13 (askExitCode), a timed-out classic prompt 4 as before.
+      exitCode: body.timedOut && !body.interaction?.ask ? 4 : interactionExitCode(body.interaction),
     };
   }
   if (group === "apps" && action === "share") {

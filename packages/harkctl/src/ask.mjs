@@ -411,8 +411,12 @@ function needsNewUpload(error) {
   return (
     error instanceof RequestError &&
     (error.status === 0 ||
+      error.status === 502 ||
+      error.status === 504 ||
       error.body?.code === "upload_in_progress" ||
-      error.body?.code === "upload_not_pending")
+      error.body?.code === "upload_not_pending" ||
+      // The server couldn't store the bytes (e.g. S3 reset the write) while we were sending.
+      error.body?.code === "storage_unavailable")
   );
 }
 
