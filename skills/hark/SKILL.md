@@ -365,7 +365,7 @@ Use the first that works:
    - `watching: true`: a Hark watch for this session is already open. Do nothing more.
    - `watching: false`: look at `automation_list` (in Code Mode, `tools.opencode.automation_list`). A Hark
      `ask.closed` watch for this session that is **active**: leave it. **Paused** (for example after Hark
-     was unreachable for a few seconds, or "Watch ended" after its last ask closed): resume it with
+     was unreachable for too long, or "Watch ended" after its last ask closed): resume it with
      `automation_resume`; it replays what it missed. **None**: create one with `automation_create`,
      passing `wake.opencode`'s `trigger`, `action` and `expires`, plus `server` in the trigger:
 
@@ -384,13 +384,21 @@ Use the first that works:
    `server` is the name of the Hark MCP server in the user's OpenCode config: the prefix of its tool
    names (`hark` in `hark_asks_create`). One watch covers every ask from the session. It also
    delivers a close from the 10 minutes before you created it, so an answer that beat you to it
-   still wakes you. It ends by itself once the session has no open asks (`automation_list` then
+   still wakes you. It stays open for 5 minutes after your last open ask closed, so a follow-up
+   ask right after reading an answer is covered too, then ends by itself (`automation_list` then
    shows it paused with "Watch ended: …"; that is expected). Then keep working on something else,
    or end your turn. Each time the user answers, your session receives that prompt; read the answer
    with `asks_get`. If `automation_create` is missing, says automations or event automations are
    disabled, or reports a limit, use 2 and 3 instead; don't retry it and don't change the user's
    OpenCode config yourself. Other clients with MCP Events: watch `ask.closed` with arguments
    `{ "askId" }` for each ask.
+
+   When Hark restarts (every deploy), the watch reconnects by itself, usually within a minute, and
+   then delivers anything answered meanwhile. If `automation_list` ever shows your Hark watch
+   paused with a connection error (Hark was unreachable for longer), resume it with
+   `automation_resume`; it replays what it missed. And whenever your session wakes for any other
+   reason (the user writes, another automation fires) while you have open asks, check them with
+   `asks_get` (or `asks_list`) before going on: an answer may be waiting.
 2. **`asks_wait`** `{ "id", "timeoutSeconds" }` (up to 600 seconds per call) while you have nothing else to
    do. It returns `timedOut: true` when there is no answer yet; the ask stays open on their phone.
 3. **`asks_get`** `{ "id" }` later, for example when the user is back. `asks_list` shows your open asks and

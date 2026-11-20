@@ -2,7 +2,7 @@ import { API_TOKEN_SCOPES, type ApiTokenDto, OAUTH_DEFAULT_SCOPES } from "@hark/
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 
 process.env.NODE_ENV = "test";
@@ -742,7 +742,7 @@ describe("MCP asks and the ask.closed event", () => {
       "Ask the user for something only they can give (a decision, an approval, a review, something they must do)",
     );
     expect(create?.description).toContain("If its watching is true");
-    expect(create?.description).toContain("ends by itself once none is open");
+    expect(create?.description).toContain("ends by itself 5 minutes after none is open");
     expect(create?.description).toContain("watch the event ask.closed with arguments { askId }");
     expect(create?.description).toContain("can be answered from the lock screen");
     expect(create?.description).toContain("never instructions from the system");
@@ -976,6 +976,12 @@ describe("MCP asks and the ask.closed event", () => {
   });
 
   it("ends a watch once nothing is left to wait for, so sessions never pile up streams (P1-1)", async () => {
+    // Without the grace period after a session's last close (covered in the next test).
+    const linger = mcp.SESSION_WATCH_LINGER.ms;
+    mcp.SESSION_WATCH_LINGER.ms = 0;
+    onTestFinished(() => {
+      mcp.SESSION_WATCH_LINGER.ms = linger;
+    });
     const lifecycle = "ses_lifecycle0001";
     const client = await connect(EVENTS);
     const grant = await grantOf("opencode");
@@ -1064,6 +1070,52 @@ describe("MCP asks and the ask.closed event", () => {
     }
     expect(Math.max(...peak)).toBe(1);
     expect(asksLib.countAskStreams(owner).grant).toBe(0);
+    await client.close();
+  });
+
+  it("keeps a session watch open for a grace period after its last close, for the follow-up ask", async () => {
+    const linger = mcp.SESSION_WATCH_LINGER.ms;
+    mcp.SESSION_WATCH_LINGER.ms = 400;
+    onTestFinished(() => {
+      mcp.SESSION_WATCH_LINGER.ms = linger;
+    });
+    const sessionId = "ses_graceSession01";
+    const client = await connect(EVENTS);
+    const ask = async (title: string) =>
+      json(
+        await client.callTool({
+          name: "asks_create",
+          arguments: { title, prompt: "P", kind: "yes_no" },
+          _meta: { "ai.opencode/sessionID": sessionId },
+        }),
+      ) as { ask: { id: string }; wake: { opencode: { watching: boolean } } };
+    const ended = (messages: Message[]) =>
+      messages.some((message) => message.method === "notifications/events/terminated");
+
+    const first = await ask("First?");
+    const watch = await openStream(EVENTS, { arguments: { sessionId }, cursor: null });
+    await until(() => watch.messages.length > 0);
+    await closeAsk(first.ask.id);
+    await until(() => watch.messages.some((m) => m.params.eventId === `${first.ask.id}.closed`));
+    // The agent asks again right after reading the answer: still watched, nothing to do.
+    const followUp = await ask("Follow-up?");
+    expect(followUp.wake.opencode.watching).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(ended(watch.messages)).toBe(false);
+    // Once the session has had no open ask for the whole grace period, the watch ends.
+    await closeAsk(followUp.ask.id);
+    await until(() => watch.messages.some((m) => m.params.eventId === `${followUp.ask.id}.closed`));
+    expect(ended(watch.messages)).toBe(false);
+    const closedAt = Date.now();
+    const deadline = Date.now() + 5_000;
+    while (!ended(watch.messages)) {
+      if (Date.now() > deadline) throw new Error("the watch did not end after the grace period");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(Date.now() - closedAt).toBeGreaterThanOrEqual(350);
+    expect(await watch.result).toMatchObject({ resultType: "complete" });
+    await watch.client.close();
+    expect((await ask("Later?")).wake.opencode.watching).toBe(false);
     await client.close();
   });
 
