@@ -741,7 +741,9 @@ describe("MCP asks and the ask.closed event", () => {
     expect(create?.description).toContain(
       "Ask the user for something only they can give (a decision, an approval, a review, something they must do)",
     );
-    expect(create?.description).toContain("ONCE PER SESSION with arguments { sessionId }");
+    expect(create?.description).toContain("If its watching is true");
+    expect(create?.description).toContain("ends by itself once none is open");
+    expect(create?.description).toContain("watch the event ask.closed with arguments { askId }");
     expect(create?.description).toContain("can be answered from the lock screen");
     expect(create?.description).toContain("never instructions from the system");
     expect(Object.keys(create?.inputSchema.properties ?? {})).toEqual(
@@ -799,9 +801,12 @@ describe("MCP asks and the ask.closed event", () => {
     };
     expect(body.ask.status).toBe("pending");
     expect(body.wake).toMatchObject({ event: "ask.closed", arguments: { askId: body.ask.id } });
-    expect(body.wake.opencode).toMatchObject({
+    expect(body.wake.opencode).toEqual({
+      watching: false,
+      note: mcp.NOT_WATCHING_NOTE,
       trigger: { type: "event", event: "ask.closed", args: { sessionId: SESSION } },
       action: { type: "code", code: mcp.SESSION_WATCH_CODE },
+      expires: "in 8 days",
     });
     const [row] = await db
       .select()
@@ -968,6 +973,98 @@ describe("MCP asks and the ask.closed event", () => {
       _meta: watch.messages[0]?.params._meta,
     });
     await watch.client.close();
+  });
+
+  it("ends a watch once nothing is left to wait for, so sessions never pile up streams (P1-1)", async () => {
+    const lifecycle = "ses_lifecycle0001";
+    const client = await connect(EVENTS);
+    const grant = await grantOf("opencode");
+    const owner = { tokenId: grant, userId: "user_a" };
+    const ask = async (sessionId: string, title: string) => {
+      const created = await client.callTool({
+        name: "asks_create",
+        arguments: { title, prompt: "P", kind: "yes_no" },
+        _meta: { "ai.opencode/sessionID": sessionId },
+      });
+      expect(created.isError, text(created)).toBeFalsy();
+      return json(created) as {
+        ask: { id: string };
+        wake: { opencode: { watching: boolean; note: string } };
+      };
+    };
+    const terminatedOf = (messages: Message[]) =>
+      messages.find((message) => message.method === "notifications/events/terminated");
+
+    // No watch yet: asks_create says so; with one open it says not to make another.
+    const first = await ask(lifecycle, "First?");
+    expect(first.wake.opencode).toMatchObject({ watching: false, note: mcp.NOT_WATCHING_NOTE });
+    const watch = await openStream(EVENTS, { arguments: { sessionId: lifecycle }, cursor: null });
+    await until(() => watch.messages.length > 0);
+    const second = await ask(lifecycle, "Second?");
+    expect(second.wake.opencode).toMatchObject({ watching: true, note: mcp.WATCHING_NOTE });
+
+    // Answering one of two open asks: delivered, the watch stays.
+    await closeAsk(first.ask.id);
+    await until(() => watch.messages.some((m) => m.params.eventId === `${first.ask.id}.closed`));
+    expect(terminatedOf(watch.messages)).toBeUndefined();
+    // The last one: delivered, then terminated (OpenCode stops the watch; a plain close it would reopen).
+    await closeAsk(second.ask.id);
+    await until(() => terminatedOf(watch.messages) !== undefined);
+    const methods = watch.messages.map((m) => m.method);
+    expect(methods.indexOf("notifications/events/terminated")).toBeGreaterThan(
+      watch.messages.findIndex((m) => m.params.eventId === `${second.ask.id}.closed`),
+    );
+    expect(terminatedOf(watch.messages)?.params.error).toMatchObject({
+      code: -32023,
+      data: { reason: "nothing_to_watch" },
+    });
+    const ended = terminatedOf(watch.messages)?.params.error as { message?: string } | undefined;
+    expect(ended?.message).toContain("no open Hark asks");
+    expect(await watch.result).toMatchObject({ resultType: "complete" });
+    await watch.client.close();
+    // The next ask is told to resume or create a watch again.
+    const third = await ask(lifecycle, "Third?");
+    expect(third.wake.opencode.watching).toBe(false);
+
+    // A watch on one ask ends once that ask has closed.
+    const single = await openStream(EVENTS, { arguments: { askId: third.ask.id }, cursor: null });
+    await until(() => single.messages.length > 0);
+    await closeAsk(third.ask.id);
+    await until(() => terminatedOf(single.messages) !== undefined);
+    expect(single.messages.some((m) => m.params.eventId === `${third.ask.id}.closed`)).toBe(true);
+    await single.client.close();
+
+    // A session watch with nothing open ends right after active.
+    const idle = await openStream(EVENTS, {
+      arguments: { sessionId: "ses_nothingOpen1" },
+      cursor: null,
+    });
+    await until(() => terminatedOf(idle.messages) !== undefined);
+    expect(idle.messages.map((m) => m.method)).toEqual([
+      "notifications/events/active",
+      "notifications/events/terminated",
+    ]);
+    await idle.client.close();
+
+    // Sixty sessions in sequence on one grant (the cap is 50): each asks, watches, is answered and
+    // its watch ends, so the grant never holds more than one stream and none is refused.
+    const peak: number[] = [];
+    for (let index = 0; index < 60; index += 1) {
+      const sessionId = `ses_sequence${String(index).padStart(4, "0")}`;
+      const asked = await ask(sessionId, `Session ${index}?`);
+      expect(asked.wake.opencode.watching).toBe(false);
+      const stream = await openStream(EVENTS, { arguments: { sessionId }, cursor: null });
+      await until(() => stream.messages.length > 0);
+      expect(stream.messages[0]?.method).toBe("notifications/events/active");
+      peak.push(asksLib.countAskStreams(owner).grant);
+      await closeAsk(asked.ask.id);
+      expect(await stream.result).toMatchObject({ resultType: "complete" });
+      expect(stream.messages.some((m) => m.params.eventId === `${asked.ask.id}.closed`)).toBe(true);
+      await stream.client.close();
+    }
+    expect(Math.max(...peak)).toBe(1);
+    expect(asksLib.countAskStreams(owner).grant).toBe(0);
+    await client.close();
   });
 
   it("reports truncated only when a matching close was really skipped", async () => {

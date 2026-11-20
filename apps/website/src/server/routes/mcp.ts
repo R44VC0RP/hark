@@ -18,9 +18,12 @@ import {
   type ServerNotification,
   type ServerRequest,
 } from "@modelcontextprotocol/sdk/types.js";
+import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { z } from "zod";
+import { db } from "../db";
+import { interaction } from "../db/schema";
 import {
   ASK_QUOTAS,
   ASK_RETENTION,
@@ -250,14 +253,17 @@ async function runTool(
     // The ask's session: an explicit context.sessionId, else the one OpenCode sent.
     const askSession = (args.context as { sessionId?: unknown } | undefined)?.sessionId;
     if (!session || typeof askSession !== "string" || !data.wake) return successResult(tool, data);
+    const watching = isSessionWatched(token.id, askSession);
     return successResult(tool, {
       ...data,
       wake: {
         ...data.wake,
         opencode: {
+          watching,
+          note: watching ? WATCHING_NOTE : NOT_WATCHING_NOTE,
           trigger: { type: "event", event: ASK_EVENT_NAME, args: { sessionId: askSession } },
           action: { type: "code", code: SESSION_WATCH_CODE },
-          note: "One watch per session: if this session has none yet, create it once with automation_create, setting server to the name of this Hark server in your OpenCode config. It covers this ask and every later one from the session.",
+          expires: SESSION_WATCH_EXPIRES,
         },
       },
     });
@@ -312,7 +318,7 @@ export const SESSION_CATCH_UP_MS = 10 * 60_000;
 export const ASK_CLOSED_EVENT = {
   name: ASK_EVENT_NAME,
   description:
-    "An ask you sent stopped waiting: answered, dismissed, needs more context, expired, withdrawn or replaced. The payload has only ids, the status and the kind of answer: read the ask with asks_get. Watch once per session with { sessionId }, not once per ask.",
+    "An ask you sent stopped waiting: answered, dismissed, needs more context, expired, withdrawn or replaced. The payload has only ids, the status and the kind of answer: read the ask with asks_get. Watch one ask with { askId }, or (OpenCode) every ask of a session with { sessionId }. A watch on an ask or a session ends with terminated once nothing is left to wait for.",
   delivery: ["push"],
   inputSchema: {
     type: "object",
@@ -320,12 +326,12 @@ export const ASK_CLOSED_EVENT = {
       askId: {
         type: "string",
         description:
-          "Only this ask (int_…). A close that happened before the watch started is still delivered.",
+          "Only this ask (int_…). A close that happened before the watch started is still delivered; the watch ends once the ask has closed.",
       },
       sessionId: {
         type: "string",
         description:
-          "Only asks from this OpenCode session (ses_…): one watch per session, recommended. Without a cursor it also delivers this session's closes from the 10 minutes before it started.",
+          "Only asks from this OpenCode session (ses_…): one watch per session. Without a cursor it also delivers this session's closes from the 10 minutes before it started; it ends once the session has no open asks.",
       },
     },
     additionalProperties: false,
@@ -347,6 +353,39 @@ export const ASK_CLOSED_EVENT = {
 };
 
 /** The OpenCode automation action for a session watch: wakes the session on every close. */
+/** A backstop on the suggested watch: a day past the longest an ask can stay open. */
+export const SESSION_WATCH_EXPIRES = "in 8 days";
+export const WATCHING_NOTE =
+  "A Hark watch for this session is open: it will wake you when they answer. Don't create another.";
+export const NOT_WATCHING_NOTE =
+  "No Hark watch is open for this session. Look at automation_list: if a Hark ask.closed watch for this session is active, leave it; if it is paused, resume it with automation_resume (it replays what it missed); if there is none, create one with automation_create using trigger (add server: the name of this Hark server in your config, the prefix of this tool's name), action and expires below. A watch ends by itself once this session has no open asks.";
+
+/** Session watches streaming in this process, by grant and session (for wake.opencode.watching). */
+const sessionStreams = new Map<string, number>();
+const sessionKey = (tokenId: string, sessionId: string) => `${tokenId}\u0000${sessionId}`;
+
+export function isSessionWatched(tokenId: string, sessionId: string): boolean {
+  return (sessionStreams.get(sessionKey(tokenId, sessionId)) ?? 0) > 0;
+}
+
+/** This grant's asks from the session that still wait for an answer. */
+function sessionHasOpenAsks(tokenId: string, sessionId: string): boolean {
+  return (
+    db
+      .select({ id: interaction.id })
+      .from(interaction)
+      .where(
+        and(
+          eq(interaction.requesterTokenId, tokenId),
+          eq(interaction.sessionId, sessionId),
+          eq(interaction.status, "pending"),
+        ),
+      )
+      .limit(1)
+      .get() !== undefined
+  );
+}
+
 export const SESSION_WATCH_CODE =
   "const d = input.event.data; return { send: { prompt: 'Hark ask ' + d.askId + ' closed (' + d.status + '). Read it with asks_get.' } }";
 
@@ -529,10 +568,23 @@ async function streamAskEvents(
     let heartbeat: ReturnType<typeof setTimeout> | undefined;
     let pumping: Promise<void> | undefined;
     let pumpAgain = false;
+    // A watch on one session (not one ask) counts as that session's watch.
+    const watchedSession =
+      input.filter.sessionId && !input.filter.askId
+        ? sessionKey(token.id, input.filter.sessionId)
+        : undefined;
+    if (watchedSession) {
+      sessionStreams.set(watchedSession, (sessionStreams.get(watchedSession) ?? 0) + 1);
+    }
 
     const finish = (result?: Record<string, unknown>) => {
       if (closed) return;
       closed = true;
+      if (watchedSession) {
+        const left = (sessionStreams.get(watchedSession) ?? 1) - 1;
+        if (left > 0) sessionStreams.set(watchedSession, left);
+        else sessionStreams.delete(watchedSession);
+      }
       clearTimeout(heartbeat);
       clearTimeout(lifetime);
       unsubscribe();
@@ -545,7 +597,7 @@ async function streamAskEvents(
 
     const arm = () => {
       clearTimeout(heartbeat);
-      if (!closed) heartbeat = setTimeout(() => void beat(), heartbeatMs);
+      if (!closed) heartbeat = setTimeout(beatSafely, heartbeatMs);
     };
 
     const forward = (cursor: AskCursor): string => {
@@ -620,10 +672,49 @@ async function streamAskEvents(
             if (closedAt < position.closedAt - EVENT_LOOKBACK_MS) sent.delete(eventId);
           }
         } while (pumpAgain && !closed);
-      })().finally(() => {
-        pumping = undefined;
-      });
+        await endIfNothingLeft();
+      })()
+        .catch(fail)
+        .finally(() => {
+          pumping = undefined;
+        });
       return pumping;
+    };
+
+    /**
+     * A watch on one ask or one session ends once nothing is left to wait for:
+     * the ask closed, or the session has no open asks, and every close was sent.
+     * `terminated` (not a plain close, which OpenCode reconnects) is what makes
+     * OpenCode stop the watch and release the stream; its message says why.
+     */
+    const endIfNothingLeft = async () => {
+      if (closed) return;
+      let reason: string | undefined;
+      if (input.filter.askId) {
+        if (askForToken(token.id, input.filter.askId)?.status !== "pending") {
+          reason = "Watch ended: the ask closed and its answer was sent. Read it with asks_get.";
+        }
+      } else if (input.filter.sessionId) {
+        if (!sessionHasOpenAsks(token.id, input.filter.sessionId)) {
+          reason =
+            "Watch ended: this session has no open Hark asks. After your next asks_create, follow its wake.opencode (resume this watch or create one).";
+        }
+      }
+      if (!reason) return;
+      await send("notifications/events/terminated", {
+        error: {
+          code: EVENT_ERRORS.notFound,
+          message: reason,
+          data: { reason: "nothing_to_watch" },
+        },
+      });
+      finish(complete);
+    };
+
+    /** A database error inside the stream ends it (the client reconnects from its cursor), never the process. */
+    const fail = (error: unknown) => {
+      console.error("ask.closed stream failed", error);
+      finish(complete);
     };
 
     /**
@@ -642,12 +733,16 @@ async function streamAskEvents(
         }));
       }
     };
+    const beatSafely = () => {
+      beat().catch(fail);
+    };
 
     // Subscribe before replaying, so nothing closing meanwhile is missed. The
     // query runs after the closing transaction has committed.
     const unsubscribe = onAskClosed((closedAsk) => {
       if (closedAsk.tokenId === token.id) queueMicrotask(() => void pump());
     });
+    // (pump catches its own failures.)
     const unregister = registerAskStream(() => finish(complete), owner);
     const lifetime = setTimeout(() => finish(complete), ASK_STREAM_TIMING.lifetimeMs);
     extra.signal.addEventListener("abort", onAbort, { once: true });
@@ -665,7 +760,7 @@ async function streamAskEvents(
       // A revoked grant ends the stream at the first send.
       if (closed) return;
       await pump();
-    })();
+    })().catch(fail);
   });
 }
 

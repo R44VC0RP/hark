@@ -358,8 +358,14 @@ the user instead of waiting.
 
 Use the first that works:
 
-1. **OpenCode with MCP Events: one watch per session.** After your first `asks_create` in a
-   session, call `automation_create` (in Code Mode, `tools.opencode.automation_create`) once:
+1. **OpenCode with MCP Events: one watch per session.** Every `asks_create` result in OpenCode has
+   `wake.opencode`:
+   - `watching: true`: a Hark watch for this session is already open. Do nothing more.
+   - `watching: false`: look at `automation_list` (in Code Mode, `tools.opencode.automation_list`). A Hark
+     `ask.closed` watch for this session that is **active**: leave it. **Paused** (for example after Hark
+     was unreachable for a few seconds, or "Watch ended" after its last ask closed): resume it with
+     `automation_resume`; it replays what it missed. **None**: create one with `automation_create`,
+     passing `wake.opencode`'s `trigger`, `action` and `expires`, plus `server` in the trigger:
 
    ```json
    {
@@ -368,21 +374,21 @@ Use the first that works:
      "action": {
        "type": "code",
        "code": "const d = input.event.data; return { send: { prompt: 'Hark ask ' + d.askId + ' closed (' + d.status + '). Read it with asks_get.' } }"
-     }
+     },
+     "expires": "in 8 days"
    }
    ```
 
-   `sessionId` is your OpenCode session: `asks_create` returns this trigger, with it filled in, in
-   `wake.opencode` (your shell also has it as `$OPENCODE_SESSION_ID`). `server` is the name of the
-   Hark MCP server in the user's OpenCode config: the prefix of its tool names (`hark` in
-   `hark_asks_create`). That one watch covers every ask from this session, so don't create
-   another for later asks, and a close that comes before you've created it (within 10 minutes of
-   the ask) is still delivered. Then keep working on something else, or end your turn. Each time
-   the user answers, your session receives that prompt; read the answer with `asks_get`. The
-   watch survives OpenCode and Hark restarts. If `automation_create` is missing, says automations
-   or event automations are disabled, or reports a limit, use 2 and 3 instead; don't retry it and
-   don't change the user's OpenCode config yourself. Other clients with MCP Events: watch
-   `ask.closed` with arguments `{ "sessionId" }`, or `{ "askId" }` for a single ask.
+   `server` is the name of the Hark MCP server in the user's OpenCode config: the prefix of its tool
+   names (`hark` in `hark_asks_create`). One watch covers every ask from the session. It also
+   delivers a close from the 10 minutes before you created it, so an answer that beat you to it
+   still wakes you. It ends by itself once the session has no open asks (`automation_list` then
+   shows it paused with "Watch ended: …"; that is expected). Then keep working on something else,
+   or end your turn. Each time the user answers, your session receives that prompt; read the answer
+   with `asks_get`. If `automation_create` is missing, says automations or event automations are
+   disabled, or reports a limit, use 2 and 3 instead; don't retry it and don't change the user's
+   OpenCode config yourself. Other clients with MCP Events: watch `ask.closed` with arguments
+   `{ "askId" }` for each ask.
 2. **`asks_wait`** `{ "id", "timeoutSeconds" }` (up to 600 seconds per call) while you have nothing else to
    do. It returns `timedOut: true` when there is no answer yet; the ask stays open on their phone.
 3. **`asks_get`** `{ "id" }` later, for example when the user is back. `asks_list` shows your open asks and

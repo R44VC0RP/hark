@@ -174,7 +174,9 @@ harkctl ask wait int_… --timeout 10m
 - `ask upload <file>...` uploads files for an ask, one at a time (each 1 byte to 50 MB, any type;
   every path is checked before anything is sent), and prints
   `{ "uploads": [{ "id", "name", "size", "sha256", "kind", "contentType", "reused" }], "context" }`.
-  Pass the IDs as an ask's `attachments`. Identical bytes uploaded in the last 7 days are reused.
+  Pass the IDs as an ask's `attachments`. Sending the same file (same name and bytes) again with the
+  same credential returns the earlier upload (`reused: true`) while it is attached to an ask or
+  under 23 hours old.
   Uploads never attached to an ask are deleted after a day.
 - `ask get <ask_id>`, `ask wait <ask_id> [--timeout <duration>]` (default `60s`, any length),
   `ask list [--status open|closed|all]` and `ask withdraw <ask_id> [--reason <text>]` read and
