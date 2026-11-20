@@ -1572,12 +1572,23 @@ describe("asks", () => {
       answer: { type: "deny", label: "Deny" },
     });
 
-    for (const kind of [
-      { options: [{ label: "A" }, { label: "B" }] },
-      { kind: "yes_no" },
-      { kind: "approval" },
-      {},
-    ]) {
+    // A typed reply works on every kind, and the agent is told it isn't the approval, yes or
+    // option it asked for.
+    for (const [kind, message] of [
+      [
+        { options: [{ label: "A" }, { label: "B" }] },
+        'The user replied in words instead of picking an option: "Use staging". Read it as their answer; no option was chosen.',
+      ],
+      [
+        { kind: "yes_no" },
+        'The user replied in words instead of answering yes or no: "Use staging". Treat it as their comment, not as a yes; if you need a yes, ask again.',
+      ],
+      [
+        { kind: "approval" },
+        'The user replied in words instead of approving: "Use staging". A reply is not an approval, even if it sounds like one: don\'t do what you asked about on the strength of it. If you still need their approval, ask again with kind approval.',
+      ],
+      [{}, 'The user replied: "Use staging"'],
+    ] as const) {
       const ask = await newAsk({ title: "Q?", prompt: "P", ...kind });
       expect((await answerAsk(ask.id, { action: "reply", response: "Use staging" })).status).toBe(
         200,
@@ -1585,7 +1596,7 @@ describe("asks", () => {
       expect(await askFromAgent(ask.id)).toMatchObject({
         status: "replied",
         answer: { type: "text", text: "Use staging" },
-        message: 'The user replied: "Use staging"',
+        message,
       });
     }
 

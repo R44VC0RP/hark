@@ -402,7 +402,7 @@ do next.
 | --- | --- | --- |
 | `answered` | `answer.options` they chose; `answer.recommended` is true when it was your pick; maybe `answer.note` | Do what they chose, taking the note into account |
 | `yes`, `no`, `approved`, `denied` | `answer.label` is the button they saw; maybe a note | Go ahead only on `yes` or `approved` |
-| `replied` | `answer.text` they typed (any kind can be answered this way) | Read it as an answer to your question |
+| `replied` | `answer.text` they typed (any kind can be answered this way) | Read it as their answer. On an `approval` or `yes_no` ask it is **not** an approval or a yes, even "yes, go ahead": don't do the thing on it; ask again with kind `approval` if you still need one. On a `choice` ask no option was chosen |
 | `more_context` | They need more information; the note may say what | Explain better, then ask again with `replaces: "<id>"` |
 | `dismissed` | They won't answer | Don't wait or ask again; decide yourself or drop it |
 | `expired` | Nobody answered in time | Decide without it, or ask again if it still matters |

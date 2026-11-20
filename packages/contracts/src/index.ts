@@ -1697,6 +1697,8 @@ export interface AskClosedEventData {
 export interface AskMessageInput {
   id: string;
   status: InteractionStatus;
+  /** Words a typed reply by what the ask asked for (a reply to an approval is not an approval). */
+  kind?: AskKind;
   expiresAt: string;
   answer: AskAnswer | null;
   cancelReason: AskCancelReason | null;
@@ -1765,8 +1767,21 @@ export function askMessage(ask: AskMessageInput): string {
       const custom = type.label !== ASK_DEFAULT_ANSWER_LABELS[type.type] ? ` (${type.type})` : "";
       return `The user answered ${quoted(type.label)}${custom}.${noteSentence(type.note)}`;
     }
-    case "replied":
-      return `The user replied: ${quoted(answer?.type === "text" ? answer.text : "")}`;
+    case "replied": {
+      // Any ask can be answered in words (the lock screen's Reply, older apps). That is never the
+      // approval, yes or option the ask asked for, however it is worded.
+      const text = quoted(answer?.type === "text" ? answer.text : "");
+      if (ask.kind === "approval") {
+        return `The user replied in words instead of approving: ${text}. A reply is not an approval, even if it sounds like one: don't do what you asked about on the strength of it. If you still need their approval, ask again with kind approval.`;
+      }
+      if (ask.kind === "yes_no") {
+        return `The user replied in words instead of answering yes or no: ${text}. Treat it as their comment, not as a yes; if you need a yes, ask again.`;
+      }
+      if (ask.kind === "choice") {
+        return `The user replied in words instead of picking an option: ${text}. Read it as their answer; no option was chosen.`;
+      }
+      return `The user replied: ${text}`;
+    }
     case "more_context": {
       const note = answer?.type === "more_context" ? answer.note : undefined;
       return `The user needs more context before answering.${noteSentence(note)} Explain what this is about, what each option leads to and what you recommend, then ask again with replaces: ${quoted(ask.id)}.`;

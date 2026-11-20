@@ -639,6 +639,28 @@ describe("askMessage", () => {
         'The user replied: "Use the staging DB"',
       ],
       [
+        { status: "replied", kind: "reply", answer: { type: "text", text: "Use the staging DB" } },
+        'The user replied: "Use the staging DB"',
+      ],
+      // A typed reply is never the approval, yes or option the ask asked for (e2e: an agent read
+      // "Yes, go ahead and drop it." on an approval ask as an approval).
+      [
+        {
+          status: "replied",
+          kind: "approval",
+          answer: { type: "text", text: "Yes, go ahead and drop it." },
+        },
+        'The user replied in words instead of approving: "Yes, go ahead and drop it.". A reply is not an approval, even if it sounds like one: don\'t do what you asked about on the strength of it. If you still need their approval, ask again with kind approval.',
+      ],
+      [
+        { status: "replied", kind: "yes_no", answer: { type: "text", text: "Sure" } },
+        'The user replied in words instead of answering yes or no: "Sure". Treat it as their comment, not as a yes; if you need a yes, ask again.',
+      ],
+      [
+        { status: "replied", kind: "choice", answer: { type: "text", text: "Hold it" } },
+        'The user replied in words instead of picking an option: "Hold it". Read it as their answer; no option was chosen.',
+      ],
+      [
         { status: "more_context", answer: { type: "more_context" } },
         'The user needs more context before answering. Explain what this is about, what each option leads to and what you recommend, then ask again with replaces: "int_8Kq2ZsVd0aR1xYbT".',
       ],

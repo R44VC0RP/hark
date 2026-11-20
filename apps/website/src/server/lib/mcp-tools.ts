@@ -109,7 +109,7 @@ const ASKS_CREATE_GUIDANCE = [
   "",
   "Only an ask with just a title and a prompt can be answered from the lock screen; a body, attachments or links make them open it first. For a quick yes/no answerable from the lock screen, keep it to a title and a prompt.",
   "",
-  "They can also dismiss an ask or ask you for more context; handle both. One decision per ask. Never ask for a password, token or code: ask them to sign in themselves and reply when done. Only a person can answer; you cannot answer for them.",
+  "They can also dismiss an ask, ask you for more context, or type a reply instead of tapping; handle all three. A typed reply to an approval or yes/no ask is never an approval or a yes, however it is worded. One decision per ask. Never ask for a password, token or code: ask them to sign in themselves and reply when done. Only a person can answer; you cannot answer for them.",
   "",
   "To get the answer without polling, watch the event ask.closed ONCE PER SESSION with arguments { sessionId }, not once per ask. In OpenCode, after your first asks_create in a session, call automation_create once with the trigger and action in this result's wake.opencode, adding server: <the name of this Hark server in your config, the prefix of this tool's name>; it covers every later ask from the session, so don't create another. Then end your turn or keep working; your session wakes each time they answer. If you can't create it, or it reports a limit, don't retry: call asks_wait (up to 10 minutes per call) or asks_get later. Don't repeat the ask in chat while it is open.",
   "",

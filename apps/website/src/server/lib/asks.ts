@@ -235,6 +235,7 @@ export function toAskDto(row: InteractionRow): AskDto {
     message: askMessage({
       id: row.id,
       status,
+      kind: row.kind as AskKind,
       expiresAt,
       answer: row.answer ?? null,
       cancelReason: cancelReasonOf(row),
