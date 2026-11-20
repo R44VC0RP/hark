@@ -1,6 +1,12 @@
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 
 const DEV_SECRET = "hark-insecure-dev-secret-change-me";
+
+/** Compose passes absent optional values as empty strings. */
+const optionalSetting = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((value) => (value === "" ? undefined : value), schema.optional());
 
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -62,6 +68,28 @@ const envSchema = z.object({
   ACCOUNT_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(300),
   PRO_SERVICE_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(300),
   PRO_ACCOUNT_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(1500),
+  // Attachment settings are read leniently: a wrong or missing one turns
+  // uploads off with an error in the log, never stops the server (below).
+  /**
+   * Where ask attachments live: disk (development, tests, Studio lanes), s3
+   * (production, once the bucket and key exist) or off (uploads answer 503).
+   * Default: disk outside production, off in production.
+   */
+  ATTACHMENTS_DRIVER: optionalSetting(z.string()),
+  /** disk only. Default: <dirname(DATABASE_URL)>/attachments. */
+  ATTACHMENTS_DIR: optionalSetting(z.string()),
+  /** s3 only. */
+  ATTACHMENTS_BUCKET: optionalSetting(z.string()),
+  ATTACHMENTS_REGION: optionalSetting(z.string()),
+  /** s3 only: the hark-attachments IAM user's key (SSM SecureStrings). */
+  ATTACHMENTS_ACCESS_KEY_ID: optionalSetting(z.string()),
+  ATTACHMENTS_SECRET_ACCESS_KEY: optionalSetting(z.string()),
+  /**
+   * "1" lets attachment bytes arrive without Content-Length (chunked), still
+   * streamed and capped at the declared size. Only for an edge that drops
+   * Content-Length on the way in; off by default (411 instead).
+   */
+  ATTACHMENTS_ALLOW_CHUNKED: optionalSetting(z.string()),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -71,7 +99,64 @@ if (!parsed.success) {
   process.exit(1);
 }
 
-export const env = parsed.data;
+function defaultAttachmentsDir(databaseUrl: string): string {
+  // An in-memory database (tests) has no folder to sit next to.
+  if (databaseUrl === ":memory:") return join(tmpdir(), `hark-attachments-${process.pid}`);
+  return join(dirname(resolve(databaseUrl)), "attachments");
+}
+
+export type AttachmentsDriver = "disk" | "s3" | "off";
+
+/**
+ * The attachment driver to run with, and why it is off when it was asked for
+ * but cannot run. Never throws: uploads are optional, prompts and pages are not.
+ */
+function resolveAttachments(settings: z.infer<typeof envSchema>): {
+  driver: AttachmentsDriver;
+  problem: string | null;
+} {
+  const production = settings.NODE_ENV === "production";
+  const requested = settings.ATTACHMENTS_DRIVER?.trim().toLowerCase();
+  if (requested === undefined) return { driver: production ? "off" : "disk", problem: null };
+  if (requested !== "disk" && requested !== "s3" && requested !== "off") {
+    return {
+      driver: "off",
+      problem: `ATTACHMENTS_DRIVER must be disk, s3 or off (got "${settings.ATTACHMENTS_DRIVER}")`,
+    };
+  }
+  if (requested === "disk" && production) {
+    // The production root volume is 20 GiB and holds the database.
+    return { driver: "off", problem: "ATTACHMENTS_DRIVER=disk is not allowed in production" };
+  }
+  if (requested === "s3") {
+    const missing = (
+      ["ATTACHMENTS_BUCKET", "ATTACHMENTS_ACCESS_KEY_ID", "ATTACHMENTS_SECRET_ACCESS_KEY"] as const
+    ).filter((key) => !settings[key]?.trim());
+    if (missing.length > 0) {
+      return { driver: "off", problem: `ATTACHMENTS_DRIVER=s3 needs ${missing.join(", ")}` };
+    }
+  }
+  return { driver: requested, problem: null };
+}
+
+const attachments = resolveAttachments(parsed.data);
+/** Why attachments are off although a driver was configured; logged once at start. */
+export const attachmentsProblem = attachments.problem;
+
+export const env = {
+  ...parsed.data,
+  /** The driver actually in use ("off" when the configured one cannot run). */
+  ATTACHMENTS_DRIVER: attachments.driver,
+  ATTACHMENTS_DIR:
+    parsed.data.ATTACHMENTS_DIR?.trim() || defaultAttachmentsDir(parsed.data.DATABASE_URL),
+  ATTACHMENTS_BUCKET: parsed.data.ATTACHMENTS_BUCKET?.trim() || undefined,
+  ATTACHMENTS_REGION: parsed.data.ATTACHMENTS_REGION?.trim() || "us-east-1",
+  ATTACHMENTS_ACCESS_KEY_ID: parsed.data.ATTACHMENTS_ACCESS_KEY_ID?.trim() || undefined,
+  ATTACHMENTS_SECRET_ACCESS_KEY: parsed.data.ATTACHMENTS_SECRET_ACCESS_KEY?.trim() || undefined,
+  ATTACHMENTS_ALLOW_CHUNKED: ["1", "true", "yes"].includes(
+    parsed.data.ATTACHMENTS_ALLOW_CHUNKED?.trim().toLowerCase() ?? "",
+  ),
+};
 
 /** Startup checks that warn (dev) or fail (production) without real credentials. */
 export function assertRuntimeEnv(): void {
@@ -113,6 +198,17 @@ export function assertRuntimeEnv(): void {
   }
   if (env.NODE_ENV === "production" && new URL(env.APP_URL).protocol !== "https:") {
     problems.push("APP_URL is not https — production must be served over TLS.");
+  }
+
+  if (attachmentsProblem) {
+    // Loud, but not fatal: everything except attachments keeps working.
+    console.error(
+      `[env] ${attachmentsProblem}. Ask attachments are OFF (uploads answer 503 uploads_unavailable) until this is fixed.`,
+    );
+  } else if (env.NODE_ENV === "production" && env.ATTACHMENTS_DRIVER === "off") {
+    problems.push(
+      "ATTACHMENTS_DRIVER is off — agents can't attach files to asks until the attachments bucket and key are configured (ATTACHMENTS_DRIVER=s3).",
+    );
   }
 
   if (env.NODE_ENV === "production" && env.BETTER_AUTH_SECRET === DEV_SECRET) {

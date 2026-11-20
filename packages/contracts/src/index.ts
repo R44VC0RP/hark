@@ -1483,8 +1483,9 @@ export const askCreateSchema = z
       .max(ASK_LIMITS.optionsMax)
       .optional(),
     multiple: z.boolean().optional(),
-    primaryLabel: interactionActionLabelSchema.optional(),
-    secondaryLabel: interactionActionLabelSchema.optional(),
+    /** Same 24-character limit as classic labels, but sanitized like every ask line. */
+    primaryLabel: askLine(24).optional(),
+    secondaryLabel: askLine(24).optional(),
     priority: z.enum(ASK_PRIORITIES).optional(),
     attachments: z.array(askAttachmentRefSchema).max(ASK_LIMITS.attachments).optional(),
     links: z.array(askLinkSchema).max(ASK_LIMITS.links).optional(),
@@ -1517,7 +1518,8 @@ export const askCreateSchema = z
       });
     }
     if (value.options) {
-      const labels = value.options.map((option) => option.label.toLowerCase());
+      // NFC first, so two labels that only differ in composition can't look identical.
+      const labels = value.options.map((option) => option.label.normalize("NFC").toLowerCase());
       if (new Set(labels).size !== labels.length) {
         context.addIssue({
           code: "custom",
@@ -1678,12 +1680,14 @@ export const ASK_EVENT_ANSWERS = [
 ] as const;
 export type AskEventAnswer = (typeof ASK_EVENT_ANSWERS)[number];
 
-/** The minimal `ask.closed` payload: no answer text, note or body (read those with asks_get). */
+/**
+ * The minimal `ask.closed` payload: no free text at all (no title, answer,
+ * note or body); agents read those with asks_get.
+ */
 export interface AskClosedEventData {
   askId: string;
   status: Exclude<InteractionStatus, "pending">;
   answer: AskEventAnswer;
-  title: string;
   /** Omitted when the ask has no session. */
   sessionId?: string;
   closedAt: string;
@@ -1800,7 +1804,13 @@ export function sanitizeUploadName(value: string): string {
 
 export const uploadCreateSchema = z.object({
   /** Basename; slashes become "_", controls are stripped. */
-  name: z.string().trim().overwrite(sanitizeUploadName).min(1).max(255),
+  name: z
+    .string()
+    .trim()
+    .overwrite(sanitizeUploadName)
+    .min(1)
+    .max(255)
+    .refine((value) => value !== "." && value !== "..", "Name the file, not a folder"),
   size: z.number().int().min(1).max(ASK_LIMITS.fileBytes),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   contentType: z.string().trim().max(255).optional(),
@@ -2647,7 +2657,13 @@ export const interactionPushDataSchema = z.object({
   interactionKind: interactionKindSchema,
   sourceName: z.string(),
   conversationId: z.string(),
-  categoryId: z.enum([HARK_APPROVAL_CATEGORY_ID, HARK_YES_NO_CATEGORY_ID, HARK_REPLY_CATEGORY_ID]),
+  /**
+   * The lock-screen category. Absent on asks with a body, attachments or links:
+   * those offer no actions, so a tap opens the ask and the person sees it all.
+   */
+  categoryId: z
+    .enum([HARK_APPROVAL_CATEGORY_ID, HARK_YES_NO_CATEGORY_ID, HARK_REPLY_CATEGORY_ID])
+    .optional(),
   actionDigest: z.string().regex(/^[a-f0-9]{64}$/),
   responseToken: z
     .string()

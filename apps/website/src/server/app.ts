@@ -1,9 +1,10 @@
-import { MCP_PATH } from "@hark/contracts";
+import { ASK_LIMITS, MCP_PATH } from "@hark/contracts";
 import { type Context, Hono, type Next } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import { auth } from "./auth";
+import { env } from "./env";
 import { reportServerError } from "./lib/ops";
 import { canonicalOrigin, isLegacyRequest } from "./lib/origins";
 import { INTERNAL_AGENT_TOKEN } from "./middleware";
@@ -15,6 +16,7 @@ import { analyticsRoute } from "./routes/analytics";
 import { apiTokensAgentRoute, apiTokensRoute } from "./routes/api-tokens";
 import { appleAuthRoute } from "./routes/apple-auth";
 import { appPassJwksRoute, appsAgentRoute, appsSessionRoute } from "./routes/apps";
+import { ATTACHMENT_CSP, asksAgentRoute, asksSessionRoute, uploadsAgentRoute } from "./routes/asks";
 import { billingAgentRoute, billingRoute } from "./routes/billing";
 import { deviceAuthorizationRoute } from "./routes/device-authorization";
 import { devicesAgentRoute, devicesRoute } from "./routes/devices";
@@ -76,6 +78,18 @@ async function accessLog(c: Context, next: Next): Promise<void> {
   const path = redactLogPath(c.req.path);
   console.log(`${c.req.method} ${path} ${c.res.status} ${Date.now() - startedAt}ms`);
 }
+
+// Attachment bytes carry a stricter policy than pages. Registered before
+// secureHeaders, so it runs after it and the global policy cannot replace it.
+app.use("/api/asks/*", async (c, next) => {
+  await next();
+  try {
+    c.res.headers.set("Content-Security-Policy", ATTACHMENT_CSP);
+  } catch {
+    c.res = new Response(c.res.body, c.res);
+    c.res.headers.set("Content-Security-Policy", ATTACHMENT_CSP);
+  }
+});
 
 // Anti-framing matters most on /oauth/consent and /cli/authorize, which grant
 // access in one click. Images may come from any https origin (avatars, app
@@ -149,7 +163,35 @@ app.use("*", async (c, next) => {
 // MCP tool calls wrap agent payloads in JSON-RPC, so /mcp gets more headroom.
 const defaultBodyLimit = bodyLimit({ maxSize: 64 * 1024 });
 const mcpBodyLimit = bodyLimit({ maxSize: MCP_MAX_BODY_BYTES });
-app.use("*", (c, next) => (c.req.path === MCP_PATH ? mcpBodyLimit : defaultBodyLimit)(c, next));
+/** Raw file bytes for an ask attachment, streamed to storage by the route. */
+const UPLOAD_CONTENT_PATH = /^\/api\/agent\/uploads\/[^/]+\/content$/;
+/**
+ * Hono's bodyLimit buffers a body without Content-Length in memory, before
+ * any credential check, so the upload route never goes through it. This check
+ * reads no bytes: it refuses a chunked body (411, unless the edge is known to
+ * drop Content-Length: ATTACHMENTS_ALLOW_CHUNKED) and a declared length over
+ * 50 MiB (413). The route authenticates next, then streams the body through a
+ * counter capped at the upload's declared size.
+ */
+async function uploadContentLimit(c: Context, next: Next): Promise<Response | undefined> {
+  const length = c.req.header("content-length");
+  const chunked = length === undefined || c.req.header("transfer-encoding") !== undefined;
+  if (chunked && !env.ATTACHMENTS_ALLOW_CHUNKED) {
+    return c.json({ error: "Content-Length is required", code: "length_required" }, 411);
+  }
+  if (length !== undefined && (!/^\d+$/.test(length) || Number(length) > ASK_LIMITS.fileBytes)) {
+    return c.json({ error: "Files can be at most 50 MB.", code: "file_too_large" }, 413);
+  }
+  await next();
+  return undefined;
+}
+app.use("*", (c, next) => {
+  if (c.req.path === MCP_PATH) return mcpBodyLimit(c, next);
+  if (c.req.method === "POST" && UPLOAD_CONTENT_PATH.test(c.req.path)) {
+    return uploadContentLimit(c, next);
+  }
+  return defaultBodyLimit(c, next);
+});
 
 if (process.env.NODE_ENV !== "test") {
   app.use("*", accessLog);
@@ -273,6 +315,8 @@ app.route("/api/agent", agentOpenApiRoute);
 app.route("/api/agent/activities", activitiesAgentRoute);
 app.route("/api/agent/activity-feed", activityFeedAgentRoute);
 app.route("/api/agent/apps", appsAgentRoute);
+app.route("/api/agent/asks", asksAgentRoute);
+app.route("/api/agent/uploads", uploadsAgentRoute);
 app.route("/api/agent/billing", billingAgentRoute);
 app.route("/api/agent/devices", devicesAgentRoute);
 app.route("/api/agent/feedback", feedbackAgentRoute);
@@ -285,6 +329,7 @@ app.route("/api/agent/tokens", apiTokensAgentRoute);
 app.route("/api/agent", agentRoute);
 app.route("/api/activities", activitiesSessionRoute);
 app.route("/api/apps", appsSessionRoute);
+app.route("/api/asks", asksSessionRoute);
 app.route("/api/activity-feed", activityFeedRoute);
 app.route("/api/inbox", inboxRoute);
 app.route("/api/interactions", interactionResponseRoute);
