@@ -24,7 +24,7 @@ import { LiveActivityRow } from "../../../src/components/inbox/live-activity-row
 import { ProjectRow } from "../../../src/components/inbox/project-row";
 import { type RequestAction, RequestRow } from "../../../src/components/inbox/request-row";
 import { ApiError, api } from "../../../src/lib/api";
-import { publishInboxCounts } from "../../../src/lib/app-directory";
+import { publishInboxCounts, waitingCount } from "../../../src/lib/app-directory";
 import {
   type AskInteraction,
   answerText,
@@ -269,7 +269,7 @@ export default function InboxScreen() {
     // asks don't count: the badges count Needs You (SPEC 6.1).
     publishInboxCounts({
       unread: totalUnread,
-      waiting: next.pending.filter((item) => !isLater(item)).length,
+      waiting: waitingCount(next.pending),
     });
     setLoadFailure(null);
     const visible = !covered.current && AppState.currentState === "active";
