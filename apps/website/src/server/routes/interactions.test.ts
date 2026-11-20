@@ -1220,3 +1220,640 @@ describe("agent notifications", () => {
     expect(await legacyReplay.json()).toMatchObject({ idempotent: true });
   });
 });
+
+// ---------------------------------------------------------------------------
+// Asks (format "ask"): create, replace, withdraw, answers, events, expiry
+// ---------------------------------------------------------------------------
+
+type AskJson = {
+  id: string;
+  status: string;
+  kind: string;
+  priority: string;
+  answer: Record<string, unknown> | null;
+  message: string;
+  replacesId: string | null;
+  replacedById: string | null;
+  createdAt: string;
+  expiresAt: string;
+  closedAt: string | null;
+};
+
+async function createAsk(body: Record<string, unknown>, key?: string, token = SECRET) {
+  return agent("/asks", token, {
+    method: "POST",
+    headers: key ? { "Idempotency-Key": key } : undefined,
+    body: JSON.stringify(body),
+  });
+}
+
+async function newAsk(body: Record<string, unknown>): Promise<AskJson> {
+  const response = await createAsk(body);
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { ask: AskJson }).ask;
+}
+
+async function sessionInteraction(id: string) {
+  const response = await app.request(`/api/interactions/${id}`);
+  return {
+    status: response.status,
+    body: (await response.json()) as {
+      interaction: {
+        id: string;
+        status: string;
+        actionDigest: string;
+        response: string | null;
+        ask?: Record<string, unknown>;
+      };
+      code?: string;
+    },
+  };
+}
+
+async function answerAsk(id: string, body: Record<string, unknown>) {
+  const { body: current } = await sessionInteraction(id);
+  return app.request(`/api/interactions/${id}/respond`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      deviceId: "dev_1",
+      actionDigest: current.interaction.actionDigest,
+      ...body,
+    }),
+  });
+}
+
+async function askFromAgent(id: string): Promise<AskJson> {
+  return ((await (await agent(`/asks/${id}`)).json()) as { ask: AskJson }).ask;
+}
+
+describe("asks", () => {
+  it("creates each kind and pushes it by priority, with no actions when there is more to see", async () => {
+    sent.length = 0;
+    const choice = await createAsk({
+      title: "Merge #7012 now?",
+      prompt: "The billing migration is still running.",
+      options: [
+        { label: "Merge now" },
+        { label: "Wait", detail: "After the migration", recommended: true },
+      ],
+      priority: "now",
+      context: { sessionId: "ses_abc123XYZ", repo: "hark", branch: "main" },
+    });
+    expect(choice.status).toBe(201);
+    const choiceBody = (await choice.json()) as { ask: AskJson; accepted: number; wake: unknown };
+    expect(choiceBody).toMatchObject({
+      accepted: 2,
+      ask: { kind: "choice", status: "pending", priority: "now", closedAt: null },
+      wake: { event: "ask.closed", arguments: { askId: choiceBody.ask.id } },
+    });
+    expect(choiceBody.ask.message).toMatch(/^Waiting for the user's answer\. It expires at /);
+    expect(Date.parse(choiceBody.ask.expiresAt) - Date.parse(choiceBody.ask.createdAt)).toBe(
+      86_400_000,
+    );
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toMatchObject({
+      title: "Merge #7012 now?",
+      subtitle: "hark · main",
+      body: "The billing migration is still running.",
+      categoryId: "HARK_REPLY_V1",
+      interruptionLevel: "time-sensitive",
+      sound: "default",
+      data: {
+        interactionId: choiceBody.ask.id,
+        interactionKind: "choice",
+        format: "ask",
+        priority: "now",
+        conversationId: "hark-ask-session-ses_abc123XYZ",
+        categoryId: "HARK_REPLY_V1",
+      },
+    });
+
+    sent.length = 0;
+    const later = await newAsk({
+      title: "Rename it?",
+      prompt: "Small thing.",
+      kind: "yes_no",
+      priority: "later",
+    });
+    expect(later).toMatchObject({ kind: "yes_no", priority: "later" });
+    expect(sent[0]).toMatchObject({ categoryId: "HARK_YES_NO_V1", interruptionLevel: "passive" });
+    expect(sent[0]).not.toHaveProperty("sound");
+
+    sent.length = 0;
+    await newAsk({ title: "Deploy?", prompt: "Prod.", kind: "approval" });
+    expect(sent[0]).toMatchObject({ categoryId: "HARK_APPROVAL_V1", data: { priority: "soon" } });
+    expect(sent[0]).not.toHaveProperty("interruptionLevel");
+
+    sent.length = 0;
+    await newAsk({ title: "Deploy?", prompt: "Prod.", kind: "approval", primaryLabel: "Ship" });
+    expect(sent[0]).toMatchObject({ categoryId: "HARK_REPLY_V1" });
+
+    sent.length = 0;
+    await newAsk({
+      title: "Deploy?",
+      prompt: "Prod.",
+      kind: "approval",
+      body: "## What changes\n- a",
+    });
+    expect(sent[0]).not.toHaveProperty("categoryId");
+    expect((sent[0] as { data: object }).data).not.toHaveProperty("categoryId");
+    sent.length = 0;
+    await newAsk({
+      title: "Look?",
+      prompt: "PR.",
+      kind: "yes_no",
+      links: [{ title: "PR", url: "https://github.com/a/b/pull/1" }],
+    });
+    expect(sent[0]).not.toHaveProperty("categoryId");
+
+    const { eq } = await import("drizzle-orm");
+    const [stored] = await db
+      .select()
+      .from(schema.interaction)
+      .where(eq(schema.interaction.id, choiceBody.ask.id));
+    expect(stored).toMatchObject({
+      format: "ask",
+      kind: "choice",
+      choices: ["Merge now", "Wait"],
+      presentation: "notification",
+      sessionId: "ses_abc123XYZ",
+      multiple: false,
+    });
+  });
+
+  it("refuses invalid asks and missing scopes", async () => {
+    const invalid = await createAsk({ prompt: "No title" });
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toMatchObject({ error: "Invalid ask" });
+    expect(
+      (
+        await createAsk({
+          title: "T",
+          prompt: "P",
+          kind: "yes_no",
+          options: [{ label: "A" }, { label: "B" }],
+        })
+      ).status,
+    ).toBe(400);
+    expect((await createAsk({ title: "T", prompt: "P" }, undefined, READ_SECRET)).status).toBe(403);
+  });
+
+  it("replays an idempotent create (context aside) and refuses a changed payload", async () => {
+    const body = { title: "Ship?", prompt: "Ready.", kind: "yes_no", context: { branch: "a" } };
+    const first = await createAsk(body, "ask-key-1");
+    expect(first.status).toBe(201);
+    const firstAsk = ((await first.json()) as { ask: AskJson }).ask;
+    const replay = await createAsk({ ...body, context: { branch: "b", repo: "x" } }, "ask-key-1");
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toMatchObject({ idempotent: true, ask: { id: firstAsk.id } });
+    const changed = await createAsk({ ...body, title: "Ship now?" }, "ask-key-1");
+    expect(changed.status).toBe(409);
+  });
+
+  it("replaces a pending ask, links both ways once, and refuses answered ones", async () => {
+    const { onAskClosed } = await import("../lib/asks");
+    const closed: string[] = [];
+    const stop = onAskClosed((event) => closed.push(event.row.id));
+    sent.length = 0;
+    const first = await newAsk({ title: "Ship?", prompt: "Ready.", kind: "yes_no" });
+    sent.length = 0;
+    const second = await newAsk({
+      title: "Ship today?",
+      prompt: "Ready.",
+      kind: "yes_no",
+      replaces: first.id,
+    });
+    expect(second.replacesId).toBe(first.id);
+    const replaced = await askFromAgent(first.id);
+    expect(replaced).toMatchObject({ status: "canceled", replacedById: second.id });
+    expect(replaced.message).toBe(`You replaced this ask with ${second.id}.`);
+    expect(closed).toContain(first.id);
+    await vi.waitFor(() =>
+      expect(
+        sent.some(
+          (message) => (message.data as { command?: string }).command === "interaction.closed",
+        ),
+      ).toBe(true),
+    );
+
+    // more_context stays as it is, linked once.
+    expect((await answerAsk(second.id, { action: "more_context", note: "Which DB?" })).status).toBe(
+      200,
+    );
+    const third = await newAsk({
+      title: "Ship to staging?",
+      prompt: "Ready.",
+      kind: "yes_no",
+      replaces: second.id,
+    });
+    expect(await askFromAgent(second.id)).toMatchObject({
+      status: "more_context",
+      replacedById: third.id,
+    });
+    await newAsk({ title: "Ship again?", prompt: "Ready.", kind: "yes_no", replaces: second.id });
+    expect((await askFromAgent(second.id)).replacedById).toBe(third.id);
+
+    // An answered ask can't be replaced.
+    expect((await answerAsk(third.id, { action: "yes" })).status).toBe(200);
+    const refused = await createAsk({ title: "Again?", prompt: "P", replaces: third.id });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ code: "ask_answered" });
+    const unknown = await createAsk({
+      title: "Again?",
+      prompt: "P",
+      replaces: "int_AAAAAAAAAAAAAAAA",
+    });
+    expect(unknown.status).toBe(404);
+    expect(await unknown.json()).toMatchObject({ code: "ask_not_found" });
+    stop();
+  });
+
+  it("withdraws a pending ask once and reports it afterwards", async () => {
+    const ask = await newAsk({ title: "Ship?", prompt: "Ready." });
+    const withdrawn = await agent(`/asks/${ask.id}/withdraw`, SECRET, {
+      method: "POST",
+      body: JSON.stringify({ reason: "Fixed it myself" }),
+    });
+    expect(withdrawn.status).toBe(200);
+    expect(await withdrawn.json()).toMatchObject({
+      changed: true,
+      ask: { status: "canceled", message: 'You withdrew this ask: "Fixed it myself".' },
+    });
+    const again = await agent(`/asks/${ask.id}/withdraw`, SECRET, { method: "POST" });
+    expect(again.status).toBe(200);
+    expect(await again.json()).toMatchObject({ changed: false, ask: { status: "canceled" } });
+    expect((await agent(`/asks/${ask.id}/withdraw`, READ_SECRET, { method: "POST" })).status).toBe(
+      403,
+    );
+
+    // The classic cancel route withdraws an ask without a reason.
+    const other = await newAsk({ title: "Ship?", prompt: "Ready." });
+    expect(
+      (await agent(`/interactions/${other.id}/cancel`, SECRET, { method: "POST" })).status,
+    ).toBe(200);
+    expect((await askFromAgent(other.id)).message).toBe("You withdrew this ask.");
+  });
+
+  it("answers every ask kind, keeps notes, and refuses answers that don't fit", async () => {
+    const single = await newAsk({
+      title: "Merge?",
+      prompt: "P",
+      options: [{ label: "Merge now" }, { label: "Wait", recommended: true }],
+    });
+    expect(
+      (await answerAsk(single.id, { action: "choose", options: ["Merge now", "Wait"] })).status,
+    ).toBe(400);
+    expect((await answerAsk(single.id, { action: "choose", options: ["Later"] })).status).toBe(400);
+    expect((await answerAsk(single.id, { action: "yes" })).status).toBe(400);
+    const chosen = await answerAsk(single.id, {
+      action: "choose",
+      options: ["Wait"],
+      note: "Ping me",
+    });
+    expect(chosen.status).toBe(200);
+    expect(await chosen.json()).toMatchObject({
+      interaction: { status: "answered", response: "Wait" },
+    });
+    const answered = await askFromAgent(single.id);
+    expect(answered.answer).toEqual({
+      type: "options",
+      options: ["Wait"],
+      recommended: true,
+      note: "Ping me",
+    });
+    expect(answered.message).toBe(
+      'The user chose "Wait" (your recommendation). Their note: "Ping me"',
+    );
+    expect(answered.closedAt).not.toBeNull();
+    expect((await answerAsk(single.id, { action: "dismiss" })).status).toBe(409);
+
+    const multiple = await newAsk({
+      title: "Which?",
+      prompt: "P",
+      multiple: true,
+      options: [
+        { label: "A", recommended: true },
+        { label: "B" },
+        { label: "C", recommended: true },
+      ],
+    });
+    expect((await answerAsk(multiple.id, { action: "choose", options: ["A", "A"] })).status).toBe(
+      400,
+    );
+    expect((await answerAsk(multiple.id, { action: "choose", options: ["C", "A"] })).status).toBe(
+      200,
+    );
+    expect((await askFromAgent(multiple.id)).answer).toEqual({
+      type: "options",
+      options: ["A", "C"],
+      recommended: true,
+    });
+
+    const labelled = await newAsk({
+      title: "Merge?",
+      prompt: "P",
+      kind: "yes_no",
+      primaryLabel: "Merge Now",
+      secondaryLabel: "Wait",
+    });
+    expect((await answerAsk(labelled.id, { action: "approve" })).status).toBe(400);
+    expect((await answerAsk(labelled.id, { action: "no", note: "Tomorrow" })).status).toBe(200);
+    expect(await askFromAgent(labelled.id)).toMatchObject({
+      status: "no",
+      answer: { type: "no", label: "Wait", note: "Tomorrow" },
+      message: 'The user answered "Wait" (no). Their note: "Tomorrow"',
+    });
+
+    const approval = await newAsk({ title: "Deploy?", prompt: "P", kind: "approval" });
+    expect((await answerAsk(approval.id, { action: "deny" })).status).toBe(200);
+    expect(await askFromAgent(approval.id)).toMatchObject({
+      status: "denied",
+      answer: { type: "deny", label: "Deny" },
+    });
+
+    for (const kind of [
+      { options: [{ label: "A" }, { label: "B" }] },
+      { kind: "yes_no" },
+      { kind: "approval" },
+      {},
+    ]) {
+      const ask = await newAsk({ title: "Q?", prompt: "P", ...kind });
+      expect((await answerAsk(ask.id, { action: "reply", response: "Use staging" })).status).toBe(
+        200,
+      );
+      expect(await askFromAgent(ask.id)).toMatchObject({
+        status: "replied",
+        answer: { type: "text", text: "Use staging" },
+        message: 'The user replied: "Use staging"',
+      });
+    }
+
+    const context = await newAsk({ title: "Q?", prompt: "P" });
+    expect(
+      (await answerAsk(context.id, { action: "more_context", note: "Which DB?" })).status,
+    ).toBe(200);
+    expect((await askFromAgent(context.id)).message).toContain('Their note: "Which DB?"');
+    const dismissed = await newAsk({ title: "Q?", prompt: "P" });
+    expect((await answerAsk(dismissed.id, { action: "dismiss" })).status).toBe(200);
+    const dismissedAsk = await askFromAgent(dismissed.id);
+    expect(dismissedAsk).toMatchObject({ status: "dismissed", answer: { type: "dismissed" } });
+    const { body: dismissedRow } = await sessionInteraction(dismissed.id);
+    expect(dismissedRow.interaction.response).toBeNull();
+  });
+
+  it("keeps classic prompts on their rules", async () => {
+    const classic = await createInteraction({
+      title: "Release",
+      prompt: "Deploy?",
+      kind: "approval",
+    });
+    const { interaction: created } = (await classic.json()) as { interaction: { id: string } };
+    const note = await answerAsk(created.id, { action: "approve", note: "Go" });
+    expect(note.status).toBe(400);
+    expect(await note.json()).toMatchObject({ error: "Notes are only for asks" });
+    for (const body of [
+      { action: "choose", options: ["approve"] },
+      { action: "more_context" },
+      { action: "dismiss" },
+    ]) {
+      const refused = await answerAsk(created.id, body);
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toMatchObject({
+        error: "This interaction requires a approval response",
+      });
+    }
+    const { body: before } = await sessionInteraction(created.id);
+    expect(before.interaction).not.toHaveProperty("ask");
+    expect((await answerAsk(created.id, { action: "approve" })).status).toBe(200);
+    const { eq } = await import("drizzle-orm");
+    const [row] = await db
+      .select()
+      .from(schema.interaction)
+      .where(eq(schema.interaction.id, created.id));
+    expect(row).toMatchObject({
+      status: "approved",
+      response: "approve",
+      answer: null,
+      format: null,
+    });
+    // Token-created classic prompts get a closed_at too, for ask.closed.
+    expect(row?.closedAt).toBeInstanceOf(Date);
+  });
+
+  it("returns the owner's prompt in any status from GET /api/interactions/:id", async () => {
+    const ask = await newAsk({
+      title: "Q?",
+      prompt: "P",
+      body: "**Bold**",
+      links: [{ title: "PR", url: "https://example.com/pr/1" }],
+    });
+    const found = await sessionInteraction(ask.id);
+    expect(found.status).toBe(200);
+    expect(found.body.interaction).toMatchObject({
+      id: ask.id,
+      status: "pending",
+      ask: {
+        body: "**Bold**",
+        links: [{ title: "PR", url: "https://example.com/pr/1" }],
+        priority: "soon",
+      },
+    });
+    await answerAsk(ask.id, { action: "dismiss" });
+    expect((await sessionInteraction(ask.id)).body.interaction.status).toBe("dismissed");
+    authState.userId = "user_2";
+    const hidden = await sessionInteraction(ask.id);
+    expect(hidden.status).toBe(404);
+    expect(hidden.body).toMatchObject({ code: "not_found" });
+  });
+
+  it("ranks Needs You: classic prompts and now asks, then soon, then later", async () => {
+    const { eq } = await import("drizzle-orm");
+    await db
+      .update(schema.interaction)
+      .set({ status: "canceled" })
+      .where(eq(schema.interaction.status, "pending"));
+    const later = await newAsk({ title: "Later", prompt: "P", priority: "later" });
+    const soon = await newAsk({ title: "Soon", prompt: "P" });
+    const classic = (await (
+      await createInteraction({ title: "Classic", prompt: "P", kind: "reply" })
+    ).json()) as {
+      interaction: { id: string };
+    };
+    const now = await newAsk({ title: "Now", prompt: "P", priority: "now" });
+    const listed = (await (await app.request("/api/interactions")).json()) as {
+      interactions: Array<{ id: string }>;
+    };
+    expect(listed.interactions.map((item) => item.id)).toEqual([
+      now.id,
+      classic.interaction.id,
+      soon.id,
+      later.id,
+    ]);
+  });
+
+  it("shows an ask's details only to the token that created it", async () => {
+    const ask = await newAsk({
+      title: "Secretive",
+      prompt: "P",
+      body: "Machine details",
+      context: { machine: "basebook" },
+    });
+    const own = (await (await agent("/interactions")).json()) as {
+      interactions: Array<{ id: string; ask?: unknown }>;
+    };
+    expect(own.interactions.find((item) => item.id === ask.id)?.ask).toBeDefined();
+    const other = (await (await agent("/interactions", OTHER_SECRET)).json()) as {
+      interactions: Array<{ id: string; ask?: unknown }>;
+    };
+    const seen = other.interactions.find((item) => item.id === ask.id);
+    expect(seen).toBeDefined();
+    expect(seen?.ask).toBeUndefined();
+    expect((await agent(`/asks/${ask.id}`, OTHER_SECRET)).status).toBe(404);
+  });
+
+  it("lists and waits on this token's asks", async () => {
+    const open = await newAsk({ title: "Open", prompt: "P" });
+    const listed = (await (await agent("/asks?status=open")).json()) as { asks: AskJson[] };
+    expect(listed.asks.every((item) => item.status === "pending")).toBe(true);
+    expect(listed.asks.map((item) => item.id)).toContain(open.id);
+    const closed = (await (await agent("/asks?status=closed")).json()) as { asks: AskJson[] };
+    expect(closed.asks.every((item) => item.status !== "pending")).toBe(true);
+    expect((await agent("/asks?status=nope")).status).toBe(400);
+    expect(
+      ((await (await agent("/asks", OTHER_SECRET)).json()) as { asks: unknown[] }).asks,
+    ).toEqual([]);
+
+    const timedOut = await agent(`/asks/${open.id}/wait?timeout=0`);
+    expect(await timedOut.json()).toMatchObject({ timedOut: true, ask: { status: "pending" } });
+    const waiting = agent(`/asks/${open.id}/wait?timeout=5`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await answerAsk(open.id, { action: "dismiss" });
+    expect(await (await waiting).json()).toMatchObject({
+      timedOut: false,
+      ask: { status: "dismissed" },
+    });
+  });
+
+  it("orders ask.closed events by (closed_at, id), filters them, and carries no free text", async () => {
+    const asks = await import("../lib/asks");
+    const start = asks.newestAskCursor("tok_full");
+    const a = await newAsk({ title: "A", prompt: "P", context: { sessionId: "ses_eventsA1" } });
+    const b = await newAsk({ title: "B", prompt: "P" });
+    await answerAsk(b.id, { action: "dismiss" });
+    await answerAsk(a.id, { action: "reply", response: "Yes" });
+    const events = asks.askEventsAfter("tok_full", start, {}, 100);
+    expect(events.map((row) => row.id)).toEqual([b.id, a.id]);
+    const closedAts = events.map((row) => row.closedAt?.getTime() ?? 0);
+    expect(closedAts[1]).toBeGreaterThan(closedAts[0] ?? 0);
+    expect(
+      asks.askEventsAfter("tok_full", start, { askId: a.id }, 100).map((row) => row.id),
+    ).toEqual([a.id]);
+    expect(
+      asks
+        .askEventsAfter("tok_full", start, { sessionId: "ses_eventsA1" }, 100)
+        .map((row) => row.id),
+    ).toEqual([a.id]);
+    expect(asks.askEventsAfter("tok_other", start, {}, 100)).toEqual([]);
+    const after = asks.parseAskCursor(asks.askEventOf(events[0] as never).cursor);
+    expect(after).not.toBeNull();
+    expect(asks.askEventsAfter("tok_full", after as never, {}, 100).map((row) => row.id)).toEqual([
+      a.id,
+    ]);
+    const event = asks.askEventOf(events[1] as never);
+    expect(event).toMatchObject({
+      eventId: `${a.id}.closed`,
+      name: "ask.closed",
+      data: { askId: a.id, status: "replied", answer: "text", sessionId: "ses_eventsA1" },
+    });
+    expect(event.data).not.toHaveProperty("title");
+    expect(asks.newestAskCursor("tok_full")).toEqual({ closedAt: closedAts[1], id: a.id });
+    expect(asks.parseAskCursor("ac1:12:")).toEqual({ closedAt: 12, id: "" });
+    expect(asks.parseAskCursor("nope")).toBeNull();
+    expect(asks.formatAskCursor({ closedAt: 5, id: "int_x" })).toBe("ac1:5:int_x");
+    expect(asks.askForToken("tok_full", a.id)?.id).toBe(a.id);
+    expect(asks.askForToken("tok_other", a.id)).toBeNull();
+    expect(asks.grantIsActive("tok_full")).toBe(true);
+    expect(asks.grantIsActive("tok_expired")).toBe(false);
+  });
+
+  it("expires token notification prompts proactively, leaving Live Activity and old ones", async () => {
+    const asks = await import("../lib/asks");
+    const { eq, inArray } = await import("drizzle-orm");
+    const now = Date.now();
+    const base = {
+      userId: "user_1",
+      requesterTokenId: "tok_full",
+      title: "Expiring",
+      prompt: "P",
+      kind: "reply",
+      choices: ["reply"],
+      actionDigest: "digest",
+      createdAt: new Date(now - 120_000),
+    };
+    await db.insert(schema.interaction).values([
+      {
+        ...base,
+        id: "int_sweep_ask_b",
+        format: "ask",
+        priority: "soon",
+        expiresAt: new Date(now - 1_000),
+      },
+      {
+        ...base,
+        id: "int_sweep_ask_a",
+        format: "ask",
+        priority: "soon",
+        expiresAt: new Date(now - 2_000),
+      },
+      {
+        ...base,
+        id: "int_sweep_la",
+        kind: "approval",
+        presentation: "live_activity",
+        expiresAt: new Date(now - 1_000),
+      },
+      { ...base, id: "int_sweep_old", expiresAt: new Date(now - 2 * 86_400_000) },
+      { ...base, id: "int_sweep_open", expiresAt: new Date(now + 60_000) },
+    ]);
+    const emitted: string[] = [];
+    const stop = asks.onAskClosed((event) => emitted.push(event.row.id));
+    const swept = asks.sweepExpiredInteractions();
+    stop();
+    expect(swept.map((row) => row.id)).toEqual(["int_sweep_ask_a", "int_sweep_ask_b"]);
+    expect(emitted).toEqual(["int_sweep_ask_a", "int_sweep_ask_b"]);
+    const rows = await db
+      .select({
+        id: schema.interaction.id,
+        status: schema.interaction.status,
+        closedAt: schema.interaction.closedAt,
+      })
+      .from(schema.interaction)
+      .where(
+        inArray(schema.interaction.id, [
+          "int_sweep_ask_a",
+          "int_sweep_la",
+          "int_sweep_old",
+          "int_sweep_open",
+        ]),
+      );
+    const byId = Object.fromEntries(rows.map((row) => [row.id, row]));
+    expect(byId.int_sweep_ask_a).toMatchObject({ status: "expired" });
+    expect(byId.int_sweep_ask_a?.closedAt).toBeInstanceOf(Date);
+    expect(byId.int_sweep_la?.status).toBe("pending");
+    expect(byId.int_sweep_old?.status).toBe("pending");
+    expect(byId.int_sweep_open?.status).toBe("pending");
+    expect(asks.sweepExpiredInteractions()).toEqual([]);
+    // A read still expires the old one lazily, and reports it.
+    const lazily = await agent("/interactions/int_sweep_old");
+    expect(await lazily.json()).toMatchObject({ interaction: { status: "expired" } });
+    const [old] = await db
+      .select()
+      .from(schema.interaction)
+      .where(eq(schema.interaction.id, "int_sweep_old"));
+    expect(old?.closedAt).toBeInstanceOf(Date);
+    expect((await askFromAgent("int_sweep_ask_a")).message).toMatch(
+      /^Nobody answered before it expired at /,
+    );
+  });
+});

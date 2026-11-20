@@ -1,3 +1,4 @@
+import type { AskAnswer, AskContext, AskLink, AskOption } from "@hark/contracts";
 import { sql } from "drizzle-orm";
 import {
   type AnySQLiteColumn,
@@ -702,6 +703,28 @@ export const interaction = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
     respondedAt: integer("responded_at", { mode: "timestamp_ms" }),
     canceledAt: integer("canceled_at", { mode: "timestamp_ms" }),
+    /** "ask" for rows created by `POST /api/agent/asks`; null for classic prompts. */
+    format: text("format"),
+    /** Asks: now | soon | later. */
+    priority: text("priority"),
+    /** Asks: Markdown, at most 8,000 characters. */
+    body: text("body"),
+    options: text("options", { mode: "json" }).$type<AskOption[]>(),
+    multiple: integer("multiple", { mode: "boolean" }).notNull().default(false),
+    links: text("links", { mode: "json" }).$type<AskLink[]>(),
+    context: text("context", { mode: "json" }).$type<AskContext>(),
+    /** Copy of context.sessionId, for event filters. */
+    sessionId: text("session_id"),
+    answer: text("answer", { mode: "json" }).$type<AskAnswer>(),
+    /** Set whenever a token-created prompt leaves pending (the `ask.closed` cursor). */
+    closedAt: integer("closed_at", { mode: "timestamp_ms" }),
+    /** withdrawn | replaced */
+    cancelReason: text("cancel_reason"),
+    /** The agent's words when it withdrew the ask, one line, at most 200 characters. */
+    withdrawReason: text("withdraw_reason"),
+    /** Plain ids, no foreign keys: the other ask may be gone. */
+    replacesId: text("replaces_id"),
+    replacedById: text("replaced_by_id"),
   },
   (table) => [
     check(
@@ -722,6 +745,86 @@ export const interaction = sqliteTable(
     index("interaction_callback_due_idx").on(table.callbackStatus, table.callbackNextAttemptAt),
     index("interaction_user_status_expiry_idx").on(table.userId, table.status, table.expiresAt),
     index("interaction_user_responded_at_idx").on(table.userId, table.respondedAt),
+    index("interaction_token_closed_idx").on(table.requesterTokenId, table.closedAt, table.id),
+    index("interaction_status_expiry_idx").on(table.status, table.expiresAt),
+    index("interaction_token_session_idx").on(table.requesterTokenId, table.sessionId),
+  ],
+);
+
+/** A short-lived, upload-only credential issued by `POST /api/agent/asks/upload-token`. */
+export const askUploadGrant = sqliteTable(
+  "ask_upload_grant",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    tokenId: text("token_id")
+      .notNull()
+      .references(() => apiToken.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    maxFiles: integer("max_files").notNull(),
+    maxBytes: integer("max_bytes").notNull(),
+    filesUsed: integer("files_used").notNull().default(0),
+    bytesUsed: integer("bytes_used").notNull().default(0),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [index("ask_upload_grant_user_created_idx").on(table.userId, table.createdAt)],
+);
+
+/** A file an agent uploaded for its asks; the bytes live in the blob store. */
+export const askUpload = sqliteTable(
+  "ask_upload",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    tokenId: text("token_id").references(() => apiToken.id, { onDelete: "set null" }),
+    grantId: text("grant_id").references(() => askUploadGrant.id, { onDelete: "set null" }),
+    name: text("name").notNull(),
+    size: integer("size").notNull(),
+    /** Lowercase hex. */
+    sha256: text("sha256").notNull(),
+    declaredType: text("declared_type"),
+    /** The served type, set when ready. */
+    contentType: text("content_type"),
+    /** image | video | pdf | text | file */
+    kind: text("kind"),
+    /** asks/<userId>/<uploadId> */
+    blobKey: text("blob_key").notNull(),
+    /** pending | ready | deleted */
+    status: text("status").notNull(),
+    context: text("context", { mode: "json" }).$type<AskContext>(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    readyAt: integer("ready_at", { mode: "timestamp_ms" }),
+    deletedAt: integer("deleted_at", { mode: "timestamp_ms" }),
+  },
+  (table) => [
+    index("ask_upload_user_sha_idx").on(table.userId, table.sha256, table.size),
+    index("ask_upload_status_created_idx").on(table.status, table.createdAt),
+  ],
+);
+
+export const askAttachment = sqliteTable(
+  "ask_attachment",
+  {
+    id: text("id").primaryKey(),
+    interactionId: text("interaction_id")
+      .notNull()
+      .references(() => interaction.id, { onDelete: "cascade" }),
+    uploadId: text("upload_id")
+      .notNull()
+      .references(() => askUpload.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    /** The upload's name when attached. */
+    name: text("name").notNull(),
+    caption: text("caption"),
+  },
+  (table) => [
+    uniqueIndex("ask_attachment_position_unique").on(table.interactionId, table.position),
+    index("ask_attachment_upload_idx").on(table.uploadId),
   ],
 );
 

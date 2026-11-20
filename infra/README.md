@@ -15,7 +15,7 @@ cdk deploy ──> host bundle asset ── HarkUpdateHost (operator) ──> /o
 
 | Piece | What it is |
 | --- | --- |
-| `lib/hark-stack.ts` | VPC (one public subnet, no NAT, flow logs), egress-only security group, the instance, ECR `hark`, backups bucket, `alias/hark-prod` key, the `HarkDeploy`/`HarkUpdateHost` Run Command documents, Session Manager logging, daily EBS snapshots, IAM roles, recover alarm, optional alerts and budget |
+| `lib/hark-stack.ts` | VPC (one public subnet, no NAT, flow logs, S3 gateway endpoint), egress-only security group, the instance, ECR `hark`, backups bucket, ask attachments bucket and its `hark-attachments` IAM user, `alias/hark-prod` key, the `HarkDeploy`/`HarkUpdateHost` Run Command documents, Session Manager logging, daily EBS snapshots, IAM roles, recover alarm, optional alerts and budget |
 | `host/` | The host bundle. The stack uploads it as an asset; first boot and `HarkUpdateHost` install it into `/opt/hark` |
 | `host/bootstrap.sh` | Host setup, safe to re-run: Docker, pinned compose plugin, `dnf-automatic`, kernel live patching, log rotation, the IMDS block for containers, the bundle into `/opt/hark` |
 | `host/compose.yaml` | `hark`, `cloudflared` and `litestream` containers, all read-only with no capabilities; only `litestream` (host network) can reach the instance role |
@@ -35,6 +35,7 @@ About **$18 per month**, on demand:
 | KMS key `alias/hark-prod` | $1 |
 | 7 daily EBS snapshots (incremental) | ~$0.50 |
 | S3, ECR, SSM Parameter Store, CloudWatch alarm and logs | cents |
+| Ask attachments (S3 Standard, at most 2 GiB per account, kept 30 days after an ask closes) | cents at today's scale (about $0.023 per GiB-month; transfer goes through the instance and the tunnel) |
 
 A 1-year no-upfront reserved instance (or Savings Plan) roughly halves the
 compute line. NAT gateways, load balancers and Elastic IPs are deliberately absent.
@@ -78,6 +79,52 @@ ones take the app defaults. `NODE_ENV`, `PORT` and `DATABASE_URL` are set by
 Values are single-line: write PEM keys with literal `\n` (the app converts
 them), or base64. Values may not contain a single quote.
 
+## Ask attachments
+
+Files agents attach to asks live in the private bucket
+`hark-attachments-<account>-us-east-1` (output `AttachmentsBucketName`). Hark streams
+them in and out itself; nothing is public and there are no presigned URLs. The
+app container can't use the instance role, so it uses the IAM user
+`hark-attachments` (output `AttachmentsUserName`): Put/Get/Delete on `asks/*`
+and List on that prefix, and a bucket policy denies that user everything
+outside the VPC's S3 gateway endpoint, so its key is useless off the instance.
+The endpoint carries all of the subnet's S3 traffic (backups, ECR layers, the
+host bundle) on AWS's network; nothing else changes and the instance doesn't
+restart. Objects expire after 50 days as a backstop; the server deletes them
+earlier (unattached after a day, the rest 30 days after their last ask closed).
+
+Until it is configured, uploads stay off (`ATTACHMENTS_DRIVER` defaults to `off`
+in production; agents get 503 `uploads_unavailable` and asks without files work).
+A wrong or incomplete setting never stops the server: it logs an `[env]` error
+and keeps attachments off. To turn them on, after `cdk deploy`:
+
+1. `aws iam create-access-key --user-name hark-attachments` (the key is never in
+   CloudFormation).
+2. Add to the production env file and upload it with `infra/scripts/put-env.sh`:
+
+   | Name | Value |
+   | --- | --- |
+   | `ATTACHMENTS_DRIVER` | `s3` |
+   | `ATTACHMENTS_BUCKET` | the `AttachmentsBucketName` output |
+   | `ATTACHMENTS_REGION` | `us-east-1` |
+   | `ATTACHMENTS_ACCESS_KEY_ID` | from step 1 |
+   | `ATTACHMENTS_SECRET_ACCESS_KEY` | from step 1 |
+
+3. Run **Production Update**, and check the log for `[env]` errors.
+4. First real upload (`harkctl ask upload` of a 10–50 MB file): it should succeed
+   and play on the phone. If harkctl gets 411 `length_required`, the edge dropped
+   `Content-Length` on the way in: set `ATTACHMENTS_ALLOW_CHUNKED=1` (bytes are still
+   streamed and capped at the declared size) and update again. Also check that a
+   deploy still pulls from ECR and Litestream still replicates (both now go
+   through the endpoint), and that an attachment whose object is gone answers
+   404, not 500 (if it is 500, S3 is answering 403 to a missing key: widen the
+   user's `s3:ListBucket` by dropping its prefix condition).
+
+**Rotate the key:** create a second key for `hark-attachments`, put it into SSM
+with `put-env.sh`, run Production Update, then delete the old key
+(`aws iam delete-access-key --user-name hark-attachments --access-key-id <old>`).
+A user has at most two keys.
+
 ## One-time setup
 
 1. Sign in to the personal account:
@@ -89,7 +136,8 @@ them), or base64. Values may not contain a single quote.
    `-- -c alertEmail=you@example.com` for the alarm email and the $30 budget, and
    `-c createGithubOidcProvider=false` if the account already has the GitHub OIDC
    provider. Note the outputs: `InstanceId`, `RepositoryUri`, `BackupsBucketName`,
-   `DeployDocumentName`, `GithubDeployRoleArn`. The deploy role trusts only the
+   `DeployDocumentName`, `GithubDeployRoleArn`, `AttachmentsBucketName`,
+   `AttachmentsUserName` (attachments: see "Ask attachments" above). The deploy role trusts only the
    `production` environment of `production-update.yml` on `main`, pinned to the
    numeric repository and owner ids in `cdk.json` (`githubRepositoryId`,
    `githubRepositoryOwnerId`; from `gh api repos/R44VC0RP/hark --jq '.id, .owner.id'`).

@@ -1,0 +1,971 @@
+import { createHash } from "node:crypto";
+import { pipeline, Readable } from "node:stream";
+import type { ReadableStream as NodeReadableStream } from "node:stream/web";
+import {
+  ASK_DEFAULT_PRIORITY,
+  ASK_EVENT_NAME,
+  ASK_LIMITS,
+  type AskContext,
+  type AskCreateResponse,
+  type AskDto,
+  type AskWithdrawResponse,
+  askContextSchema,
+  askCreateSchema,
+  askWithdrawSchema,
+  resolveAskKind,
+  type UploadCreateResponse,
+  type UploadTokenResponse,
+  uploadCreateSchema,
+} from "@hark/contracts";
+import { and, desc, eq, gt, gte, inArray, isNotNull, isNull } from "drizzle-orm";
+import { type Context, Hono } from "hono";
+import { createMiddleware } from "hono/factory";
+import { db } from "../db";
+import { askAttachment, askUpload, device, interaction, user as userTable } from "../db/schema";
+import { env } from "../env";
+import { failureBucket, track } from "../lib/analytics";
+import {
+  ASK_QUOTAS,
+  ASK_RETENTION,
+  acquireUploadSlot,
+  acquireWaitSlot,
+  afterInteractionClosed,
+  claimUpload,
+  classifyUpload,
+  closeTime,
+  contentDisposition,
+  createUpload,
+  expireInteractionIfNeeded,
+  type InteractionRow,
+  issueUploadToken,
+  markUploadReady,
+  onAskClosed,
+  releaseUploadClaim,
+  resolveUploadToken,
+  toAskDto,
+  toUploadDto,
+  UPLOAD_SNIFF_BYTES,
+  UPLOAD_TOKEN_PATTERN,
+  type UploadOwner,
+  UploadPaceError,
+  UploadPaceMonitor,
+} from "../lib/asks";
+import { checkNotificationAllowance, getBilling, trackNotification } from "../lib/billing";
+import { BlobMismatchError, blobStore, VerifyingStream } from "../lib/blob-store";
+import { newId } from "../lib/id";
+import { canonicalOrigin } from "../lib/origins";
+import { buildAskPushMessages, sendPushMessages } from "../lib/push";
+import {
+  type AgentEnv,
+  type AuthedEnv,
+  requireApiToken,
+  requireAuth,
+  requireScopes,
+} from "../middleware";
+import { agentRateLimited, resolveInteractionLiveActivity } from "./activities";
+import { requestKey } from "./device-authorization";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const ASK_LIST_LIMIT = 50;
+const CLOSED_LIST_WINDOW_MS = 7 * DAY_MS;
+
+const UPLOADS_UNAVAILABLE = {
+  error: "Attachments aren't available on this server yet.",
+  code: "uploads_unavailable",
+} as const;
+const ASK_NOT_FOUND = { error: "Ask not found", code: "ask_not_found" } as const;
+const UPLOAD_IN_PROGRESS = {
+  error: "Another request is sending this upload's content. Start a new upload to retry.",
+  code: "upload_in_progress",
+} as const;
+/** Statuses that carry the person's answer; such an ask cannot be replaced. */
+const ANSWERED_STATUSES = new Set(["answered", "yes", "no", "approved", "denied", "replied"]);
+const CONTEXT_FIELDS = Object.keys(askContextSchema.shape) as Array<keyof AskContext>;
+
+function digest(value: unknown): string {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+function idempotencyKeyFrom(value: string | undefined): string | undefined | null {
+  if (value === undefined) return undefined;
+  const normalized = value.trim();
+  return normalized && normalized.length <= 200 ? normalized : null;
+}
+
+function wakeFor(askId: string): AskCreateResponse["wake"] {
+  return { event: ASK_EVENT_NAME, arguments: { askId } };
+}
+
+function expire(row: InteractionRow): InteractionRow {
+  return expireInteractionIfNeeded(row, (expired) => {
+    void resolveInteractionLiveActivity(expired);
+  });
+}
+
+/** An ask this token created, lazily expired; null for other tokens' rows and classic prompts. */
+function ownedAsk(tokenId: string, id: string): InteractionRow | null {
+  const row = db
+    .select()
+    .from(interaction)
+    .where(
+      and(
+        eq(interaction.id, id),
+        eq(interaction.requesterTokenId, tokenId),
+        eq(interaction.format, "ask"),
+      ),
+    )
+    .get();
+  return row ? expire(row) : null;
+}
+
+/** Rolls the create back if the replaced ask closed under it (one immediate transaction prevents it). */
+class ReplaceRaceError extends Error {}
+
+type CreateOutcome =
+  | { kind: "created"; row: InteractionRow; closed: InteractionRow | null }
+  | { kind: "error"; status: 400 | 404 | 409 | 410; body: Record<string, unknown> }
+  | { kind: "limited"; body: Record<string, unknown> };
+
+/** Reads an optional JSON body: empty is {}, anything unparsable is null. */
+async function optionalJson(request: Request): Promise<unknown> {
+  const text = await request.text().catch(() => null);
+  if (text === null) return null;
+  if (text.trim() === "") return {};
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+export const asksAgentRoute = new Hono<AgentEnv>()
+  .use("*", requireApiToken)
+  .post("/upload-token", requireScopes("interactions:create"), async (c) => {
+    if (!blobStore()) return c.json(UPLOADS_UNAVAILABLE, 503);
+    const body = await optionalJson(c.req.raw);
+    if (body === null || typeof body !== "object" || Array.isArray(body)) {
+      return c.json({ error: "Send an empty JSON object" }, 400);
+    }
+    const token = c.get("apiToken");
+    const issued = issueUploadToken({ userId: token.userId, tokenId: token.id });
+    if (!issued.ok) {
+      c.header("Retry-After", String(issued.retryAfterSeconds));
+      return c.json(
+        {
+          error: `At most ${ASK_QUOTAS.uploadTokensPerHour} upload tokens an hour. Reuse the one you have.`,
+          code: "quota_exceeded",
+          limit: "tokens",
+          retryAfterSeconds: issued.retryAfterSeconds,
+        },
+        429,
+      );
+    }
+    // Always name the issuing server, so a shell with another HARK_API_URL
+    // can't send this token elsewhere.
+    const apiUrl = `HARK_API_URL=${canonicalOrigin()} `;
+    return c.json<UploadTokenResponse>(
+      {
+        uploadToken: issued.token,
+        expiresAt: issued.grant.expiresAt.toISOString(),
+        maxFiles: issued.grant.maxFiles,
+        maxBytes: issued.grant.maxBytes,
+        maxFileBytes: ASK_LIMITS.fileBytes,
+        command: `${apiUrl}HARK_UPLOAD_TOKEN=${issued.token} harkctl ask upload`,
+      },
+      201,
+    );
+  })
+  .post("/", requireScopes("interactions:create", "notifications:send"), async (c) => {
+    const token = c.get("apiToken");
+    const parsed = askCreateSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid ask", issues: parsed.error.issues }, 400);
+    const input = parsed.data;
+    const idempotencyKey = idempotencyKeyFrom(c.req.header("Idempotency-Key"));
+    if (idempotencyKey === null) {
+      return c.json({ error: "Idempotency-Key must contain between 1 and 200 characters" }, 400);
+    }
+    // Context is display-only and best effort (harkctl may see a new session
+    // title or miss a git call on a retry), so it is not part of the hash.
+    const { context: _context, ...hashed } = input;
+    const requestHash = digest(hashed);
+    const replay = (existing: InteractionRow) => {
+      if (existing.requestHash !== requestHash || existing.format !== "ask") {
+        return c.json({ error: "Idempotency-Key was already used with a different payload" }, 409);
+      }
+      const current = expire(existing);
+      return c.json<AskCreateResponse>({
+        ask: toAskDto(current),
+        accepted: current.acceptedCount,
+        idempotent: true,
+        wake: wakeFor(current.id),
+      });
+    };
+    const existingWithKey = () =>
+      idempotencyKey
+        ? db
+            .select()
+            .from(interaction)
+            .where(
+              and(
+                eq(interaction.requesterTokenId, token.id),
+                eq(interaction.idempotencyKey, idempotencyKey),
+              ),
+            )
+            .get()
+        : undefined;
+    const existing = existingWithKey();
+    if (existing) return replay(existing);
+
+    const [owner] = await db
+      .select()
+      .from(userTable)
+      .where(eq(userTable.id, token.userId))
+      .limit(1);
+    if (!owner) return c.json({ error: "Account not found" }, 404);
+    const billing = await getBilling(owner, true);
+    let devices = await db
+      .select()
+      .from(device)
+      .where(
+        and(eq(device.userId, token.userId), eq(device.active, true), eq(device.platform, "ios")),
+      )
+      .orderBy(desc(device.lastSeenAt));
+    if (billing.limits.devices !== null) devices = devices.slice(0, billing.limits.devices);
+
+    if (!(await checkNotificationAllowance(token.userId))) {
+      return c.json({ error: "Monthly notification limit reached" }, 429);
+    }
+
+    // A replaced ask that is pending but past its expiry expires first.
+    if (input.replaces) {
+      const earlier = ownedAsk(token.id, input.replaces);
+      if (!earlier) return c.json(ASK_NOT_FOUND, 404);
+    }
+
+    const now = new Date();
+    const id = newId("int");
+    const kind = resolveAskKind(input);
+    const priority = input.priority ?? ASK_DEFAULT_PRIORITY;
+    const choices =
+      kind === "choice"
+        ? (input.options ?? []).map((option) => option.label)
+        : kind === "yes_no"
+          ? ["yes", "no"]
+          : kind === "approval"
+            ? ["approve", "deny"]
+            : ["reply"];
+    const refs = input.attachments ?? [];
+
+    let outcome: CreateOutcome;
+    try {
+      outcome = db.transaction((tx): CreateOutcome => {
+        // 5. Attachments: this user's uploads, ready.
+        const uploads = refs.length
+          ? tx
+              .select()
+              .from(askUpload)
+              .where(
+                and(
+                  eq(askUpload.userId, token.userId),
+                  inArray(
+                    askUpload.id,
+                    refs.map((ref) => ref.uploadId),
+                  ),
+                ),
+              )
+              .all()
+          : [];
+        const byId = new Map(uploads.map((upload) => [upload.id, upload]));
+        for (const ref of refs) {
+          const upload = byId.get(ref.uploadId);
+          if (!upload) {
+            return {
+              kind: "error",
+              status: 400,
+              body: {
+                error: `Upload ${ref.uploadId} isn't yours or doesn't exist. Upload it again with harkctl.`,
+                code: "upload_not_found",
+              },
+            };
+          }
+          if (upload.status === "pending") {
+            return {
+              kind: "error",
+              status: 409,
+              body: {
+                error: `Upload ${ref.uploadId} hasn't finished. Run the harkctl command again.`,
+                code: "upload_not_ready",
+              },
+            };
+          }
+          if (
+            upload.status !== "ready" ||
+            upload.createdAt.getTime() < now.getTime() - ASK_RETENTION.attachMaxAgeMs
+          ) {
+            return {
+              kind: "error",
+              status: 410,
+              body: {
+                error: `Upload ${ref.uploadId} was deleted. Upload it again.`,
+                code: "upload_expired",
+              },
+            };
+          }
+        }
+
+        // 6. The ask this one replaces.
+        const earlier = input.replaces
+          ? tx
+              .select()
+              .from(interaction)
+              .where(
+                and(
+                  eq(interaction.id, input.replaces),
+                  eq(interaction.requesterTokenId, token.id),
+                  eq(interaction.format, "ask"),
+                ),
+              )
+              .get()
+          : undefined;
+        if (input.replaces && !earlier) return { kind: "error", status: 404, body: ASK_NOT_FOUND };
+        if (earlier && ANSWERED_STATUSES.has(earlier.status)) {
+          return {
+            kind: "error",
+            status: 409,
+            body: {
+              error:
+                "This ask was already answered. Read the answer with asks_get; ask a new question without replaces if you need more.",
+              code: "ask_answered",
+            },
+          };
+        }
+
+        // 7. Context: explicit fields, then the first attachment's upload context.
+        const firstUpload = refs[0] ? byId.get(refs[0].uploadId) : undefined;
+        const context: AskContext = {};
+        for (const field of CONTEXT_FIELDS) {
+          const value = input.context?.[field] ?? firstUpload?.context?.[field];
+          if (value !== undefined) context[field] = value;
+        }
+        const hasContext = Object.keys(context).length > 0;
+
+        // 8. Rate limits, then the rows.
+        const limited = agentRateLimited(tx, token, billing);
+        if (limited) return { kind: "limited", body: limited };
+        const attachments = refs.map((ref, position) => ({
+          id: newId("att"),
+          interactionId: id,
+          uploadId: ref.uploadId,
+          position,
+          name: byId.get(ref.uploadId)?.name ?? "file",
+          caption: ref.caption ?? null,
+        }));
+        const actionDigest = digest({
+          interactionId: id,
+          format: "ask.v1",
+          title: input.title,
+          prompt: input.prompt,
+          kind,
+          choices,
+          body: input.body ?? null,
+          options: input.options ?? [],
+          multiple: input.multiple === true,
+          primaryLabel: input.primaryLabel ?? null,
+          secondaryLabel: input.secondaryLabel ?? null,
+          attachments: attachments.map((attachment) => ({
+            id: attachment.id,
+            name: attachment.name,
+            caption: attachment.caption,
+          })),
+          links: input.links ?? [],
+          priority,
+        });
+        const row = tx
+          .insert(interaction)
+          .values({
+            id,
+            userId: token.userId,
+            requesterTokenId: token.id,
+            title: input.title,
+            prompt: input.prompt,
+            kind,
+            presentation: "notification",
+            status: "pending",
+            choices,
+            actionDigest,
+            primaryLabel: input.primaryLabel ?? null,
+            secondaryLabel: input.secondaryLabel ?? null,
+            idempotencyKey: idempotencyKey ?? null,
+            requestHash: idempotencyKey ? requestHash : null,
+            expiresAt: new Date(
+              now.getTime() + (input.expiresInSeconds ?? ASK_LIMITS.expiresInSecondsDefault) * 1000,
+            ),
+            createdAt: now,
+            format: "ask",
+            priority,
+            body: input.body ?? null,
+            options: kind === "choice" ? (input.options ?? null) : null,
+            multiple: input.multiple === true,
+            links: input.links ?? null,
+            context: hasContext ? context : null,
+            sessionId: context.sessionId ?? null,
+            replacesId: input.replaces ?? null,
+          })
+          .returning()
+          .get();
+        if (attachments.length > 0) tx.insert(askAttachment).values(attachments).run();
+        let closed: InteractionRow | null = null;
+        if (earlier) {
+          // Read and written inside this immediate transaction, so no answer
+          // can land in between; the conditions are re-checked anyway.
+          if (earlier.status === "pending" && earlier.expiresAt > now) {
+            closed =
+              tx
+                .update(interaction)
+                .set({
+                  status: "canceled",
+                  cancelReason: "replaced",
+                  canceledAt: now,
+                  closedAt: closeTime(),
+                  replacedById: id,
+                })
+                .where(
+                  and(
+                    eq(interaction.id, earlier.id),
+                    eq(interaction.status, "pending"),
+                    gt(interaction.expiresAt, now),
+                    isNull(interaction.replacedById),
+                  ),
+                )
+                .returning()
+                .get() ?? null;
+            if (!closed) throw new ReplaceRaceError();
+          } else {
+            tx.update(interaction)
+              .set({ replacedById: id })
+              .where(and(eq(interaction.id, earlier.id), isNull(interaction.replacedById)))
+              .run();
+          }
+        }
+        return { kind: "created", row, closed };
+      });
+    } catch (error) {
+      if (error instanceof ReplaceRaceError) {
+        return c.json(
+          {
+            error: "The ask you're replacing just changed. Read it with asks_get and try again.",
+            code: "ask_changed",
+          },
+          409,
+        );
+      }
+      // Two requests with one Idempotency-Key: the loser replays the winner.
+      const raced = existingWithKey();
+      if (raced) return replay(raced);
+      throw error;
+    }
+    if (outcome.kind === "error") return c.json(outcome.body, outcome.status);
+    if (outcome.kind === "limited") {
+      c.header("Retry-After", "60");
+      return c.json(outcome.body, 429);
+    }
+    let row = outcome.row;
+    if (outcome.closed) afterInteractionClosed(outcome.closed);
+    const metadata = { format: "ask", kind, priority, attachments: refs.length };
+
+    if (devices.length === 0) {
+      track({
+        name: "interaction_created",
+        userId: token.userId,
+        plan: billing.plan,
+        outcome: "no_devices",
+        metadata,
+      });
+      return c.json<AskCreateResponse>(
+        {
+          ask: toAskDto(row),
+          accepted: 0,
+          delivery: "No active iOS devices are registered for this account.",
+          wake: wakeFor(row.id),
+        },
+        201,
+      );
+    }
+
+    const messages = buildAskPushMessages({
+      to: devices.map((registered) => registered.expoPushToken),
+      interactionId: row.id,
+      kind,
+      title: row.title,
+      prompt: row.prompt,
+      actionDigest: row.actionDigest,
+      priority,
+      primaryLabel: row.primaryLabel,
+      secondaryLabel: row.secondaryLabel,
+      sessionId: row.sessionId,
+      repo: row.context?.repo ?? null,
+      branch: row.context?.branch ?? null,
+      hasDetails: Boolean(row.body) || refs.length > 0 || (row.links?.length ?? 0) > 0,
+    });
+    const result = await sendPushMessages(messages);
+    if (result.staleTokens.length > 0) {
+      await db
+        .update(device)
+        .set({ active: false })
+        .where(inArray(device.expoPushToken, result.staleTokens));
+      track({
+        name: "device_deactivated_stale",
+        userId: token.userId,
+        plan: billing.plan,
+        outcome: "interaction",
+        value: result.staleTokens.length,
+      });
+    }
+    row =
+      db
+        .update(interaction)
+        .set({ acceptedCount: result.accepted })
+        .where(eq(interaction.id, row.id))
+        .returning()
+        .get() ?? row;
+    track({
+      name: "interaction_created",
+      userId: token.userId,
+      plan: billing.plan,
+      outcome: result.accepted > 0 ? "accepted" : failureBucket(result.errors[0]),
+      value: result.accepted,
+      metadata,
+    });
+    if (result.accepted > 0) {
+      track({
+        name: "notification_sent",
+        userId: token.userId,
+        plan: billing.plan,
+        outcome: "interaction",
+        value: result.accepted,
+      });
+      await trackNotification(token.userId, row.id);
+    }
+    return c.json<AskCreateResponse>(
+      {
+        ask: toAskDto(row),
+        accepted: result.accepted,
+        // Provider errors can embed push tokens, so the reason is deliberately coarse.
+        ...(result.accepted === 0 ? { delivery: "No notifications were accepted by Expo." } : {}),
+        wake: wakeFor(row.id),
+      },
+      201,
+    );
+  })
+  .get("/", requireScopes("interactions:read"), (c) => {
+    const filter = c.req.query("status") ?? "all";
+    if (filter !== "open" && filter !== "closed" && filter !== "all") {
+      return c.json({ error: "status must be open, closed or all" }, 400);
+    }
+    const tokenId = c.get("apiToken").id;
+    const mine = and(eq(interaction.requesterTokenId, tokenId), eq(interaction.format, "ask"));
+    // Expire first, so an ask past its expiry is listed as closed.
+    const open = db
+      .select()
+      .from(interaction)
+      .where(and(mine, eq(interaction.status, "pending")))
+      .orderBy(desc(interaction.createdAt))
+      .limit(ASK_LIST_LIMIT)
+      .all()
+      .map(expire)
+      .filter((row) => row.status === "pending");
+    const closed =
+      filter === "open"
+        ? []
+        : db
+            .select()
+            .from(interaction)
+            .where(
+              and(
+                mine,
+                isNotNull(interaction.closedAt),
+                gte(interaction.closedAt, new Date(Date.now() - CLOSED_LIST_WINDOW_MS)),
+              ),
+            )
+            .orderBy(desc(interaction.closedAt), desc(interaction.id))
+            .limit(ASK_LIST_LIMIT)
+            .all();
+    const rows = [...(filter === "closed" ? [] : open), ...closed].slice(0, ASK_LIST_LIMIT);
+    return c.json<{ asks: AskDto[] }>({ asks: rows.map(toAskDto) });
+  })
+  .get("/:id", requireScopes("interactions:read"), (c) => {
+    const row = ownedAsk(c.get("apiToken").id, c.req.param("id"));
+    if (!row) return c.json(ASK_NOT_FOUND, 404);
+    return c.json<{ ask: AskDto }>({ ask: toAskDto(row) });
+  })
+  .get("/:id/wait", requireScopes("interactions:read"), async (c) => {
+    const requested = Number.parseFloat(c.req.query("timeout") ?? "20");
+    const timeoutMs = Math.min(Math.max(Number.isFinite(requested) ? requested : 20, 0), 25) * 1000;
+    const deadline = Date.now() + timeoutMs;
+    const signal = c.req.raw.signal;
+    const tokenId = c.get("apiToken").id;
+    const id = c.req.param("id");
+    const release = acquireWaitSlot(tokenId);
+    if (!release) {
+      c.header("Retry-After", "1");
+      return c.json({ error: "Too many concurrent waits for this token" }, 429);
+    }
+    let wake: (() => void) | null = null;
+    const unsubscribe = onAskClosed((event) => {
+      if (event.row.id === id) wake?.();
+    });
+    try {
+      while (true) {
+        if (signal.aborted) return new Response(null, { status: 499 });
+        const row = ownedAsk(tokenId, id);
+        if (!row) return c.json(ASK_NOT_FOUND, 404);
+        if (row.status !== "pending" || Date.now() >= deadline) {
+          return c.json<{ ask: AskDto; timedOut: boolean }>({
+            ask: toAskDto(row),
+            timedOut: row.status === "pending",
+          });
+        }
+        const delay = Math.min(250, deadline - Date.now());
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            clearTimeout(timeout);
+            signal.removeEventListener("abort", done);
+            wake = null;
+            resolve();
+          };
+          const timeout = setTimeout(done, delay);
+          wake = done;
+          signal.addEventListener("abort", done, { once: true });
+        });
+      }
+    } finally {
+      unsubscribe();
+      release();
+    }
+  })
+  .post("/:id/withdraw", requireScopes("interactions:create"), async (c) => {
+    const parsed = askWithdrawSchema.safeParse(await optionalJson(c.req.raw));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid withdrawal", issues: parsed.error.issues }, 400);
+    }
+    const tokenId = c.get("apiToken").id;
+    const id = c.req.param("id");
+    const now = new Date();
+    const withdrawn = db
+      .update(interaction)
+      .set({
+        status: "canceled",
+        cancelReason: "withdrawn",
+        withdrawReason: parsed.data.reason ?? null,
+        canceledAt: now,
+        closedAt: closeTime(),
+      })
+      .where(
+        and(
+          eq(interaction.id, id),
+          eq(interaction.requesterTokenId, tokenId),
+          eq(interaction.format, "ask"),
+          eq(interaction.status, "pending"),
+          gt(interaction.expiresAt, now),
+        ),
+      )
+      .returning()
+      .get();
+    if (withdrawn) {
+      afterInteractionClosed(withdrawn);
+      return c.json<AskWithdrawResponse>({ ask: toAskDto(withdrawn), changed: true });
+    }
+    const current = ownedAsk(tokenId, id);
+    if (!current) return c.json(ASK_NOT_FOUND, 404);
+    return c.json<AskWithdrawResponse>({ ask: toAskDto(current), changed: false });
+  });
+
+// ---------------------------------------------------------------------------
+// Uploads: an upload token (or an API token with interactions:create)
+// ---------------------------------------------------------------------------
+
+type UploadEnv = AgentEnv & { Variables: { upload: UploadOwner } };
+
+/**
+ * `Bearer hark_upl_…` (an upload grant), else a normal agent token with
+ * interactions:create. An upload token works nowhere else: every other
+ * route hashes it as an API token and finds nothing.
+ */
+const requireUploadCredential = createMiddleware<UploadEnv>(async (c, next) => {
+  const match = c.req.header("authorization")?.match(/^Bearer (\S+)$/);
+  const presented = match?.[1];
+  if (presented && UPLOAD_TOKEN_PATTERN.test(presented)) {
+    const owner = resolveUploadToken(presented);
+    if (!owner) return c.json({ error: "Unauthorized" }, 401);
+    c.set("upload", owner);
+    await next();
+    return;
+  }
+  return requireApiToken(c as unknown as Context<AgentEnv>, async () => {
+    const token = c.get("apiToken");
+    if (!token.scopes.includes("interactions:create")) {
+      c.res = c.json({ error: "Insufficient scope", required: ["interactions:create"] }, 403);
+      return;
+    }
+    c.set("upload", { userId: token.userId, tokenId: token.id, grantId: null });
+    await next();
+  });
+});
+
+export const uploadsAgentRoute = new Hono<UploadEnv>()
+  .use("*", requireUploadCredential)
+  .post("/", async (c) => {
+    if (!blobStore()) return c.json(UPLOADS_UNAVAILABLE, 503);
+    const raw = (await c.req.json().catch(() => null)) as { size?: unknown } | null;
+    if (typeof raw?.size === "number" && raw.size > ASK_LIMITS.fileBytes) {
+      return c.json(
+        {
+          error: "Files can be at most 50 MB.",
+          code: "file_too_large",
+          limit: ASK_LIMITS.fileBytes,
+        },
+        413,
+      );
+    }
+    const parsed = uploadCreateSchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: "Invalid upload", issues: parsed.error.issues }, 400);
+    }
+    const outcome = createUpload(c.get("upload"), parsed.data, newId("upl"));
+    if (outcome.kind === "quota") {
+      if (outcome.retryAfterSeconds) c.header("Retry-After", String(outcome.retryAfterSeconds));
+      return c.json(
+        {
+          error:
+            outcome.limit === "storage"
+              ? "This account's attachment storage is full. Older attachments are deleted 30 days after their asks close."
+              : "This account uploaded its daily allowance of files. Try again later.",
+          code: "quota_exceeded",
+          limit: outcome.limit,
+          ...(outcome.retryAfterSeconds ? { retryAfterSeconds: outcome.retryAfterSeconds } : {}),
+        },
+        429,
+      );
+    }
+    if (outcome.kind === "token_limit") {
+      return c.json(
+        {
+          error: `This upload token is used up (${ASK_QUOTAS.tokenFiles} files or 500 MB). Get a new one with asks_upload_token.`,
+          code: "token_limit",
+        },
+        409,
+      );
+    }
+    return c.json<UploadCreateResponse>(
+      {
+        upload: toUploadDto(outcome.upload, outcome.kind === "reused"),
+        needsContent: outcome.kind === "created",
+      },
+      201,
+    );
+  })
+  .post("/:id/content", async (c) => {
+    // The credential was checked by requireUploadCredential and app.ts checked
+    // the declared length; nothing has read the body yet.
+    const store = blobStore();
+    if (!store) return c.json(UPLOADS_UNAVAILABLE, 503);
+    const owner = c.get("upload");
+    const row = db
+      .select()
+      .from(askUpload)
+      .where(and(eq(askUpload.id, c.req.param("id")), eq(askUpload.userId, owner.userId)))
+      .get();
+    const sameCredential =
+      row &&
+      (owner.grantId
+        ? row.grantId === owner.grantId
+        : row.grantId === null && row.tokenId === owner.tokenId);
+    if (!row || !sameCredential || row.status === "deleted") {
+      return c.json({ error: "Upload not found", code: "not_found" }, 404);
+    }
+    if (row.status === "uploading") return c.json(UPLOAD_IN_PROGRESS, 409);
+    if (row.status !== "pending") {
+      return c.json(
+        { error: "This upload already has its content", code: "upload_not_pending" },
+        409,
+      );
+    }
+    const length = c.req.header("content-length");
+    const chunked = length === undefined || c.req.header("transfer-encoding") !== undefined;
+    if (chunked && !env.ATTACHMENTS_ALLOW_CHUNKED) {
+      return c.json({ error: "Content-Length is required", code: "length_required" }, 411);
+    }
+    if (!c.req.raw.body || (!chunked && Number(length) !== row.size)) {
+      return c.json(
+        { error: `Content-Length must be the declared size, ${row.size}`, code: "size_mismatch" },
+        400,
+      );
+    }
+    const slot = acquireUploadSlot(owner.userId, requestKey(c));
+    if (!slot.ok) {
+      c.header("Retry-After", "5");
+      return c.json(
+        { error: "Too many uploads at once. Try again shortly.", code: "uploads_busy" },
+        slot.scope === "server" ? 503 : 429,
+      );
+    }
+    // One request owns the upload from here; only it may store or delete the object.
+    if (!claimUpload(row.id)) {
+      slot.release();
+      return c.json(UPLOAD_IN_PROGRESS, 409);
+    }
+    const pace = new UploadPaceMonitor();
+    const verified = new VerifyingStream(
+      { size: row.size, sha256: row.sha256 },
+      UPLOAD_SNIFF_BYTES,
+    );
+    try {
+      // Streams the request straight to storage through the pace and size
+      // checks; nothing is buffered, and a body longer than declared fails at
+      // its first extra byte (also when it arrives chunked).
+      const source = Readable.fromWeb(c.req.raw.body as unknown as NodeReadableStream);
+      pipeline(source, pace, verified, () => undefined);
+      await store.put(row.blobKey, verified, { size: row.size, sha256: row.sha256 });
+    } catch (error) {
+      await store.delete(row.blobKey).catch(() => undefined);
+      releaseUploadClaim(row.id);
+      if (error instanceof BlobMismatchError) {
+        return c.json(
+          {
+            error:
+              error.reason === "size_mismatch"
+                ? `The content wasn't ${row.size} bytes`
+                : "The content doesn't match the declared SHA-256",
+            code: error.reason,
+          },
+          400,
+        );
+      }
+      if (error instanceof UploadPaceError) {
+        c.header("Connection", "close");
+        return c.json({ error: error.message, code: "upload_too_slow", reason: error.reason }, 408);
+      }
+      if (c.req.raw.signal.aborted) return new Response(null, { status: 499 });
+      throw error;
+    } finally {
+      slot.release();
+    }
+    const ready = markUploadReady(
+      row.id,
+      classifyUpload({
+        head: verified.head,
+        size: row.size,
+        name: row.name,
+        declaredType: row.declaredType,
+      }),
+    );
+    if (!ready) {
+      // The stuck-upload sweep took it while the bytes were arriving.
+      await store.delete(row.blobKey).catch(() => undefined);
+      return c.json({ error: "Upload expired. Upload it again.", code: "upload_expired" }, 410);
+    }
+    return c.json({ upload: toUploadDto(ready, false) });
+  });
+
+// ---------------------------------------------------------------------------
+// Attachment bytes for the owner's signed-in devices
+// ---------------------------------------------------------------------------
+
+/** Policy for attachment responses; app.ts keeps secureHeaders from replacing it. */
+export const ATTACHMENT_CSP = "default-src 'none'; sandbox";
+
+type ByteRange = { start: number; end: number };
+
+/** A single `bytes=a-b`, `bytes=a-` or `bytes=-n` range; "invalid" for anything else. */
+export function parseByteRange(
+  header: string | undefined,
+  size: number,
+): ByteRange | null | "invalid" {
+  if (header === undefined) return null;
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!match || (match[1] === "" && match[2] === "") || size === 0) return "invalid";
+  if (match[1] === "") {
+    const suffix = Number(match[2]);
+    if (!Number.isSafeInteger(suffix) || suffix === 0) return "invalid";
+    return { start: Math.max(0, size - suffix), end: size - 1 };
+  }
+  const start = Number(match[1]);
+  const end = match[2] === "" ? size - 1 : Math.min(Number(match[2]), size - 1);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start >= size || start > end) {
+    return "invalid";
+  }
+  return { start, end };
+}
+
+export const asksSessionRoute = new Hono<AuthedEnv>()
+  .use("*", requireAuth)
+  .get("/:id/attachments/:attachmentId", async (c) => {
+    const user = c.get("user");
+    const found = db
+      .select({ attachment: askAttachment, upload: askUpload })
+      .from(askAttachment)
+      .innerJoin(askUpload, eq(askUpload.id, askAttachment.uploadId))
+      .innerJoin(interaction, eq(interaction.id, askAttachment.interactionId))
+      .where(
+        and(
+          eq(askAttachment.id, c.req.param("attachmentId")),
+          eq(askAttachment.interactionId, c.req.param("id")),
+          eq(interaction.userId, user.id),
+          eq(askUpload.userId, user.id),
+        ),
+      )
+      .get();
+    if (!found || found.upload.status === "pending") {
+      return c.json({ error: "Attachment not found", code: "not_found" }, 404);
+    }
+    if (found.upload.status !== "ready") {
+      return c.json({ error: "Attachment expired", code: "attachment_expired" }, 410);
+    }
+    const store = blobStore();
+    if (!store) return c.json(UPLOADS_UNAVAILABLE, 503);
+    const { upload, attachment } = found;
+    const kind = (upload.kind ?? "file") as Parameters<typeof contentDisposition>[0];
+    const etag = `"${upload.sha256}"`;
+    const headers = new Headers({
+      "Content-Type": upload.contentType ?? "application/octet-stream",
+      "Content-Disposition": contentDisposition(kind, attachment.name),
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": ATTACHMENT_CSP,
+      "Cross-Origin-Resource-Policy": "same-origin",
+      // The bytes behind an attachment never change.
+      "Cache-Control": "private, max-age=86400",
+      ETag: etag,
+      "Accept-Ranges": "bytes",
+    });
+    const ifNoneMatch = c.req.header("if-none-match");
+    if (ifNoneMatch?.split(",").some((value) => value.trim() === etag || value.trim() === "*")) {
+      return new Response(null, { status: 304, headers });
+    }
+    const range = parseByteRange(c.req.header("range"), upload.size);
+    if (range === "invalid") {
+      headers.set("Content-Range", `bytes */${upload.size}`);
+      headers.set("Content-Type", "application/json");
+      headers.delete("Content-Disposition");
+      return new Response(JSON.stringify({ error: "Range not satisfiable" }), {
+        status: 416,
+        headers,
+      });
+    }
+    const blob = await store.get(upload.blobKey, range ?? undefined);
+    if (!blob) return c.json({ error: "Attachment not found", code: "not_found" }, 404);
+    if (range) {
+      headers.set("Content-Range", `bytes ${range.start}-${range.end}/${upload.size}`);
+      headers.set("Content-Length", String(range.end - range.start + 1));
+    } else {
+      headers.set("Content-Length", String(upload.size));
+    }
+    if (c.req.method === "HEAD") {
+      blob.body.destroy();
+      return new Response(null, { status: range ? 206 : 200, headers });
+    }
+    return new Response(Readable.toWeb(blob.body) as unknown as ReadableStream, {
+      status: range ? 206 : 200,
+      headers,
+    });
+  });
+
