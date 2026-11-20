@@ -791,7 +791,7 @@ lost, reveal or rotate it in the Hark dashboard rather than trying to recover it
 | `7` | No device accepted the push (or a page reached nobody) |
 | `8` | Ask dismissed |
 | `9` | Ask needs more context |
-| `10` | Upload refused: file too large, over quota, or past the upload token's limits |
+| `10` | Upload refused: file too large, over quota, past the upload token's limits, or the connection too slow for the file |
 | `11` | Ask answered in words instead (a typed reply to an approval, yes/no or choice ask): read `.ask.answer.text` |
 | `12` | Ask withdrawn or replaced |
 | `13` | Ask still open (no answer yet; wait again) |

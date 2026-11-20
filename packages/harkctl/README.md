@@ -217,7 +217,7 @@ on Approve.
 | `12` | Withdrawn or replaced |
 | `13` | No answer yet: still open (`ask get`, or `wait`/`--wait` timed out; wait again) |
 | `7` | Created, but no phone accepted the push |
-| `10` | Upload refused: file too large, over quota, or past the upload token's limits |
+| `10` | Upload refused: file too large, over quota, past the upload token's limits, or the connection too slow for the file |
 
 Without `--wait`, `ask create` exits `0` once the ask is sent. Scripts that use `--wait` should
 still read `.ask`: an approval can carry a note with conditions (`.ask.answer.note`).

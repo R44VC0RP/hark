@@ -837,8 +837,8 @@ canceled or timed out), 5 no or denied, 6 network, 7 no phone accepted the push.
 ask (get, wait, create --wait), 0 means only the answer it asked for: approved, yes, a
 chosen option, or a reply to a reply ask; 11 a typed reply to an approval, yes/no or
 choice ask (read .ask.answer.text); 8 dismissed; 9 needs more context; 12 withdrawn or
-replaced; 13 no answer yet (still open). 10: upload refused (too large, over quota, or
-past the upload token's limits). Without --wait, ask create exits 0 once the ask is sent.
+replaced; 13 no answer yet (still open). 10: upload refused (too large, over quota, past
+the upload token's limits, or too slow). Without --wait, ask create exits 0 once the ask is sent.
 
 notify bodies can hold up to 8,000 characters (16 KiB of UTF-8). --project files the
 notification into a named project in the Hark app inbox, --summary sets the short
