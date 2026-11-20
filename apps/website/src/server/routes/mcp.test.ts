@@ -966,12 +966,22 @@ describe("MCP asks and the ask.closed event", () => {
       .map((cursor) => asksLib.parseAskCursor(cursor)?.closedAt ?? 0);
     expect([...cursors].sort((a, b) => a - b)).toEqual(cursors);
 
-    // Shutdown ends the stream with the final frame.
+    // Shutdown (a deploy): one last heartbeat, then the response ends with no
+    // result, so OpenCode waits out its idle timer instead of spending its 3
+    // quick retries on a server that is restarting.
+    const before = watch.messages.length;
     asksLib.closeAskStreams();
-    expect(await watch.result).toEqual({
-      resultType: "complete",
-      _meta: watch.messages[0]?.params._meta,
-    });
+    await until(() => watch.messages.length > before);
+    expect(watch.messages.at(-1)?.method).toBe("notifications/events/heartbeat");
+    const settled = await Promise.race([
+      watch.result.then(
+        () => "result",
+        () => "error",
+      ),
+      new Promise((resolve) => setTimeout(() => resolve("pending"), 300)),
+    ]);
+    expect(settled).toBe("pending");
+    expect(asksLib.countAskStreams({ tokenId: grant, userId: "user_a" }).server).toBe(0);
     await watch.client.close();
   });
 
@@ -1116,6 +1126,48 @@ describe("MCP asks and the ask.closed event", () => {
     expect(await watch.result).toMatchObject({ resultType: "complete" });
     await watch.client.close();
     expect((await ask("Later?")).wake.opencode.watching).toBe(false);
+    await client.close();
+  });
+
+  it("ends the oldest lingering session watch when a new watch would pass the grant's cap", async () => {
+    const linger = mcp.SESSION_WATCH_LINGER.ms;
+    mcp.SESSION_WATCH_LINGER.ms = 60_000;
+    const held: Array<() => void> = [];
+    onTestFinished(() => {
+      mcp.SESSION_WATCH_LINGER.ms = linger;
+      for (const release of held) release();
+    });
+    const owner = { tokenId: await grantOf("opencode"), userId: "user_a" };
+    const sessionId = "ses_yieldSession01";
+    const client = await connect(EVENTS);
+    const created = json(
+      await client.callTool({
+        name: "asks_create",
+        arguments: { title: "Yield?", prompt: "P", kind: "yes_no" },
+        _meta: { "ai.opencode/sessionID": sessionId },
+      }),
+    ) as { ask: { id: string } };
+    const idle = await openStream(EVENTS, { arguments: { sessionId }, cursor: null });
+    await until(() => idle.messages.length > 0);
+    await closeAsk(created.ask.id);
+    await until(() => idle.messages.some((m) => m.params.eventId === `${created.ask.id}.closed`));
+    const ended = () => idle.messages.some((m) => m.method === "notifications/events/terminated");
+    expect(ended()).toBe(false);
+    // The grant is at its cap, the lingering watch included.
+    while (asksLib.countAskStreams(owner).grant < 50) {
+      held.push(asksLib.registerAskStream(() => undefined, owner));
+    }
+    const next = await openStream(EVENTS, {
+      arguments: { sessionId: "ses_yieldSession02" },
+      cursor: null,
+    });
+    await until(() => next.messages.length > 0);
+    expect(next.messages[0]?.method).toBe("notifications/events/active");
+    await until(ended);
+    expect(await idle.result).toMatchObject({ resultType: "complete" });
+    expect(asksLib.countAskStreams(owner).grant).toBe(50);
+    await idle.client.close();
+    await next.client.close();
     await client.close();
   });
 
