@@ -44,7 +44,9 @@ import {
   onAskClosed,
   PRIORITY_WORDS,
   previewAskById,
-  recommendedLabels,
+  selectedLabels,
+  selectionForLabels,
+  sendWords,
 } from "../../src/lib/asks";
 import { useSession } from "../../src/lib/auth";
 import { formatAgo, formatDateTime, formatTimeLeft, spokenTime } from "../../src/lib/dates";
@@ -130,18 +132,30 @@ const STATUS_WORDS: Partial<Record<AskInteraction["status"], string>> = {
  * of the request (`Show New Version`) remounts the content for its id.
  */
 export default function AskSheet() {
-  const params = useLocalSearchParams<{ id: string; focus?: string }>();
+  const params = useLocalSearchParams<{ id: string; focus?: string; from?: string }>();
   const id = String(params.id);
-  return <AskContent focusReply={params.focus === "reply"} id={id} key={id} />;
+  return (
+    <AskContent
+      focusReply={params.focus === "reply"}
+      id={id}
+      key={id}
+      renewed={params.from === "replaced"}
+    />
+  );
 }
 
-/** A draft's choices, else the recommendation (one, or every one of several). */
+/** How long a new version's answer controls ignore taps once it shows (orchestrator ruling). */
+const RENEWED_GUARD_MS = 1_000;
+
+/**
+ * Nothing is preselected, ever (orchestrator ruling, round 1): the person
+ * chooses. A saved draft brings back its own choices; a draft carried over
+ * from a replaced version selects only the options with the same labels.
+ */
 function initialSelection(draft: AskDraft | null, item: AskInteraction | null): string[] {
-  if (draft) return draft.selected;
-  const ask = item?.ask;
-  if (!ask || item.kind !== "choice") return [];
-  const recommended = recommendedLabels(ask);
-  return ask.multiple || recommended.length === 1 ? recommended : [];
+  if (!draft) return [];
+  if (!draft.labels) return draft.selected;
+  return item ? selectionForLabels(item, draft.labels) : [];
 }
 
 function initialLoaded(id: string): Loaded {
@@ -151,7 +165,16 @@ function initialLoaded(id: string): Loaded {
   return "loading";
 }
 
-function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
+function AskContent({
+  id,
+  focusReply,
+  renewed,
+}: {
+  id: string;
+  focusReply: boolean;
+  /** Reached through "Show New Version": the answer controls wait a second. */
+  renewed: boolean;
+}) {
   const { data: session, isPending } = useSession();
   const router = useRouter();
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
@@ -178,14 +201,22 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
   const binary = item ? binaryAnswers(item) : null;
   // Selection keys: an option's label, or the yes/no action (labels may repeat).
   const [selected, setSelected] = useState<string[]>(() => initialSelection(draft, item));
-  // A sheet opened from a link or a push loads the request after its first
-  // render: its recommendation is selected once, when it arrives.
+  // A carried-over draft matches its labels once the new version arrives.
   const selectionSeeded = useRef(item !== null);
   useEffect(() => {
     if (selectionSeeded.current || !item) return;
     selectionSeeded.current = true;
     setSelected(initialSelection(draft, item));
   }, [draft, item]);
+  // A new version's controls ignore taps for a second after it shows, so a
+  // tap aimed at "Show New Version" can't answer it (AR1-01).
+  const [guarded, setGuarded] = useState(renewed);
+  const shown = item !== null;
+  useEffect(() => {
+    if (!guarded || !shown) return;
+    const timer = setTimeout(() => setGuarded(false), RENEWED_GUARD_MS);
+    return () => clearTimeout(timer);
+  }, [guarded, shown]);
   const [note, setNote] = useState(() => draft?.note ?? "");
   const noteText = note.trim();
   const json = useRef(item ? JSON.stringify(item) : "");
@@ -252,14 +283,27 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
     return () => clearInterval(timer);
   }, []);
 
+  // The person's note, and their choices by label, move to the version that
+  // replaces this one: nothing typed is lost (AR1-05).
+  const carryDraft = useCallback(
+    (next: string) => {
+      const labels = item ? selectedLabels(item, selected) : [];
+      saveAskDraft(next, { note, selected: [], labels });
+      saveAskDraft(id, { note: "", selected: [] });
+    },
+    [id, item, note, selected],
+  );
+
   // Closed while open: nothing moves; the toolbar's item says what happened
   // and VoiceOver hears it once.
   useEffect(() => {
     if (!openedOpen || !closed || announcedClose.current) return;
     announcedClose.current = true;
-    saveAskDraft(id, { note: "", selected: [] });
+    const next = closed === "replaced" ? item?.ask.replacedById : null;
+    if (next) carryDraft(next);
+    else saveAskDraft(id, { note: "", selected: [] });
     AccessibilityInfo.announceForAccessibility(CLOSED_ANNOUNCEMENTS[closed]);
-  }, [closed, id, openedOpen]);
+  }, [carryDraft, closed, id, item, openedOpen]);
 
   // --- Drafts ---------------------------------------------------------------
 
@@ -370,7 +414,7 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
   // --- Answers ----------------------------------------------------------------
 
   const choose = (key: string) => {
-    if (!open || !ask) return;
+    if (!open || !ask || guarded) return;
     if (item?.kind === "choice" && ask.multiple) {
       setSelected((current) =>
         current.includes(key) ? current.filter((value) => value !== key) : [...current, key],
@@ -403,6 +447,9 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
     return { input: { action, ...withNote }, action, text: answerText(item, { action }) };
   };
   const ready = answer() !== null;
+  // Send names what it sends whenever something is chosen, wherever the
+  // sheet is scrolled (orchestrator ruling, round 1).
+  const words = item ? sendWords(item, selected, noteText) : null;
 
   const submit = async (
     kind: Exclude<Sending, null>,
@@ -458,11 +505,13 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
   };
 
   const send = () => {
+    if (guarded) return;
     const given = answer();
     if (given) void submit("send", given);
   };
 
   const askForMoreContext = () => {
+    if (guarded) return;
     void submit("more_context", {
       input: { action: "more_context", ...(noteText ? { note: noteText } : {}) },
       action: "more_context",
@@ -471,6 +520,7 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
 
   const dismissRow = useRef<View>(null);
   const dismiss = () => {
+    if (guarded) return;
     ActionSheetIOS.showActionSheetWithOptions(
       {
         title: "Dismiss This Request?",
@@ -489,7 +539,9 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
 
   const showNewVersion = () => {
     const next = item?.ask.replacedById;
-    if (next) router.setParams({ id: next });
+    if (!next || busy.current) return;
+    carryDraft(next);
+    router.setParams({ id: next, from: "replaced" });
   };
 
   const openAttachment = (attachment: AskAttachmentDto) => {
@@ -551,13 +603,16 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
             </Stack.Toolbar.Button>
           ) : (
             <Stack.Toolbar.Button
-              accessibilityLabel={sending === "send" ? "Sending Answer" : "Send Answer"}
-              disabled={!ready || sending !== null}
-              icon="arrow.up"
+              accessibilityLabel={
+                sending === "send" ? "Sending Answer" : (words?.spoken ?? "Send Answer")
+              }
+              disabled={!ready || sending !== null || guarded}
               onPress={send}
               tintColor={palette.accent}
               variant="prominent"
-            />
+            >
+              {sending === "send" ? "Sending…" : (words?.title ?? "Send")}
+            </Stack.Toolbar.Button>
           )}
         </Stack.Toolbar>
       ) : null}
@@ -679,7 +734,15 @@ function Header({
   const asked = `Asked ${ago === "now" ? "just now" : ago === "Yesterday" ? "yesterday" : ago}`;
   const meta =
     openedOpen && item.status === "pending"
-      ? [PRIORITY_WORDS[item.ask.priority], asked, formatTimeLeft(item.expiresAt, now)].join(" · ")
+      ? [
+          // A new version says so (orchestrator ruling, round 1).
+          item.ask.replacesId ? "Updated by the agent" : null,
+          PRIORITY_WORDS[item.ask.priority],
+          asked,
+          formatTimeLeft(item.expiresAt, now),
+        ]
+          .filter(Boolean)
+          .join(" · ")
       : `Asked ${formatDateTime(item.createdAt, now)}`;
   return (
     <View style={styles.header}>

@@ -87,6 +87,11 @@ interface GivenAnswer {
 export interface AskDraft {
   note: string;
   selected: string[];
+  /**
+   * The labels chosen on a version the agent replaced: the new version
+   * selects those of its options with the same labels, nothing else.
+   */
+  labels?: string[];
 }
 
 const interactions = new Map<string, CachedInteraction>();
@@ -498,8 +503,14 @@ export function askDraft(id: string): AskDraft | null {
 /** Keeps the draft while it has text; without text there is nothing to keep. */
 export function saveAskDraft(id: string, draft: AskDraft): void {
   const had = askDrafts.has(id);
-  if (draft.note.trim()) askDrafts.set(id, { note: draft.note, selected: [...draft.selected] });
-  else askDrafts.delete(id);
+  const labels = draft.labels && draft.labels.length > 0 ? [...draft.labels] : undefined;
+  if (draft.note.trim() || labels) {
+    askDrafts.set(id, {
+      note: draft.note,
+      selected: [...draft.selected],
+      ...(labels ? { labels } : {}),
+    });
+  } else askDrafts.delete(id);
   // The Inbox row says when a draft waits ("Edit Draft…"); only its presence matters.
   if (had !== askDrafts.has(id)) notify();
 }

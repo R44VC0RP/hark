@@ -6,7 +6,7 @@ vi.mock("react-native", () => ({
 }));
 
 import type { AskAttachmentDto } from "@hark/contracts";
-import { attachmentFileName } from "./asks";
+import { attachmentFileName, selectionForLabels, sendLabel, sendWords } from "./asks";
 import {
   compositeIdForPushEvent,
   isHttpUrl,
@@ -341,5 +341,47 @@ describe("attachmentFileName", () => {
     expect(named("page.html")).toBe("page.html.bin");
     expect(named("C:evil")).toBe("C_evil");
     expect(named(`${"x".repeat(300)}.zip`)).toBe(`${"x".repeat(116)}.zip`);
+  });
+});
+
+describe("Send names the answer (orchestrator ruling, round 1)", () => {
+  const choice = (labels: string[], multiple = false) =>
+    ({
+      kind: "choice",
+      primaryLabel: null,
+      secondaryLabel: null,
+      ask: {
+        multiple,
+        options: labels.map((label) => ({ label, detail: null, recommended: false })),
+      },
+    }) as never;
+
+  it("says nothing until something is chosen, then names it", () => {
+    const item = choice(["Cloudflare", "Route 53"]);
+    expect(sendWords(item, [], "")).toBeNull();
+    expect(sendWords(item, ["Route 53"], "")).toEqual({
+      title: "Send “Route 53”",
+      spoken: "Send Route 53",
+    });
+  });
+
+  it("shortens a long label only to a prefix no other option shares", () => {
+    const labels = ["Everyone on TestFlight tonight", "Everyone on TestFlight next week"];
+    expect(sendLabel(labels[0] ?? "", labels)).toBe("Everyone on TestFlight t…");
+    expect(sendLabel("Half of the external testers on TestFlight", labels)).toBe("Half…");
+  });
+
+  it("lists several choices when they fit, else counts them", () => {
+    expect(sendWords(choice(["iOS", "Android", "Web"], true), ["iOS", "Android"], "")?.title).toBe(
+      "Send iOS, Android",
+    );
+    const long = ["Internal testers only", "Half of external testers", "Everyone"];
+    expect(sendWords(choice(long, true), long, "")?.title).toBe("Send 3 Choices");
+  });
+
+  it("carries a replaced version's choices over only where the label still exists", () => {
+    const next = choice(["Cloudflare, proxied", "Route 53", "Cloudflare, DNS only"]);
+    expect(selectionForLabels(next, ["Route 53"])).toEqual(["Route 53"]);
+    expect(selectionForLabels(next, ["Cloudflare"])).toEqual([]);
   });
 });

@@ -87,6 +87,86 @@ export function binaryAnswers(item: InboxInteractionDto): {
   return null;
 }
 
+/** The selection keys of `labels` in this ask: option labels, or the yes/no actions whose labels match. */
+export function selectionForLabels(item: InboxInteractionDto, labels: readonly string[]): string[] {
+  if (item.kind === "choice") {
+    return (item.ask?.options ?? [])
+      .map((option) => option.label)
+      .filter((l) => labels.includes(l));
+  }
+  const binary = binaryAnswers(item);
+  if (!binary) return [];
+  return [binary.primary, binary.secondary]
+    .filter((option) => labels.includes(option.label))
+    .map((option) => option.action);
+}
+
+/** The labels of the selected keys, in the ask's order. */
+export function selectedLabels(item: InboxInteractionDto, keys: readonly string[]): string[] {
+  if (item.kind === "choice") {
+    return (item.ask?.options ?? []).map((option) => option.label).filter((l) => keys.includes(l));
+  }
+  const binary = binaryAnswers(item);
+  if (!binary) return [];
+  return [binary.primary, binary.secondary]
+    .filter((option) => keys.includes(option.action))
+    .map((option) => option.label);
+}
+
+/** How much of a label Send shows before it shortens it. */
+const SEND_LABEL_MAX = 24;
+
+/**
+ * A label short enough for the Send button: whole when it fits, else its
+ * first words up to where no other option starts the same way, then "…",
+ * so a shortened label never reads as a different option.
+ */
+export function sendLabel(label: string, others: readonly string[]): string {
+  if (label.length <= SEND_LABEL_MAX) return label;
+  const words = label.split(/\s+/);
+  const rivals = others.filter((other) => other !== label);
+  for (let count = 1; count < words.length; count++) {
+    const prefix = words.slice(0, count).join(" ");
+    if (prefix.length > SEND_LABEL_MAX) break;
+    if (rivals.every((other) => !other.startsWith(prefix))) return `${prefix}…`;
+  }
+  // Options that start the same way: the shortest prefix that tells them
+  // apart, even past the cap, else the whole label.
+  for (let length = SEND_LABEL_MAX; length < label.length; length++) {
+    const prefix = label.slice(0, length);
+    if (rivals.every((other) => !other.startsWith(prefix))) return `${prefix.trimEnd()}…`;
+  }
+  return label;
+}
+
+/**
+ * What the sheet's Send says it sends (orchestrator ruling, round 1): the
+ * chosen option or answer ("Send “Route 53”", "Send iOS, Android", "Send 3
+ * Choices"), "Send Reply" for a typed reply; null while nothing is chosen.
+ */
+export function sendWords(
+  item: InboxInteractionDto,
+  keys: readonly string[],
+  replyText: string,
+): { title: string; spoken: string } | null {
+  if (item.kind === "reply") {
+    return replyText.trim() ? { title: "Send Reply", spoken: "Send Reply" } : null;
+  }
+  const labels = selectedLabels(item, keys);
+  if (labels.length === 0) return null;
+  const all =
+    item.kind === "choice"
+      ? (item.ask?.options ?? []).map((option) => option.label)
+      : selectedLabels(item, ["approve", "deny", "yes", "no"]);
+  const spoken = `Send ${labels.join(", ")}`;
+  if (labels.length === 1) return { title: `Send “${sendLabel(labels[0] ?? "", all)}”`, spoken };
+  const joined = labels.join(", ");
+  return {
+    title: joined.length <= SEND_LABEL_MAX + 2 ? `Send ${joined}` : `Send ${labels.length} Choices`,
+    spoken,
+  };
+}
+
 /**
  * What an ask's row says once it was answered (SPEC 6.1): the chosen label
  * or "2 Chosen", a custom yes/no label, else History's word ("Approved",
