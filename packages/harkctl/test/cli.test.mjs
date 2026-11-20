@@ -1,8 +1,18 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, truncate, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  truncate,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { execute, parseArgs, parseDuration, run } from "../src/cli.mjs";
@@ -2182,6 +2192,7 @@ test("ask context reads the OpenCode session, git through PATH, the machine and 
       join(bin, "git"),
       [
         "#!/bin/sh",
+        `pwd > "${join(directory, "git-cwd")}"`,
         'case "$3 $4" in',
         `  "remote get-url") ${remote ? `echo "${remote}"` : "exit 2"} ;;`,
         `  "branch --show-current") echo "${branch}" ;;`,
@@ -2230,6 +2241,12 @@ test("ask context reads the OpenCode session, git through PATH, the machine and 
           },
         });
         assert.deepEqual(sessions, ["/api/session/ses_abc123XYZ"]);
+        // git starts in the home directory (with -C the checkout), never inside
+        // the repository, where Windows would find a planted git.exe first.
+        assert.equal(
+          await realpath((await readFile(join(directory, "git-cwd"), "utf8")).trim()),
+          await realpath(homedir()),
+        );
 
         // No origin and a detached HEAD: the repo is the checkout's folder, no branch.
         // A malformed session id is ignored and OpenCode is not asked.

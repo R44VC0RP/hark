@@ -153,12 +153,18 @@ function oneLine(value, max) {
   return characters.slice(0, max).join("").trim();
 }
 
+/**
+ * Runs git on `cwd` (with -C) from the home directory: on Windows a bare
+ * program name is looked up in the child's working directory before PATH, so
+ * starting git inside the repository would run a git.exe checked into it
+ * (security review L4).
+ */
 function runGit(args, { cwd, env }) {
   return new Promise((resolve) => {
     execFile(
       "git",
       ["-C", cwd, ...args],
-      { env, timeout: CONTEXT_TIMEOUT_MS, windowsHide: true, maxBuffer: 64 * 1024 },
+      { cwd: homedir(), env, timeout: CONTEXT_TIMEOUT_MS, windowsHide: true, maxBuffer: 64 * 1024 },
       (error, stdout) => resolve(error ? "" : String(stdout).trim()),
     );
   });
