@@ -27,6 +27,7 @@ import {
 } from "../../src/components/asks/attachments";
 import { ApiError, api } from "../../src/lib/api";
 import { type AskInteraction, isAsk, isMedia, previewAskById } from "../../src/lib/asks";
+import { openExternalLink } from "../../src/lib/inbox-body";
 import { cachedInteraction } from "../../src/lib/inbox-cache";
 import { EmptyState, ErrorState, isNetworkError, LoadingState } from "../../src/ui/empty-state";
 import { ProgressBar } from "../../src/ui/progress-bar";
@@ -409,7 +410,13 @@ function VideoFile({
 
 /**
  * A PDF in a web view on the downloaded file, with JavaScript off and
- * nothing but that file allowed to load (SPEC 6.3, 7).
+ * nothing but that file allowed to load (SPEC 6.3, 7). Nothing inside it
+ * navigates or opens anything on its own (AR1-06): every URL passes the
+ * origin whitelist, because react-native-webview hands any URL that fails
+ * it straight to the system (Safari, or Hark's own scheme); this handler
+ * decides instead. The file loads; an http(s) link the person taps is
+ * offered through Hark's confirmed link path with its real address; any
+ * other scheme, and any navigation nobody tapped, goes nowhere.
  */
 function PdfPage({ attachment }: { attachment: AskAttachmentDto }) {
   const { state, retry } = useDownloadWhen(attachment, true);
@@ -421,9 +428,18 @@ function PdfPage({ attachment }: { attachment: AskAttachmentDto }) {
         allowFileAccess
         allowingReadAccessToURL={folder}
         contentInsetAdjustmentBehavior="automatic"
+        allowsLinkPreview={false}
+        dataDetectorTypes="none"
         javaScriptEnabled={false}
-        onShouldStartLoadWithRequest={(request) => safeDecode(request.url) === file}
-        originWhitelist={["file://*"]}
+        onShouldStartLoadWithRequest={(request) => {
+          if (safeDecode(request.url) === file) return true;
+          if (request.navigationType === "click" && /^https?:\/\//i.test(request.url)) {
+            void openExternalLink(request.url, undefined, { confirmHttp: true });
+          }
+          return false;
+        }}
+        originWhitelist={["*"]}
+        setSupportMultipleWindows={false}
         source={{ uri: state.uri }}
         style={styles.paper}
       />
