@@ -106,6 +106,19 @@ function refused(message, status, body) {
   return error;
 }
 
+/** What a refused upload token means and what to do, instead of a bare "Unauthorized". */
+function explainUploadAuth(config, error) {
+  if (
+    config.source === "upload-token" &&
+    error instanceof RequestError &&
+    (error.status === 401 || error.status === 403)
+  ) {
+    error.message =
+      "Hark refused the upload token: it expired (they last 15 minutes) or isn't valid for this server. Get a new one with asks_upload_token and run the command it returns.";
+  }
+  return error;
+}
+
 function markRefusal(error) {
   if (
     error instanceof RequestError &&
@@ -466,10 +479,11 @@ async function uploadFiles(config, paths, context, runtime) {
   const uploads = [];
   try {
     await uploadEach(config, files, context, runtime, uploads);
-  } catch (error) {
+  } catch (caught) {
+    const error = explainUploadAuth(config, caught);
     if (uploads.length > 0 && error instanceof Error) {
       const done = uploads.map((upload) => `${upload.name} (${upload.id})`).join(", ");
-      error.message = `${error.message}. Already uploaded: ${done}; send only the other files again.`;
+      error.message = `${error.message.replace(/\.$/, "")}. Already uploaded: ${done}; send only the other files again.`;
       if (error instanceof RequestError) error.uploads = uploads;
     }
     throw error;

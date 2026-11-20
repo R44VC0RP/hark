@@ -2006,9 +2006,10 @@ test("ask upload checks every file before sending anything and exits 10 when ref
     });
     assert.equal(wrong.code, 3);
     assert.equal(wrong.stderr.includes("hark_secret_api_token"), false);
-    // An expired upload token is a 401 from the server: exit 3.
+    // An expired upload token is a 401 from the server ("Unauthorized"): exit 3, and a message
+    // that says what to do (e2e: a bare "Unauthorized" left the agent guessing).
     await withHttpServer(
-      () => ({ status: 401, body: { error: "Upload token expired" } }),
+      () => ({ status: 401, body: { error: "Unauthorized" } }),
       async (apiUrl) => {
         const expired = await runCaptured(["ask", "upload", join(directory, "ok.txt")], {
           HARK_UPLOAD_TOKEN: UPLOAD_TOKEN,
@@ -2016,6 +2017,11 @@ test("ask upload checks every file before sending anything and exits 10 when ref
           HARK_ASK_CONTEXT: "0",
         });
         assert.equal(expired.code, 3);
+        assert.match(
+          expired.stderr,
+          /Hark refused the upload token: it expired \(they last 15 minutes\)/,
+        );
+        assert.match(expired.stderr, /Get a new one with asks_upload_token/);
       },
     );
     await assert.rejects(
@@ -2158,7 +2164,7 @@ test("ask upload retries a broken send with a new upload and never follows a red
         assert.equal(result.code, 3);
         assert.match(
           result.stderr,
-          /Upload token expired\. Already uploaded: a\.txt \(upl_aaaaaaaaaaaaaaaa\); send only the other files again\./,
+          /run the command it returns\. Already uploaded: a\.txt \(upl_aaaaaaaaaaaaaaaa\); send only the other files again\./,
         );
       },
     );
