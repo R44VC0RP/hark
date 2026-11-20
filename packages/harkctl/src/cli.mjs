@@ -3,9 +3,10 @@ import { randomBytes } from "node:crypto";
 import { chmod, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
 import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
+import { askCommand } from "./ask.mjs";
 import { main as permissionsMain } from "./permissions/cli.mjs";
 
-const DEFAULT_API_URL = "https://hark.fyi";
+export const DEFAULT_API_URL = "https://hark.fyi";
 const DEFAULT_SCOPES = [
   "notifications:send",
   "interactions:create",
@@ -26,7 +27,18 @@ const DEFAULT_SCOPES = [
   "oncall:read",
   "oncall:write",
 ];
-const TERMINAL = new Set(["approved", "denied", "yes", "no", "replied", "canceled", "expired"]);
+const TERMINAL = new Set([
+  "approved",
+  "denied",
+  "yes",
+  "no",
+  "replied",
+  "canceled",
+  "expired",
+  "answered",
+  "more_context",
+  "dismissed",
+]);
 
 export class UsageError extends Error {}
 export class RequestError extends Error {
@@ -72,7 +84,7 @@ function parseInteractiveStyle(value) {
   return String(value);
 }
 
-function parseActionLabel(value, flag) {
+export function parseActionLabel(value, flag) {
   const label = String(value).trim();
   if (
     label.length === 0 ||
@@ -113,6 +125,30 @@ function resolveBodyFormat(options) {
   if (options.markdown) return "markdown";
   return explicit;
 }
+
+/** Flags only `harkctl ask …` takes (other commands keep rejecting them). */
+const ASK_VALUE_FLAGS = new Set([
+  "prompt",
+  "body-file",
+  "option",
+  "recommend",
+  "priority",
+  "attach",
+  "caption",
+  "link",
+  "replaces",
+  "reason",
+]);
+const ASK_BOOLEAN_FLAGS = new Set(["multiple", "no-context"]);
+const REPEATABLE_FLAGS = new Set([
+  "device",
+  "scope",
+  "option",
+  "recommend",
+  "attach",
+  "caption",
+  "link",
+]);
 
 export function parseArgs(argv) {
   const positionals = [];
@@ -215,12 +251,18 @@ export function parseArgs(argv) {
     const equals = flag.indexOf("=");
     const rawName = equals === -1 ? flag : flag.slice(0, equals);
     const inline = equals === -1 ? undefined : flag.slice(equals + 1);
-    if (valueFlags.has(rawName)) {
+    const askFlags = positionals[0] === "ask";
+    if (valueFlags.has(rawName) || (askFlags && ASK_VALUE_FLAGS.has(rawName))) {
       const value = inline ?? argv[++index];
       if (!value || value.startsWith("--")) throw new UsageError(`--${rawName} requires a value`);
-      if (rawName === "device" || rawName === "scope") options[rawName].push(value);
-      else options[rawName] = value;
-    } else if (booleanFlags.has(rawName) && inline === undefined) {
+      if (REPEATABLE_FLAGS.has(rawName)) {
+        options[rawName] ??= [];
+        options[rawName].push(value);
+      } else options[rawName] = value;
+    } else if (
+      (booleanFlags.has(rawName) || (askFlags && ASK_BOOLEAN_FLAGS.has(rawName))) &&
+      inline === undefined
+    ) {
       options[rawName] = true;
     } else {
       throw new UsageError(`Unknown option: --${rawName}`);
@@ -244,7 +286,7 @@ function isLoopbackHost(hostname) {
 }
 
 /** Tokens travel only over HTTPS; plain HTTP is allowed for loopback development servers. */
-function assertApiUrl(value, label) {
+export function assertApiUrl(value, label) {
   let url;
   try {
     url = new URL(String(value));
@@ -361,7 +403,7 @@ export function openBrowser(url) {
   child.unref();
 }
 
-async function request(config, path, init = {}) {
+export async function request(config, path, init = {}) {
   let response;
   try {
     response = await fetch(`${String(config.apiUrl).replace(/\/$/, "")}${path}`, {
@@ -573,9 +615,25 @@ const STDIN_KEYS = {
     "escalationLoops",
     "escalationFinal",
   ],
+  "ask create": [
+    "title",
+    "prompt",
+    "body",
+    "kind",
+    "options",
+    "multiple",
+    "primaryLabel",
+    "secondaryLabel",
+    "priority",
+    "attachments",
+    "links",
+    "context",
+    "replaces",
+    "expiresInSeconds",
+  ],
 };
 
-async function readStdinFor(options, command) {
+export async function readStdinFor(options, command) {
   if (!options.stdin) return {};
   const input = await readStdinJson();
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
@@ -652,6 +710,20 @@ function help() {
   harkctl interaction list
   harkctl interaction get <id>
   harkctl interaction wait <id> [--timeout <duration>]
+  harkctl ask upload <file>... [--no-context]
+  harkctl ask context [--no-context]
+  harkctl ask create <title> --prompt <text> [--body <markdown> | --body-file <path>]
+                     [--kind <choice|yes_no|approval|reply>] [--option <label>]...
+                     [--recommend <label>]... [--multiple]
+                     [--primary-label <label>] [--secondary-label <label>]
+                     [--priority <now|soon|later>] [--attach <path> [--caption <text>]]...
+                     [--link <title>=<url>]... [--replaces <ask_id>] [--expires-in <duration>]
+                     [--idempotency-key <key>] [--stdin] [--no-context]
+                     [--wait [--timeout <duration>]]
+  harkctl ask get <ask_id>
+  harkctl ask wait <ask_id> [--timeout <duration>]
+  harkctl ask list [--status <open|closed|all>]
+  harkctl ask withdraw <ask_id> [--reason <text>]
   harkctl activity start --title <title> --status <status> [--key <key>] [--detail <text>]
                          [--progress <0..1>] [--symbol <symbol>] [--privacy <standard|private>]
                          [--style <standard|ring|hero|terminal|steps>] [--accent-color <#RRGGBB>]
@@ -742,6 +814,28 @@ literal body "ask". --wait blocks until the answer or timeout; --poll waits at m
 ${POLL_TIMEOUT_SECONDS} seconds to catch an instant answer. A timed-out poll or wait does
 not end the prompt: it stays answerable on the phone until it expires, and
 harkctl interaction wait <id> resumes waiting at any time.
+
+ask create sends an ask: a richer prompt that doesn't block. It returns at once with the
+ask's ID; read the answer later with ask get or ask wait, or pass --wait. Kinds: choice
+(2-8 --option labels; --multiple allows several; --recommend marks what you would pick),
+yes_no and approval (rename the buttons with --primary-label and --secondary-label), and
+reply (a typed answer). --body is Markdown. --priority now alerts, soon (the default)
+notifies, later arrives quietly. Asks expire after 1 day unless --expires-in says
+otherwise (7d at most). The person can also dismiss an ask or ask for more context; then
+ask again with --replaces <ask_id>. --stdin takes any ask field as JSON (option details,
+links, context); flags win.
+
+ask upload streams local files (50 MB each) for an ask and prints their upload IDs, which
+go in an ask's attachments. It uses HARK_UPLOAD_TOKEN when set (from the MCP tool
+asks_upload_token; the config file is not read), else your login; ask create --attach
+uploads with your login. Uploads and asks carry session context (OpenCode session, repo,
+branch, machine, directory): ask context prints it; --no-context or HARK_ASK_CONTEXT=0
+leaves it out.
+
+Exit codes: 0 success (for asks: answered, yes, approved, replied, or still pending on
+ask get), 1 error, 2 usage, 3 auth, 4 expired, canceled or timed out, 5 no or denied,
+6 network, 7 no phone accepted the push, 8 dismissed, 9 needs more context, 10 upload
+refused (too large, over quota, or past the upload token's limits).
 
 notify bodies can hold up to 8,000 characters (16 KiB of UTF-8). --project files the
 notification into a named project in the Hark app inbox, --summary sets the short
@@ -1217,6 +1311,9 @@ export async function execute(argv, env = process.env, overrides = {}) {
     if (body?.help) return { body, exitCode: 0, text: true };
     return { body: body ?? { ok: true }, exitCode: 0 };
   }
+
+  // Before loadConfig: `ask upload` with HARK_UPLOAD_TOKEN never reads the config file.
+  if (group === "ask") return askCommand(positionals.slice(1), options, env, runtime);
 
   const config = await loadConfig(env);
 
@@ -1821,6 +1918,7 @@ export async function run(argv, env = process.env, overrides = {}) {
     console.error(message);
     if (error instanceof UsageError) return 2;
     if (error instanceof RequestError) {
+      if (Number.isInteger(error.exitCode)) return error.exitCode;
       if (error.body?.error === "access_denied") return 5;
       if (error.status === 408 || error.body?.error === "expired_token") return 4;
       if (error.status === 401 || error.status === 403) return 3;

@@ -1,7 +1,7 @@
 # harkctl
 
-`harkctl` sends Hark push notifications, asks approval/text questions, and controls finite agent
-task Live Activities from Node.js 22 or newer.
+`harkctl` sends Hark push notifications, asks approval/text questions, sends richer asks with
+choices and attachments, and controls finite agent task Live Activities from Node.js 22 or newer.
 
 ```
 harkctl
@@ -10,6 +10,7 @@ harkctl
 │  ├─ ask       <prompt> (--approval | --yes-no | --text)  push that elicits an answer
 │  └─ withdraw  <notification_id>               remove a sent push from your phones
 ├─ interaction  list · get <id> · wait <id>
+├─ ask          create · upload · context · get · wait · list · withdraw
 ├─ activity     start · update · end · get · list · feed
 ├─ inbox        projects · list · get · read · unread · read-all
 ├─ permissions  setup · doctor · uninstall
@@ -34,7 +35,7 @@ Prefer MCP? The same operations are available as tools from Hark's remote MCP se
 Start a browser authorization flow and approve the requested scopes with your signed-in Hark account:
 
 ```sh
-npm install -g harkctl@0.8.2
+npm install -g harkctl@0.9.0
 harkctl auth login
 harkctl auth status
 harkctl notify "Deploy finished ✅" --title "Deploy bot" --image https://example.com/bot.png \
@@ -142,6 +143,66 @@ read prompts but never answer them: only a human on the phone or a signed-in ses
 `interaction get <id>` prints the current state and maps terminal states to exit codes.
 `interaction wait <id> [--timeout <duration>]` long-polls until the interaction is answered,
 canceled, or expired, or the timeout passes (default `60s`).
+
+## ask
+
+An ask is a richer prompt that never blocks: choices with a recommendation, yes/no or approval with
+your own button labels, or a typed reply, plus a Markdown body, files, links and where the agent is
+working (OpenCode session, repo, branch, machine). It returns at once with the ask's ID
+(`int_…`); the answer is read later. The person can also dismiss an ask or ask for more context.
+
+```bash
+harkctl ask create "Merge #7012 before the billing migration finishes?" \
+  --prompt "The migration is still running; merging now means a second deploy tonight." \
+  --body-file why.md \
+  --option "Merge now" --option "Wait for the migration" --recommend "Wait for the migration" \
+  --priority now --attach before.png --caption "Checkout before the fix" \
+  --link "PR #7012=https://github.com/acme/app/pull/7012"
+harkctl ask wait int_… --timeout 10m
+```
+
+- `ask create <title> --prompt <text>`: `--body` or `--body-file` (Markdown, 8,000 characters);
+  `--kind choice|yes_no|approval|reply` (default: `choice` with `--option`, else `reply`);
+  repeatable `--option <label>` (2 to 8) and `--recommend <label>`; `--multiple` lets them pick
+  several; `--primary-label`/`--secondary-label` rename Yes/No or Approve/Deny; `--priority now`
+  (time-sensitive alert), `soon` (default) or `later` (quiet); repeatable `--attach <path>` with
+  an optional `--caption` for the nth file; repeatable `--link <title>=<url>`;
+  `--replaces <ask_id>` asks again in place of an earlier ask; `--expires-in` (default `1d`,
+  at most `7d`); `--idempotency-key`. `--stdin` takes any ask field as JSON (option details,
+  links, context); flags win. `--wait [--timeout <duration>]` blocks until the answer (default:
+  until the ask expires) and exits by the answer.
+- `ask upload <file>...` uploads files for an ask, one at a time (each 1 byte to 50 MB, any type;
+  every path is checked before anything is sent), and prints
+  `{ "uploads": [{ "id", "name", "size", "sha256", "kind", "contentType", "reused" }], "context" }`.
+  Pass the IDs as an ask's `attachments`. Identical bytes uploaded in the last 7 days are reused.
+  Uploads never attached to an ask are deleted after a day.
+- `ask get <ask_id>`, `ask wait <ask_id> [--timeout <duration>]` (default `60s`, any length),
+  `ask list [--status open|closed|all]` and `ask withdraw <ask_id> [--reason <text>]` read and
+  close your asks. Each ask has a `message` that says what happened and what to do next.
+- `ask context` prints the context harkctl would send.
+
+**Upload token.** Agents on Hark's MCP server get a 15-minute, upload-only credential from the
+`asks_upload_token` tool and run the command it returns:
+
+```bash
+HARK_UPLOAD_TOKEN=hark_upl_… harkctl ask upload ./before.png ./demo.mp4
+```
+
+With `HARK_UPLOAD_TOKEN` set, `ask upload` uses only it (and `HARK_API_URL`, default
+`https://hark.fyi`) and does not read the config file. Without it, `ask upload` and
+`ask create --attach` use your login. The token is read only from the environment, never from
+arguments, and is never printed.
+
+**Context.** Uploads and asks carry the OpenCode session (`OPENCODE_SESSION_ID`, plus its title
+and model from the local OpenCode service when it answers), the git repository and branch of the
+current directory, the machine name and the directory (home written `~`). Each is best effort
+and left out when it can't be read within 1.5 seconds. The phone shows it with an Open in
+OpenCode button. `--no-context` or `HARK_ASK_CONTEXT=0` sends none.
+
+Exit codes for asks: `0` answered, yes, approved, replied (or still pending, for `ask get`);
+`4` expired, withdrawn, replaced or timed out; `5` no or denied; `7` no phone accepted the push;
+`8` dismissed; `9` needs more context; `10` upload refused (file too large, quota, or past the
+upload token's limits).
 
 ## services
 
@@ -356,4 +417,5 @@ token, or together with `HARK_TOKEN`. A stored token is only sent to the API it 
 stdout. All successful command output is one stable JSON object; diagnostics use stderr.
 
 Exit codes: `0` success/approved/yes/replied, `1` API error, `2` usage error, `3` authentication or
-scope error, `4` timeout/canceled/expired, `5` denied/no, `6` network error, `7` no push accepted.
+scope error, `4` timeout/canceled/expired, `5` denied/no, `6` network error, `7` no push accepted,
+`8` ask dismissed, `9` ask needs more context, `10` upload refused.
