@@ -60,21 +60,37 @@ export function contentTypeFor(path) {
   return CONTENT_TYPES[extname(path).toLowerCase()] ?? "application/octet-stream";
 }
 
-/** Exit codes by ask status (classic commands keep theirs). */
+/**
+ * Exit code for an ask's state (classic commands keep theirs). Only the
+ * answer the ask asked for exits 0: approved, yes, a chosen option, or a
+ * reply to a reply ask. Anything else, including words typed in answer to an
+ * approval, yes/no or choice ask, is non-zero, so `ask … --wait && deploy`
+ * can't run on a reply like "hold until tomorrow".
+ */
 export function askExitCode(ask) {
   switch (ask?.status) {
+    case "approved":
+    case "yes":
+    case "answered":
+      return 0;
+    case "replied":
+      return ask.kind === "reply" ? 0 : 11;
     case "no":
     case "denied":
       return 5;
     case "expired":
-    case "canceled":
       return 4;
     case "dismissed":
       return 8;
     case "more_context":
       return 9;
+    case "canceled":
+      return 12;
+    case "pending":
+      return 13;
     default:
-      return 0;
+      // A status this harkctl doesn't know is never success.
+      return 1;
   }
 }
 
@@ -335,10 +351,32 @@ function sendFileContent(config, path, uploadId, size) {
   });
 }
 
+/** The server had no slot free; nothing was read, so the same upload can be sent again. */
+function isBusy(error) {
+  return (
+    error instanceof RequestError &&
+    (error.status === 503 || error.status === 429) &&
+    error.body?.code === "uploads_busy"
+  );
+}
+
 function isRetryable(error) {
-  if (!(error instanceof RequestError)) return false;
-  if (error.status === 0) return true;
-  return (error.status === 503 || error.status === 429) && error.body?.code === "uploads_busy";
+  return error instanceof RequestError && (error.status === 0 || isBusy(error));
+}
+
+/**
+ * A send that broke partway (network) or one the server still holds
+ * (`upload_in_progress`): retry with a new upload, never the same one, so two
+ * requests never write the same file. If the broken one did finish, the new
+ * create returns it (deduplicated).
+ */
+function needsNewUpload(error) {
+  return (
+    error instanceof RequestError &&
+    (error.status === 0 ||
+      error.body?.code === "upload_in_progress" ||
+      error.body?.code === "upload_not_pending")
+  );
 }
 
 function retryDelayMs(error, attempt) {
@@ -359,16 +397,52 @@ async function withRetries(operation, runtime) {
   }
 }
 
-/** Uploads files one at a time and returns what `ask upload` prints for each. */
+/**
+ * Upload requests never follow a redirect, so a token only ever reaches
+ * HARK_API_URL (node:http, used for the bytes, never follows one either).
+ */
+async function noRedirect(config, path, init) {
+  try {
+    return await request(config, path, { ...init, redirect: "manual" });
+  } catch (error) {
+    if (error instanceof RequestError && error.status >= 300 && error.status < 400) {
+      throw new RequestError(
+        `${config.apiUrl} answered with a redirect (${error.status}). harkctl sends upload credentials only to HARK_API_URL and doesn't follow redirects.`,
+        error.status,
+      );
+    }
+    throw error;
+  }
+}
+
+/**
+ * Uploads files one at a time and returns what `ask upload` prints for each.
+ * When one fails, the error names the files already uploaded (their IDs stay
+ * usable), so only the rest needs sending again.
+ */
 async function uploadFiles(config, paths, context, runtime) {
   const files = await checkFiles(paths);
   const uploads = [];
+  try {
+    await uploadEach(config, files, context, runtime, uploads);
+  } catch (error) {
+    if (uploads.length > 0 && error instanceof Error) {
+      const done = uploads.map((upload) => `${upload.name} (${upload.id})`).join(", ");
+      error.message = `${error.message}. Already uploaded: ${done}; send only the other files again.`;
+      if (error instanceof RequestError) error.uploads = uploads;
+    }
+    throw error;
+  }
+  return uploads;
+}
+
+async function uploadEach(config, files, context, runtime, uploads) {
   for (const file of files) {
     const sha256 = await sha256File(file.path);
     const create = () =>
       withRetries(
         () =>
-          request(config, "/api/agent/uploads", {
+          noRedirect(config, "/api/agent/uploads", {
             method: "POST",
             body: JSON.stringify({
               name: basename(resolvePath(file.path)),
@@ -382,22 +456,20 @@ async function uploadFiles(config, paths, context, runtime) {
       );
     let created = await create();
     let upload = created.upload;
-    if (created.needsContent) {
+    for (let attempt = 0; created.needsContent; attempt += 1) {
       try {
-        const sent = await withRetries(
-          () => sendFileContent(config, file.path, upload.id, file.size),
-          runtime,
-        );
-        upload = sent.upload;
+        upload = (await sendFileContent(config, file.path, upload.id, file.size)).upload;
+        break;
       } catch (error) {
-        // A retried send whose earlier attempt finished: the same bytes are now a
-        // ready upload, which a second create returns (deduplicated).
-        if (!(error instanceof RequestError) || error.body?.code !== "upload_not_pending") {
-          throw error;
+        if (attempt >= UPLOAD_RETRIES || !(isBusy(error) || needsNewUpload(error))) {
+          throw markRefusal(error);
         }
-        created = await create();
-        if (created.needsContent) throw error;
-        upload = created.upload;
+        await runtime.sleep(retryDelayMs(error, attempt));
+        // Busy: nothing was read, send the same upload again. Broken: a new one.
+        if (needsNewUpload(error)) {
+          created = await create();
+          upload = created.upload;
+        }
       }
     }
     uploads.push({
@@ -410,7 +482,6 @@ async function uploadFiles(config, paths, context, runtime) {
       reused: Boolean(upload.reused),
     });
   }
-  return uploads;
 }
 
 // ---------------------------------------------------------------------------
@@ -549,7 +620,8 @@ async function createAsk(positionals, options, env, runtime) {
   });
   const result = uploads ? { ...created, uploads } : created;
   if (created.accepted === 0) return { body: result, exitCode: 7 };
-  if (!options.wait) return { body: result, exitCode: askExitCode(created.ask) };
+  // Without --wait the ask was sent; its answer comes later (ask get or wait).
+  if (!options.wait) return { body: result, exitCode: 0 };
   const untilExpiry = Math.ceil((Date.parse(created.ask.expiresAt) - runtime.now()) / 1000);
   const timeout =
     options.timeout !== undefined
@@ -560,7 +632,7 @@ async function createAsk(positionals, options, env, runtime) {
   const waited = await waitForAsk(config, created.ask.id, timeout, runtime);
   return {
     body: { ...result, ask: waited.ask, timedOut: waited.timedOut },
-    exitCode: waited.timedOut ? 4 : askExitCode(waited.ask),
+    exitCode: askExitCode(waited.ask),
   };
 }
 
@@ -589,7 +661,8 @@ export async function askCommand(positionals, options, env, runtime) {
       const timeout = parseDuration(options.timeout ?? "60s");
       const config = await loadConfig(env);
       const body = await waitForAsk(config, rest[0], timeout, runtime);
-      return { body, exitCode: body.timedOut ? 4 : askExitCode(body.ask) };
+      // Still pending after the timeout exits 13, like ask get on an open ask.
+      return { body, exitCode: askExitCode(body.ask) };
     }
     case "list": {
       const status = oneOf(options.status, LIST_STATUSES, "status");

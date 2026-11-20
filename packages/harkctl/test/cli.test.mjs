@@ -1803,7 +1803,9 @@ async function withHttpServer(respond, callback) {
             : undefined,
       };
       requests.push(entry);
-      const { status = 200, body = {}, headers = {} } = await respond(entry, requests);
+      const { status = 200, body = {}, headers = {}, destroy } = await respond(entry, requests);
+      // Stands in for a connection that breaks before the answer arrives.
+      if (destroy) return incoming.socket.destroy();
       outgoing.writeHead(status, { "content-type": "application/json", ...headers });
       outgoing.end(JSON.stringify(body));
     });
@@ -2022,6 +2024,103 @@ test("ask upload checks every file before sending anything and exits 10 when ref
         HARK_API_URL: "http://evil.example",
       }),
       /must use https/,
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("ask upload retries a broken send with a new upload and never follows a redirect", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "harkctl-upload-retry-"));
+  const first = Buffer.from("first file\n");
+  const second = Buffer.from("second file\n");
+  await writeFile(join(directory, "a.txt"), first);
+  await writeFile(join(directory, "b.txt"), second);
+  const env = (apiUrl) => ({
+    HARK_UPLOAD_TOKEN: UPLOAD_TOKEN,
+    HARK_API_URL: apiUrl,
+    HARK_ASK_CONTEXT: "0",
+  });
+  try {
+    // The first send breaks partway: harkctl creates a new upload and sends that one.
+    let creates = 0;
+    let broken = false;
+    await withHttpServer(
+      (request) => {
+        if (request.path === "/api/agent/uploads") {
+          creates += 1;
+          const upload = uploadDto(`upl_${String(creates).repeat(16)}`, request.body);
+          return { status: 201, body: { upload, needsContent: true } };
+        }
+        if (!broken) {
+          broken = true;
+          return { destroy: true };
+        }
+        const upload = uploadDto("upl_2222222222222222", request.body ?? {}, { status: "ready" });
+        return { body: { upload } };
+      },
+      async (apiUrl, requests) => {
+        const result = await execute(["ask", "upload", join(directory, "a.txt")], env(apiUrl), {
+          sleep: async () => {},
+        });
+        assert.equal(result.exitCode, 0);
+        assert.deepEqual(
+          requests.map(({ method, path }) => `${method} ${path}`),
+          [
+            "POST /api/agent/uploads",
+            "POST /api/agent/uploads/upl_1111111111111111/content",
+            "POST /api/agent/uploads",
+            "POST /api/agent/uploads/upl_2222222222222222/content",
+          ],
+        );
+        assert.equal(result.body.uploads[0].id, "upl_2222222222222222");
+      },
+    );
+
+    // A redirect is refused: the token never reaches the other server.
+    await withHttpServer(
+      () => ({ body: {} }),
+      async (elsewhere, stolen) => {
+        await withHttpServer(
+          () => ({
+            status: 307,
+            headers: { location: `${elsewhere}/api/agent/uploads` },
+            body: {},
+          }),
+          async (apiUrl) => {
+            const result = await runCaptured(
+              ["ask", "upload", join(directory, "a.txt")],
+              env(apiUrl),
+            );
+            assert.notEqual(result.code, 0);
+            assert.match(result.stderr, /doesn't follow redirects/);
+            assert.equal(result.stderr.includes(UPLOAD_TOKEN), false);
+          },
+        );
+        assert.equal(stolen.length, 0);
+      },
+    );
+
+    // The token expires partway through a batch: the error names what was uploaded.
+    await withHttpServer(
+      (request) => {
+        if (request.body?.name === "b.txt") {
+          return { status: 401, body: { error: "Upload token expired" } };
+        }
+        const upload = uploadDto("upl_aaaaaaaaaaaaaaaa", request.body, { status: "ready" });
+        return { body: { upload, needsContent: false } };
+      },
+      async (apiUrl) => {
+        const result = await runCaptured(
+          ["ask", "upload", join(directory, "a.txt"), join(directory, "b.txt")],
+          env(apiUrl),
+        );
+        assert.equal(result.code, 3);
+        assert.match(
+          result.stderr,
+          /Upload token expired\. Already uploaded: a\.txt \(upl_aaaaaaaaaaaaaaaa\); send only the other files again\./,
+        );
+      },
     );
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -2303,27 +2402,51 @@ test("ask create --attach uploads with the login first and captions the nth file
   }
 });
 
-test("ask get, wait and create --wait map answers to exit codes 0, 4, 5, 7, 8 and 9", async () => {
+test("ask exit codes: only the answer the ask asked for exits 0", async () => {
+  // [kind, status, extra, exit code]: every row of the table in the README.
   const cases = [
-    ["pending", 0],
-    ["answered", 0],
-    ["yes", 0],
-    ["approved", 0],
-    ["replied", 0],
-    ["no", 5],
-    ["denied", 5],
-    ["expired", 4],
-    ["canceled", 4],
-    ["dismissed", 8],
-    ["more_context", 9],
+    ["approval", "approved", {}, 0],
+    ["yes_no", "yes", {}, 0],
+    ["choice", "answered", {}, 0],
+    ["reply", "replied", {}, 0],
+    ["approval", "replied", {}, 11],
+    ["yes_no", "replied", {}, 11],
+    ["choice", "replied", {}, 11],
+    ["approval", "denied", {}, 5],
+    ["yes_no", "no", {}, 5],
+    ["choice", "expired", {}, 4],
+    ["choice", "dismissed", {}, 8],
+    ["choice", "more_context", {}, 9],
+    ["choice", "canceled", { cancelReason: "withdrawn" }, 12],
+    ["choice", "canceled", { cancelReason: "replaced" }, 12],
+    ["approval", "pending", {}, 13],
+    ["approval", "some_future_status", {}, 1],
   ];
-  for (const [status, exitCode] of cases) {
+  for (const [kind, status, extra, exitCode] of cases) {
     await withMockServer(
-      () => Response.json({ ask: askDto(status) }),
+      () => Response.json({ ask: askDto(status, { kind, ...extra }) }),
       async (requests) => {
         const result = await execute(["ask", "get", "int_aaaaaaaaaaaaaaaa"], AGENT_ENV);
-        assert.equal(result.exitCode, exitCode, status);
+        assert.equal(result.exitCode, exitCode, `${kind} ${status}`);
         assert.equal(requests[0].path, "/api/agent/asks/int_aaaaaaaaaaaaaaaa");
+      },
+    );
+    // --wait exits the same way on the final state.
+    await withMockServer(
+      (request) =>
+        request.method === "POST"
+          ? Response.json(
+              { ask: askDto("pending", { kind }), accepted: 1, wake: askWake },
+              { status: 201 },
+            )
+          : Response.json({ ask: askDto(status, { kind, ...extra }), timedOut: false }),
+      async () => {
+        const shape = kind === "choice" ? ["--option", "A", "--option", "B"] : ["--kind", kind];
+        const result = await execute(
+          ["ask", "create", "T", "--prompt", "P", ...shape, "--wait", "--timeout", "0"],
+          { ...AGENT_ENV, HARK_ASK_CONTEXT: "0" },
+        );
+        assert.equal(result.exitCode, exitCode, `--wait ${kind} ${status}`);
       },
     );
   }
@@ -2363,7 +2486,8 @@ test("ask get, wait and create --wait map answers to exit codes 0, 4, 5, 7, 8 an
         ["ask", "wait", "int_aaaaaaaaaaaaaaaa", "--timeout", "0"],
         AGENT_ENV,
       );
-      assert.equal(result.exitCode, 4);
+      // Still open: 13, not 0 and not 4 (expired), so a script can wait again.
+      assert.equal(result.exitCode, 13);
       assert.equal(result.body.timedOut, true);
       assert.equal(requests.length, 1);
     },

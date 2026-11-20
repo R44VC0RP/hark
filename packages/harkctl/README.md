@@ -189,9 +189,12 @@ HARK_UPLOAD_TOKEN=hark_upl_… harkctl ask upload ./before.png ./demo.mp4
 ```
 
 With `HARK_UPLOAD_TOKEN` set, `ask upload` uses only it (and `HARK_API_URL`, default
-`https://hark.fyi`) and does not read the config file. Without it, `ask upload` and
-`ask create --attach` use your login. The token is read only from the environment, never from
-arguments, and is never printed.
+`https://hark.fyi`) and does not read the config file. The command `asks_upload_token` returns
+sets `HARK_API_URL` to the server that issued the token, and harkctl sends the token only there:
+it never follows a redirect. Without it, `ask upload` and `ask create --attach` use your login.
+The token is read only from the environment, never from arguments, and is never printed. It does
+appear in the command line of the shell that runs the command, which is acceptable for a
+15-minute, upload-only credential.
 
 **Context.** Uploads and asks carry the OpenCode session (`OPENCODE_SESSION_ID`, plus its title
 and model from the local OpenCode service when it answers), the git repository and branch of the
@@ -199,10 +202,25 @@ current directory, the machine name and the directory (home written `~`). Each i
 and left out when it can't be read within 1.5 seconds. The phone shows it with an Open in
 OpenCode button. `--no-context` or `HARK_ASK_CONTEXT=0` sends none.
 
-Exit codes for asks: `0` answered, yes, approved, replied (or still pending, for `ask get`);
-`4` expired, withdrawn, replaced or timed out; `5` no or denied; `7` no phone accepted the push;
-`8` dismissed; `9` needs more context; `10` upload refused (file too large, quota, or past the
-upload token's limits).
+Exit codes for asks (`ask get`, `ask wait`, `ask create --wait`): only the answer the ask asked
+for exits `0`, so `harkctl ask create … --kind approval --wait && ./deploy.sh` runs the deploy only
+on Approve.
+
+| Code | The ask |
+| --- | --- |
+| `0` | Approved (`approval`), yes (`yes_no`), an option chosen (`choice`), or replied (`reply`) |
+| `11` | Answered in words instead: a typed reply to an `approval`, `yes_no` or `choice` ask; read `.ask.answer.text` |
+| `5` | Denied or no |
+| `8` | Dismissed |
+| `9` | Needs more context; ask again with `--replaces` |
+| `4` | Expired with no answer |
+| `12` | Withdrawn or replaced |
+| `13` | No answer yet: still open (`ask get`, or `wait`/`--wait` timed out; wait again) |
+| `7` | Created, but no phone accepted the push |
+| `10` | Upload refused: file too large, over quota, or past the upload token's limits |
+
+Without `--wait`, `ask create` exits `0` once the ask is sent. Scripts that use `--wait` should
+still read `.ask`: an approval can carry a note with conditions (`.ask.answer.note`).
 
 ## services
 
@@ -418,4 +436,5 @@ stdout. All successful command output is one stable JSON object; diagnostics use
 
 Exit codes: `0` success/approved/yes/replied, `1` API error, `2` usage error, `3` authentication or
 scope error, `4` timeout/canceled/expired, `5` denied/no, `6` network error, `7` no push accepted,
-`8` ask dismissed, `9` ask needs more context, `10` upload refused.
+`8` ask dismissed, `9` ask needs more context, `10` upload refused, `11` ask answered in words
+instead of the requested choice, `12` ask withdrawn or replaced, `13` ask still open.
