@@ -2211,6 +2211,93 @@ test("ask context reads the OpenCode session, git through PATH, the machine and 
         assert.deepEqual(offByEnv.body, { context: {} });
       },
     );
+
+    // Current OpenCode builds answer 404 on the health route the bundled client's discovery
+    // probes, so harkctl reads the service's own registration and asks its loopback URL directly.
+    const state = join(directory, "state");
+    await mkdir(join(state, "opencode"), { recursive: true });
+    const seen = [];
+    await withHttpServer(
+      (request) => {
+        seen.push(`${request.path} ${request.headers.authorization ?? "-"}`);
+        if (request.path !== "/api/session/ses_abc123XYZ") return { status: 404, body: {} };
+        if (
+          request.headers.authorization !==
+          `Basic ${Buffer.from("opencode:pw-1").toString("base64")}`
+        ) {
+          return { status: 401, body: {} };
+        }
+        return {
+          body: {
+            data: {
+              id: "ses_abc123XYZ",
+              title: "Ship the onboarding",
+              model: { id: "big-pickle", providerID: "opencode" },
+            },
+          },
+        };
+      },
+      async (openCodeUrl) => {
+        await writeFile(
+          join(state, "opencode", "service.json"),
+          JSON.stringify({
+            id: "x",
+            version: "0.0.0-dev-1324",
+            url: openCodeUrl,
+            pid: 1,
+            password: "pw-1",
+          }),
+        );
+        const previous = process.env.XDG_STATE_HOME;
+        process.env.XDG_STATE_HOME = state; // the bundled client reads process.env
+        try {
+          const result = await execute(
+            ["ask", "context"],
+            {
+              PATH: `${bin}:${process.env.PATH}`,
+              OPENCODE_SESSION_ID: "ses_abc123XYZ",
+              XDG_STATE_HOME: state,
+            },
+            {
+              cwd: () => "/home/ana/code/widgets",
+              homedir: () => "/home/ana",
+              hostname: () => "box",
+            },
+          );
+          assert.equal(result.body.context.sessionTitle, "Ship the onboarding");
+          assert.equal(result.body.context.model, "opencode/big-pickle");
+        } finally {
+          if (previous === undefined) delete process.env.XDG_STATE_HOME;
+          else process.env.XDG_STATE_HOME = previous;
+        }
+        assert.ok(seen.some((line) => line.startsWith("/api/session/ses_abc123XYZ Basic ")));
+        // A registration pointing anywhere but loopback is ignored.
+        await writeFile(
+          join(state, "opencode", "service.json"),
+          JSON.stringify({ url: "http://example.com:4196", password: "pw-1" }),
+        );
+        process.env.XDG_STATE_HOME = state;
+        try {
+          const remote = await execute(
+            ["ask", "context"],
+            {
+              PATH: `${bin}:${process.env.PATH}`,
+              OPENCODE_SESSION_ID: "ses_abc123XYZ",
+              XDG_STATE_HOME: state,
+            },
+            {
+              cwd: () => "/home/ana/code/widgets",
+              homedir: () => "/home/ana",
+              hostname: () => "box",
+            },
+          );
+          assert.equal(remote.body.context.sessionTitle, undefined);
+        } finally {
+          if (previous === undefined) delete process.env.XDG_STATE_HOME;
+          else process.env.XDG_STATE_HOME = previous;
+        }
+      },
+    );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

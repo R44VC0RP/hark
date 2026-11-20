@@ -10,7 +10,7 @@ import { readFile, stat } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { homedir, hostname } from "node:os";
-import { basename, extname, resolve as resolvePath } from "node:path";
+import { basename, extname, join, resolve as resolvePath } from "node:path";
 import {
   assertApiUrl,
   DEFAULT_API_URL,
@@ -172,15 +172,47 @@ function withTimeout(promise, milliseconds) {
   ]).finally(() => clearTimeout(timer));
 }
 
-async function discoverOpenCode() {
-  const { Service } = await import("@opencode-ai/client/service");
-  const endpoint = await Service.discover();
-  return endpoint ? { url: endpoint.url, headers: Service.headers(endpoint) ?? {} } : undefined;
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+/**
+ * The local OpenCode service. The bundled client's discovery probes a health
+ * route that current OpenCode builds no longer answer (404 on dev-1323 and
+ * dev-1324, seen in the end-to-end test), so when it finds nothing, read the
+ * service's own registration (what the client reads too) and talk to its
+ * loopback URL directly.
+ */
+async function discoverOpenCode(env) {
+  try {
+    const { Service } = await import("@opencode-ai/client/service");
+    const endpoint = await Service.discover();
+    if (endpoint) return { url: endpoint.url, headers: Service.headers(endpoint) ?? {} };
+  } catch {
+    // Fall through to the registration file.
+  }
+  const stateHome = env.XDG_STATE_HOME || join(homedir(), ".local", "state");
+  let info;
+  try {
+    info = JSON.parse(await readFile(join(stateHome, "opencode", "service.json"), "utf8"));
+  } catch {
+    return undefined;
+  }
+  let url;
+  try {
+    url = new URL(String(info?.url));
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== "http:" || !LOOPBACK.has(url.hostname)) return undefined;
+  const headers =
+    typeof info.password === "string"
+      ? { authorization: `Basic ${Buffer.from(`opencode:${info.password}`).toString("base64")}` }
+      : {};
+  return { url: url.origin, headers };
 }
 
 /** Title and model of an OpenCode session, from the local OpenCode service; best effort. */
-async function openCodeSession(sessionId, runtime) {
-  const endpoint = await (runtime.discoverOpenCode ?? discoverOpenCode)();
+async function openCodeSession(sessionId, env, runtime) {
+  const endpoint = await (runtime.discoverOpenCode ?? discoverOpenCode)(env);
   if (!endpoint) return {};
   const response = await fetch(
     new URL(`/api/session/${encodeURIComponent(sessionId)}`, endpoint.url),
@@ -223,7 +255,7 @@ export async function collectAskContext(env = process.env, runtime = {}, options
     runGit(["branch", "--show-current"], { cwd, env: gitEnv }),
     sessionId
       ? withTimeout(
-          openCodeSession(sessionId, runtime).catch(() => ({})),
+          openCodeSession(sessionId, env, runtime).catch(() => ({})),
           CONTEXT_TIMEOUT_MS,
         ).then((value) => value ?? {})
       : {},
