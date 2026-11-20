@@ -354,8 +354,9 @@ harkctl ask create "Merge #7012 before the billing migration finishes?" \
   --link "PR #7012=https://github.com/acme/app/pull/7012"
 ```
 
-The result has `ask.id` (`int_…`). `accepted: 0` with a `delivery` reason means no phone got it; tell
-the user instead of waiting.
+The result has `ask.id` (`int_…`). `accepted: 0` with a `delivery` reason means no phone got a push:
+tell the user once, but the ask is still open in the Hark app, where they can answer it, so still get
+the answer as below.
 
 ### Get the Answer
 
