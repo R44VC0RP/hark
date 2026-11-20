@@ -1,14 +1,42 @@
-import { MCP_PATH, TEAM_SEAT_PRICE_MONTHLY } from "@hark/contracts";
+import {
+  ASK_EVENT_ANSWERS,
+  ASK_EVENT_NAME,
+  ASK_SESSION_ID_PATTERN,
+  INTERACTION_STATUSES,
+  MCP_EVENTS_EXTENSION,
+  MCP_EVENTS_SUBSCRIPTION_META,
+  MCP_PATH,
+  OPENCODE_SESSION_META,
+  TEAM_SEAT_PRICE_MONTHLY,
+} from "@hark/contracts";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type {
-  CallToolResult,
-  ServerNotification,
-  ServerRequest,
+import {
+  type CallToolResult,
+  McpError,
+  type ServerNotification,
+  type ServerRequest,
 } from "@modelcontextprotocol/sdk/types.js";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { z } from "zod";
+import {
+  ASK_QUOTAS,
+  ASK_RETENTION,
+  type AskCursor,
+  askEventOf,
+  askEventsAfter,
+  askForToken,
+  askStreamLimitHit,
+  formatAskCursor,
+  grantIsActive,
+  type InteractionRow,
+  newestAskCursor,
+  onAskClosed,
+  parseAskCursor,
+  registerAskStream,
+} from "../lib/asks";
 import {
   ASK_DEFAULT_TIMEOUT_SECONDS,
   ASK_MAX_TIMEOUT_SECONDS,
@@ -36,6 +64,7 @@ const WAIT_SLICE_SECONDS = 20;
 export const MCP_SERVER_INSTRUCTIONS = [
   "Hark puts an AI agent's messages on the user's iPhone: push notifications, questions they answer from the Lock Screen, and Live Activities that show progress. It also manages their webhook services, inbox, web apps, teams, and on-call paging.",
   "Use `notify` to tell the user something, `ask` when you need a decision (it waits for the answer from their phone), and `activities_start`/`activities_update`/`activities_end` to show a long task's progress. Give Live Activities a stable `key` and end them when the task finishes.",
+  "Use `asks_create` when you need the user's decision and shouldn't block: choices, a Markdown body, files from your machine (`asks_upload_token`, then `harkctl ask upload`), links and session context. It returns at once; get the answer from the `ask.closed` event (MCP Events; in OpenCode, an `automation_create` event trigger), or with `asks_wait` / `asks_get`. The user can also dismiss an ask or ask for more context.",
   `Human-only boundary: these are decisions a person makes on their phone or in a signed-in session, so no tool can do them: ${HUMAN_ONLY_ACTIONS.join("; ")}. Never claim to have answered a prompt or acknowledged a page.`,
   `Plans: personal use is free (one active iPhone). Team features (invites, sharing apps into a team, on-call groups and pages) need that team's Team plan ($${TEAM_SEAT_PRICE_MONTHLY} per seat per month, every member including the owner), which only the team owner can start on hark.fyi; when a team tool returns 402, tell the user that instead of retrying. Omit \`deviceIds\` unless \`billing_get\` shows \`features.deviceRouting\` (legacy Hark Pro accounts only).`,
   "Each tool needs the scopes listed in its description, limited to what the user granted when connecting. An `Insufficient scope` error means the user must reconnect Hark and grant that permission.",
@@ -101,6 +130,7 @@ function successResult(tool: ResolvedTool, data: unknown): CallToolResult {
   const content: CallToolResult["content"] = [];
   if (tool.spec.untrusted) content.push({ type: "text", text: UNTRUSTED_CONTENT_NOTICE });
   if (tool.spec.secretNotice) content.push({ type: "text", text: tool.spec.secretNotice });
+  if (tool.spec.resultNotice) content.push({ type: "text", text: tool.spec.resultNotice });
   content.push({ type: "text", text: JSON.stringify(data) });
   return { content };
 }
@@ -116,14 +146,23 @@ async function reportProgress(extra: ToolExtra, progress: number, total: number,
     .catch(() => undefined);
 }
 
+/** What a wait polls: classic prompts (`interaction`) or asks (`ask`). */
+interface WaitTarget {
+  resource: "interactions" | "asks";
+  key: "interaction" | "ask";
+}
+const PROMPT_WAIT: WaitTarget = { resource: "interactions", key: "interaction" };
+const ASK_WAIT: WaitTarget = { resource: "asks", key: "ask" };
+
 /**
- * Long-polls the agent wait route in slices until the prompt is answered,
- * the timeout passes, or the MCP request is cancelled. Progress
+ * Long-polls the agent wait route in slices until the prompt or ask is
+ * answered, the timeout passes, or the MCP request is cancelled. Progress
  * notifications keep the SSE response alive and tell the client it waits.
  */
 async function waitForAnswer(
   dispatch: AgentDispatch,
   token: ApiTokenRow,
+  target: WaitTarget,
   interactionId: string,
   timeoutSeconds: number,
   extra: ToolExtra,
@@ -133,7 +172,7 @@ async function waitForAnswer(
   while (true) {
     const slice = Math.min(WAIT_SLICE_SECONDS, Math.max(0, (deadline - Date.now()) / 1000));
     const url = new URL(
-      `${AGENT_API_PREFIX}/interactions/${encodeURIComponent(interactionId)}/wait`,
+      `${AGENT_API_PREFIX}/${target.resource}/${encodeURIComponent(interactionId)}/wait`,
       INTERNAL_ORIGIN,
     );
     url.searchParams.set("timeout", String(Math.round(slice * 10) / 10));
@@ -143,8 +182,8 @@ async function waitForAnswer(
       new Request(url, { headers: { "user-agent": "hark-mcp" }, signal: extra.signal }),
     );
     if (!outcome.ok) return outcome;
-    const data = outcome.data as { interaction?: { status?: string }; timedOut?: boolean };
-    const answered = data.interaction?.status !== "pending";
+    const data = outcome.data as Record<string, { status?: string } | undefined>;
+    const answered = data[target.key]?.status !== "pending";
     if (answered || Date.now() >= deadline || extra.signal.aborted) {
       return { ...outcome, data: { ...data, timedOut: !answered } };
     }
@@ -162,6 +201,12 @@ function timeoutOf(args: Record<string, unknown>): number {
   return Math.min(Math.max(requested ?? ASK_DEFAULT_TIMEOUT_SECONDS, 0), ASK_MAX_TIMEOUT_SECONDS);
 }
 
+/** The calling OpenCode session (`_meta["ai.opencode/sessionID"]`), when it is a valid id. */
+function openCodeSessionOf(extra: ToolExtra): string | undefined {
+  const value = extra._meta?.[OPENCODE_SESSION_META];
+  return typeof value === "string" && ASK_SESSION_ID_PATTERN.test(value) ? value : undefined;
+}
+
 async function runTool(
   dispatch: AgentDispatch,
   token: ApiTokenRow,
@@ -169,10 +214,29 @@ async function runTool(
   args: Record<string, unknown>,
   extra: ToolExtra,
 ): Promise<CallToolResult> {
-  if (tool.spec.custom === "wait") {
-    const interactionId = String(args[tool.spec.path?.id?.arg ?? "id"] ?? "");
-    const outcome = await waitForAnswer(dispatch, token, interactionId, timeoutOf(args), extra);
-    return outcome.ok ? successResult(tool, outcome.data) : errorResult(outcome);
+  if (tool.spec.custom === "wait" || tool.spec.custom === "askWait") {
+    const id = String(args[tool.spec.path?.id?.arg ?? "id"] ?? "");
+    const target = tool.spec.custom === "askWait" ? ASK_WAIT : PROMPT_WAIT;
+    const outcome = await waitForAnswer(dispatch, token, target, id, timeoutOf(args), extra);
+    if (!outcome.ok) return errorResult(outcome);
+    const data = outcome.data as Record<string, unknown>;
+    return successResult(
+      tool,
+      tool.spec.custom === "askWait" && data.timedOut
+        ? {
+            ...data,
+            message: `No answer yet. Keep waiting with asks_wait (id ${id}) or withdraw it with asks_withdraw.`,
+          }
+        : data,
+    );
+  }
+
+  // asks_create: the session OpenCode reports fills in a missing context.sessionId.
+  const session = tool.spec.custom === "askCreate" ? openCodeSessionOf(extra) : undefined;
+  if (session) {
+    const context = (args.context ?? {}) as Record<string, unknown>;
+    if (context.sessionId === undefined)
+      args = { ...args, context: { ...context, sessionId: session } };
   }
 
   const request = buildAgentRequest(tool, tool.spec.operation, args, {
@@ -181,12 +245,36 @@ async function runTool(
   });
   const created = await callAgent(dispatch, token, request);
   if (!created.ok) return errorResult(created);
+  if (tool.spec.custom === "askCreate") {
+    const data = created.data as { ask?: { id?: string }; wake?: Record<string, unknown> };
+    // The ask's session: an explicit context.sessionId, else the one OpenCode sent.
+    const askSession = (args.context as { sessionId?: unknown } | undefined)?.sessionId;
+    if (!session || typeof askSession !== "string" || !data.wake) return successResult(tool, data);
+    return successResult(tool, {
+      ...data,
+      wake: {
+        ...data.wake,
+        opencode: {
+          trigger: { type: "event", event: ASK_EVENT_NAME, args: { sessionId: askSession } },
+          action: { type: "code", code: SESSION_WATCH_CODE },
+          note: "One watch per session: if this session has none yet, create it once with automation_create, setting server to the name of this Hark server in your OpenCode config. It covers this ask and every later one from the session.",
+        },
+      },
+    });
+  }
   if (tool.spec.custom !== "ask") return successResult(tool, created.data);
 
   const interaction = (created.data as { interaction?: { id?: string } }).interaction;
   if (!interaction?.id) return successResult(tool, created.data);
   await reportProgress(extra, 0, timeoutOf(args), "Sent. Waiting for an answer…");
-  const waited = await waitForAnswer(dispatch, token, interaction.id, timeoutOf(args), extra);
+  const waited = await waitForAnswer(
+    dispatch,
+    token,
+    PROMPT_WAIT,
+    interaction.id,
+    timeoutOf(args),
+    extra,
+  );
   if (!waited.ok) return errorResult(waited);
   const result = waited.data as { interaction: unknown; timedOut: boolean };
   return successResult(tool, {
@@ -201,11 +289,401 @@ async function runTool(
   });
 }
 
+// ---------------------------------------------------------------------------
+// MCP Events (SEP-3415): the ask.closed event, push delivery only
+// ---------------------------------------------------------------------------
+
+/** JSON-RPC errors of the events extension (provisional codes, SEP-3415). */
+export const EVENT_ERRORS = {
+  invalidParams: -32602,
+  notFound: -32023,
+  forbidden: -32024,
+  resourceExhausted: -32025,
+} as const;
+
+/**
+ * With sessionId and no cursor, a watch first delivers this session's closes
+ * from this long before it started: OpenCode's automations open with no
+ * cursor, and the recommended watch is created after the first asks_create.
+ */
+export const SESSION_CATCH_UP_MS = 10 * 60_000;
+
+/** The one event type Hark offers (`events/list`). The payload holds no text anyone wrote. */
+export const ASK_CLOSED_EVENT = {
+  name: ASK_EVENT_NAME,
+  description:
+    "An ask you sent stopped waiting: answered, dismissed, needs more context, expired, withdrawn or replaced. The payload has only ids, the status and the kind of answer: read the ask with asks_get. Watch once per session with { sessionId }, not once per ask.",
+  delivery: ["push"],
+  inputSchema: {
+    type: "object",
+    properties: {
+      askId: {
+        type: "string",
+        description:
+          "Only this ask (int_…). A close that happened before the watch started is still delivered.",
+      },
+      sessionId: {
+        type: "string",
+        description:
+          "Only asks from this OpenCode session (ses_…): one watch per session, recommended. Without a cursor it also delivers this session's closes from the 10 minutes before it started.",
+      },
+    },
+    additionalProperties: false,
+  },
+  payloadSchema: {
+    type: "object",
+    properties: {
+      askId: { type: "string" },
+      status: {
+        type: "string",
+        enum: INTERACTION_STATUSES.filter((status) => status !== "pending"),
+      },
+      answer: { type: "string", enum: [...ASK_EVENT_ANSWERS] },
+      sessionId: { type: "string" },
+      closedAt: { type: "string" },
+    },
+    required: ["askId", "status", "answer", "closedAt"],
+  },
+};
+
+/** The OpenCode automation action for a session watch: wakes the session on every close. */
+export const SESSION_WATCH_CODE =
+  "const d = input.event.data; return { send: { prompt: 'Hark ask ' + d.askId + ' closed (' + d.status + '). Read it with asks_get.' } }";
+
+/** Stream timing: heartbeats within 15–30 s (default 30 s), a 1-hour life (access tokens live 1 h). */
+export const ASK_STREAM_TIMING = {
+  minHeartbeatMs: 15_000,
+  maxHeartbeatMs: 30_000,
+  lifetimeMs: 3_600_000,
+} as const;
+/** Rows read per replay query. */
+const EVENT_PAGE = 100;
+/**
+ * Live queries look this far behind the stream's position (never before where
+ * it started), and heartbeats report "checked up to" this far behind now, so a
+ * close stamped a moment before an earlier-committed one is still delivered.
+ */
+const EVENT_LOOKBACK_MS = 5_000;
+const STREAM_LIMIT_MESSAGE =
+  "Too many open ask.closed watches. Don't open another: keep one watch per session (arguments { sessionId }), or get answers with asks_wait or asks_get.";
+
+const eventsListRequestSchema = z.object({
+  method: z.literal("events/list"),
+  params: z.looseObject({}).optional(),
+});
+const eventsStreamRequestSchema = z.object({
+  method: z.literal("events/stream"),
+  params: z.looseObject({}).optional(),
+});
+
+interface StreamInput {
+  filter: { askId?: string; sessionId?: string };
+  cursor: string | null;
+  maxAgeMs?: number;
+  heartbeatMs?: number;
+}
+
+function invalidParams(message: string): McpError {
+  return new McpError(EVENT_ERRORS.invalidParams, message);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Validates `events/stream` params against the ask.closed event type. */
+function parseStreamInput(params: Record<string, unknown>): StreamInput {
+  if (typeof params.name !== "string") throw invalidParams("name is required");
+  if (params.name !== ASK_EVENT_NAME) {
+    throw new McpError(EVENT_ERRORS.notFound, `Unknown event: ${params.name}`, { kind: "event" });
+  }
+  const args = params.arguments ?? {};
+  if (!isRecord(args)) throw invalidParams("arguments must be an object");
+  const filter: StreamInput["filter"] = {};
+  for (const [key, value] of Object.entries(args)) {
+    if (key !== "askId" && key !== "sessionId") {
+      throw invalidParams(`Unknown argument: ${key} (ask.closed takes askId and sessionId)`);
+    }
+    if (typeof value !== "string") throw invalidParams(`${key} must be a string`);
+    filter[key] = value;
+  }
+  if (filter.sessionId !== undefined && !ASK_SESSION_ID_PATTERN.test(filter.sessionId)) {
+    throw invalidParams("sessionId must be an OpenCode session id (ses_…)");
+  }
+  const cursor = params.cursor ?? null;
+  if (cursor !== null && typeof cursor !== "string") throw invalidParams("cursor must be a string");
+  const maxAgeMs = params.maxAgeMs;
+  if (maxAgeMs !== undefined && !(Number.isSafeInteger(maxAgeMs) && (maxAgeMs as number) >= 0)) {
+    throw invalidParams("maxAgeMs must be a non-negative integer");
+  }
+  const heartbeatMs = params.heartbeatMs;
+  if (heartbeatMs !== undefined && !(typeof heartbeatMs === "number" && heartbeatMs > 0)) {
+    throw invalidParams("heartbeatMs must be a positive number");
+  }
+  return {
+    filter,
+    cursor,
+    ...(maxAgeMs !== undefined ? { maxAgeMs: maxAgeMs as number } : {}),
+    ...(heartbeatMs !== undefined ? { heartbeatMs } : {}),
+  };
+}
+
+function compareCursors(a: AskCursor, b: AskCursor): number {
+  return a.closedAt - b.closedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+/**
+ * Where a stream starts and whether events were skipped (SEP "Cursor
+ * Lifecycle"). A null cursor means now, except: with askId it starts just
+ * before the ask was created, and with sessionId SESSION_CATCH_UP_MS back, so
+ * a close between asks_create and the watch is still delivered (OpenCode's
+ * automations open with no cursor). maxAgeMs and the 30-day replay ceiling
+ * move a cursor forward; `truncated` is set only when a matching close was
+ * really skipped, so a quiet watch with an old cursor never reports a gap.
+ */
+function streamStart(
+  tokenId: string,
+  input: StreamInput,
+  ask: InteractionRow | null,
+  now: number,
+): { start: AskCursor; truncated: boolean } {
+  if (input.cursor === null) {
+    // maxAgeMs is ignored without a cursor (SEP).
+    if (ask) return { start: { closedAt: ask.createdAt.getTime() - 1, id: "" }, truncated: false };
+    if (input.filter.sessionId) {
+      return { start: { closedAt: now - SESSION_CATCH_UP_MS, id: "" }, truncated: false };
+    }
+    return { start: newestAskCursor(tokenId), truncated: false };
+  }
+  const parsed = parseAskCursor(input.cursor);
+  // Not a cursor this server wrote: nothing can be said about what came before.
+  if (!parsed) return { start: newestAskCursor(tokenId), truncated: true };
+  const floor = Math.max(
+    now - ASK_RETENTION.eventReplayMs,
+    input.maxAgeMs !== undefined ? now - input.maxAgeMs : Number.NEGATIVE_INFINITY,
+  );
+  if (floor <= parsed.closedAt) return { start: parsed, truncated: false };
+  const [next] = askEventsAfter(tokenId, parsed, input.filter, 1);
+  const skipped = next?.closedAt ? next.closedAt.getTime() < floor : false;
+  return { start: { closedAt: floor, id: "" }, truncated: skipped };
+}
+
+/**
+ * `events/stream` for ask.closed, bound to the caller's grant: validates,
+ * confirms with `active`, replays closes after the cursor, then delivers new
+ * ones as they happen, with heartbeats that re-check the grant and re-query
+ * the database. Resolves with the empty result when the server ends it (one
+ * hour, shutdown, revoked access); a client abort just releases it.
+ */
+async function streamAskEvents(
+  token: ApiTokenRow,
+  params: Record<string, unknown>,
+  extra: ToolExtra,
+): Promise<Record<string, unknown>> {
+  const input = parseStreamInput(params);
+  if (!token.scopes.includes("interactions:read")) {
+    throw new McpError(EVENT_ERRORS.forbidden, "Forbidden", {
+      reason: "Reconnect Hark and allow Read answers.",
+    });
+  }
+  const ask = input.filter.askId ? askForToken(token.id, input.filter.askId) : null;
+  if (input.filter.askId && !ask) {
+    throw new McpError(EVENT_ERRORS.notFound, "Ask not found", { kind: "ask" });
+  }
+  const owner = { tokenId: token.id, userId: token.userId };
+  // Checked here and registered below in the same synchronous step (no await between).
+  const limit = askStreamLimitHit(owner);
+  if (limit) {
+    const max = {
+      grant: ASK_QUOTAS.streamsPerGrant,
+      account: ASK_QUOTAS.streamsPerAccount,
+      server: ASK_QUOTAS.streamsPerServer,
+    }[limit];
+    throw new McpError(EVENT_ERRORS.resourceExhausted, STREAM_LIMIT_MESSAGE, {
+      limit: "streams",
+      scope: limit,
+      max,
+    });
+  }
+
+  const meta = { [MCP_EVENTS_SUBSCRIPTION_META]: extra.requestId };
+  const complete = { resultType: "complete", _meta: meta };
+  const heartbeatMs = Math.min(
+    Math.max(
+      input.heartbeatMs ?? ASK_STREAM_TIMING.maxHeartbeatMs,
+      ASK_STREAM_TIMING.minHeartbeatMs,
+    ),
+    ASK_STREAM_TIMING.maxHeartbeatMs,
+  );
+  const { start, truncated } = streamStart(token.id, input, ask, Date.now());
+
+  return new Promise((resolve) => {
+    let closed = false;
+    /** The newest close delivered (or the start); live queries look back from here. */
+    let position = start;
+    /** The newest cursor sent to the client: cursors on the wire only move forward. */
+    let reported = start;
+    let messages = 0;
+    /** Delivered event ids still inside the lookback window. */
+    const sent = new Map<string, number>();
+    let heartbeat: ReturnType<typeof setTimeout> | undefined;
+    let pumping: Promise<void> | undefined;
+    let pumpAgain = false;
+
+    const finish = (result?: Record<string, unknown>) => {
+      if (closed) return;
+      closed = true;
+      clearTimeout(heartbeat);
+      clearTimeout(lifetime);
+      unsubscribe();
+      unregister();
+      extra.signal.removeEventListener("abort", onAbort);
+      // After a client abort the SDK sends nothing, whatever this resolves with.
+      resolve(result ?? complete);
+    };
+    const onAbort = () => finish();
+
+    const arm = () => {
+      clearTimeout(heartbeat);
+      if (!closed) heartbeat = setTimeout(() => void beat(), heartbeatMs);
+    };
+
+    const forward = (cursor: AskCursor): string => {
+      if (compareCursors(cursor, reported) > 0) reported = cursor;
+      return formatAskCursor(reported);
+    };
+
+    const notify = async (method: string, payload: Record<string, unknown>) => {
+      messages += 1;
+      arm();
+      try {
+        await extra.sendNotification({
+          method,
+          params: { ...payload, _meta: meta },
+        } as unknown as ServerNotification);
+      } catch {
+        finish();
+      }
+    };
+
+    /** Every message re-checks the grant first: a revoked grant gets `terminated`, nothing else. */
+    const send = async (
+      method: string,
+      payload: (() => Record<string, unknown>) | Record<string, unknown>,
+    ) => {
+      if (closed) return;
+      if (!grantIsActive(token.id)) {
+        await notify("notifications/events/terminated", {
+          error: {
+            code: EVENT_ERRORS.forbidden,
+            message: "Forbidden",
+            data: { reason: "Access revoked" },
+          },
+        });
+        finish();
+        return;
+      }
+      await notify(method, typeof payload === "function" ? payload() : payload);
+    };
+
+    /** Sends every matching close after the stream's position, in order, once. */
+    const pump = (): Promise<void> => {
+      if (pumping) {
+        pumpAgain = true;
+        return pumping;
+      }
+      pumping = (async () => {
+        do {
+          pumpAgain = false;
+          const lookback = { closedAt: position.closedAt - EVENT_LOOKBACK_MS, id: "" };
+          let from = compareCursors(lookback, start) > 0 ? lookback : start;
+          while (!closed) {
+            const rows = askEventsAfter(token.id, from, input.filter, EVENT_PAGE);
+            for (const row of rows) {
+              const event = askEventOf(row);
+              const at = { closedAt: Date.parse(event.timestamp), id: row.id };
+              from = at;
+              if (sent.has(event.eventId)) continue;
+              if (compareCursors(at, position) > 0) position = at;
+              sent.set(event.eventId, at.closedAt);
+              await send("notifications/events/event", () => ({
+                eventId: event.eventId,
+                name: event.name,
+                timestamp: event.timestamp,
+                data: event.data,
+                cursor: forward(position),
+              }));
+            }
+            if (rows.length < EVENT_PAGE) break;
+          }
+          for (const [eventId, closedAt] of sent) {
+            if (closedAt < position.closedAt - EVENT_LOOKBACK_MS) sent.delete(eventId);
+          }
+        } while (pumpAgain && !closed);
+      })().finally(() => {
+        pumping = undefined;
+      });
+      return pumping;
+    };
+
+    /**
+     * Every heartbeatMs of silence: re-query (catches anything the in-process
+     * emitter missed), else a heartbeat with the cursor checked up to, which
+     * keeps a quiet watch's saved cursor recent. `send` re-checks the grant.
+     */
+    const beat = async () => {
+      if (closed) return;
+      const before = messages;
+      await pump();
+      if (messages === before && !closed) {
+        const checked = { closedAt: Date.now() - EVENT_LOOKBACK_MS, id: "" };
+        await send("notifications/events/heartbeat", () => ({
+          cursor: forward(compareCursors(checked, position) > 0 ? checked : position),
+        }));
+      }
+    };
+
+    // Subscribe before replaying, so nothing closing meanwhile is missed. The
+    // query runs after the closing transaction has committed.
+    const unsubscribe = onAskClosed((closedAsk) => {
+      if (closedAsk.tokenId === token.id) queueMicrotask(() => void pump());
+    });
+    const unregister = registerAskStream(() => finish(complete), owner);
+    const lifetime = setTimeout(() => finish(complete), ASK_STREAM_TIMING.lifetimeMs);
+    extra.signal.addEventListener("abort", onAbort, { once: true });
+    if (extra.signal.aborted) {
+      finish();
+      return;
+    }
+
+    void (async () => {
+      await send("notifications/events/active", {
+        cursor: formatAskCursor(start),
+        truncated,
+        heartbeatMs,
+      });
+      // A revoked grant ends the stream at the first send.
+      if (closed) return;
+      await pump();
+    })();
+  });
+}
+
 /** One stateless MCP server per request, bound to the caller's grant. */
 export function createHarkMcpServer(token: ApiTokenRow, dispatch: AgentDispatch): McpServer {
   const server = new McpServer(
     { name: "hark", title: "Hark", version: "1.0.0", websiteUrl: "https://hark.fyi" },
-    { instructions: MCP_SERVER_INSTRUCTIONS, capabilities: { tools: {} } },
+    {
+      instructions: MCP_SERVER_INSTRUCTIONS,
+      capabilities: { tools: {}, extensions: { [MCP_EVENTS_EXTENSION]: {} } },
+    },
+  );
+  server.server.setRequestHandler(eventsListRequestSchema, () => ({
+    resultType: "complete",
+    events: [ASK_CLOSED_EVENT],
+  }));
+  server.server.setRequestHandler(eventsStreamRequestSchema, (request, extra) =>
+    streamAskEvents(token, request.params ?? {}, extra),
   );
   for (const tool of harkMcpTools()) {
     server.registerTool(

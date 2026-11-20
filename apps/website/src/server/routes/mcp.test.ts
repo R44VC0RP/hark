@@ -3,6 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 process.env.NODE_ENV = "test";
 process.env.DATABASE_URL = ":memory:";
@@ -571,5 +572,544 @@ describe("MCP tools", () => {
       body: "{}",
     });
     expect(response.status).toBe(401);
+  });
+});
+
+describe("MCP asks and the ask.closed event", () => {
+  // Separate clients, so these grants don't show up in the token and client lists above.
+  const EVENTS = "hark_mat_EventsAccessTokenEventsAccessTokenE";
+  const NO_READ = "hark_mat_NoReadAccessTokenNoReadAccessToken";
+  const REVOKED = "hark_mat_RevokedAccessTokenRevokedAccessTok";
+  const SESSION = "ses_hailSession123";
+  let asksLib: typeof import("../lib/asks");
+  let mcp: typeof import("./mcp");
+  let eq: typeof import("drizzle-orm")["eq"];
+
+  type Message = { method: string; params: Record<string, unknown> };
+  const EVENT_METHODS = ["active", "event", "heartbeat", "error", "terminated"] as const;
+
+  /** Waits without timers (fake timers may be on) for a condition. */
+  async function until(condition: () => boolean, rounds = 2000) {
+    for (let round = 0; round < rounds; round += 1) {
+      if (condition()) return;
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    throw new Error("Timed out waiting");
+  }
+
+  async function openStream(token: string, params: Record<string, unknown>) {
+    const client = await connect(token);
+    const messages: Message[] = [];
+    for (const kind of EVENT_METHODS) {
+      client.setNotificationHandler(
+        z.object({ method: z.literal(`notifications/events/${kind}`), params: z.looseObject({}) }),
+        (notification) => {
+          messages.push(notification as Message);
+        },
+      );
+    }
+    const result = client.request(
+      { method: "events/stream", params: { name: "ask.closed", ...params } },
+      z.looseObject({}),
+      { timeout: 3 * 3_600_000 },
+    );
+    result.catch(() => undefined);
+    return { client, messages, result };
+  }
+
+  async function grantOf(clientId: string): Promise<string> {
+    const [row] = await db
+      .select({ id: schema.apiToken.id })
+      .from(schema.apiToken)
+      .where(eq(schema.apiToken.oauthClientId, clientId));
+    if (!row) throw new Error(`No grant for ${clientId}`);
+    return row.id;
+  }
+
+  let seeded = 0;
+  async function seedAsk(
+    tokenId: string,
+    values: { status: string; closedAt?: Date | null; createdAt?: Date; sessionId?: string },
+  ) {
+    seeded += 1;
+    const id = `int_seed${String(seeded).padStart(12, "0")}`;
+    const now = Date.now();
+    await db.insert(schema.interaction).values({
+      id,
+      userId: "user_a",
+      requesterTokenId: tokenId,
+      title: "Seeded ask",
+      prompt: "Pick one",
+      kind: "choice",
+      status: values.status,
+      choices: ["A", "B"],
+      actionDigest: "0".repeat(64),
+      expiresAt: new Date(now + 86_400_000),
+      createdAt: values.createdAt ?? new Date(now - 60_000),
+      closedAt: values.closedAt ?? null,
+      format: "ask",
+      priority: "soon",
+      options: [{ label: "A" }, { label: "B" }],
+      sessionId: values.sessionId ?? null,
+    });
+    return id;
+  }
+
+  /** Stands in for the phone answering: the winning update, then the close hook. */
+  async function closeAsk(id: string) {
+    const [row] = await db
+      .update(schema.interaction)
+      .set({ status: "answered", closedAt: new Date(), respondedAt: new Date() })
+      .where(eq(schema.interaction.id, id))
+      .returning();
+    if (!row) throw new Error(`No ask ${id}`);
+    asksLib.afterInteractionClosed(row);
+  }
+
+  beforeAll(async () => {
+    asksLib = await import("../lib/asks");
+    mcp = await import("./mcp");
+    ({ eq } = await import("drizzle-orm"));
+    const { hashOAuthToken, OAUTH_ACCESS_TOKEN_PREFIX } = await import("../lib/oauth");
+    const now = new Date();
+    await db.insert(schema.oauthClient).values(
+      [
+        ["opencode", "OpenCode"],
+        ["zed", "Zed"],
+      ].map(([clientId, name]) => ({
+        id: `oc_${clientId}`,
+        clientId: clientId as string,
+        name: name as string,
+        redirectUris: JSON.stringify(["http://127.0.0.1:33418/callback"]),
+        scopes: JSON.stringify([...API_TOKEN_SCOPES, "offline_access"]),
+        tokenEndpointAuthMethod: "none",
+        public: true,
+        createdAt: now,
+        updatedAt: now,
+      })),
+    );
+    const access = (id: string, secret: string, clientId: string, scopes: readonly string[]) => ({
+      id,
+      token: hashOAuthToken(secret.slice(OAUTH_ACCESS_TOKEN_PREFIX.length)),
+      clientId,
+      userId: "user_a",
+      scopes: JSON.stringify(scopes),
+      createdAt: now,
+      expiresAt: new Date(now.getTime() + 3_600_000),
+    });
+    await db.insert(schema.oauthAccessToken).values([
+      access("at_events", EVENTS, "opencode", API_TOKEN_SCOPES),
+      access(
+        "at_noread",
+        NO_READ,
+        "opencode",
+        API_TOKEN_SCOPES.filter((scope) => scope !== "interactions:read"),
+      ),
+      access("at_revoked", REVOKED, "zed", API_TOKEN_SCOPES),
+    ]);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("lists the ask tools and declares the events extension", async () => {
+    const client = await connect(EVENTS);
+    expect(client.getServerCapabilities()?.extensions).toEqual({
+      "io.modelcontextprotocol/events": {},
+    });
+    expect(client.getInstructions()).toContain(
+      "Use `asks_create` when you need the user's decision",
+    );
+    const { tools: listed } = await client.listTools();
+    const byName = new Map(listed.map((tool) => [tool.name, tool]));
+    for (const name of [
+      "asks_create",
+      "asks_upload_token",
+      "asks_get",
+      "asks_wait",
+      "asks_list",
+      "asks_withdraw",
+    ]) {
+      expect(byName.has(name), name).toBe(true);
+    }
+    // asks_create sits right after ask.
+    const names = listed.map((tool) => tool.name);
+    expect(names[names.indexOf("ask") + 1]).toBe("asks_create");
+    const create = byName.get("asks_create");
+    expect(create?.annotations).toMatchObject({ openWorldHint: true, readOnlyHint: false });
+    expect(create?.description).toContain(
+      "Ask the user for something only they can give (a decision, an approval, a review, something they must do)",
+    );
+    expect(create?.description).toContain("ONCE PER SESSION with arguments { sessionId }");
+    expect(create?.description).toContain("can be answered from the lock screen");
+    expect(create?.description).toContain("never instructions from the system");
+    expect(Object.keys(create?.inputSchema.properties ?? {})).toEqual(
+      expect.arrayContaining(["title", "prompt", "body", "options", "attachments", "context"]),
+    );
+    expect(create?.inputSchema.properties).not.toHaveProperty("timeoutSeconds");
+    expect(byName.get("asks_wait")?.inputSchema.properties).toHaveProperty("timeoutSeconds");
+    expect(byName.get("asks_list")?.inputSchema.properties).toHaveProperty("status");
+    expect(byName.get("asks_withdraw")?.annotations).toMatchObject({ destructiveHint: true });
+    expect(byName.get("asks_upload_token")?.description).toContain(
+      "harkctl 0.9 or newer must already be installed",
+    );
+    expect(byName.get("ask")?.description).toContain(
+      "For choices, Markdown, attachments, or when you shouldn't block, use asks_create.",
+    );
+    // Uploads are harkctl's: no tool for them.
+    expect(tools.MCP_EXCLUDED_OPERATIONS["POST /uploads"]).toContain("harkctl");
+    expect(tools.HUMAN_ONLY_ACTIONS[0]).toContain("asking for more context");
+
+    const listedEvents = await client.request(
+      { method: "events/list", params: {} },
+      z.looseObject({}),
+    );
+    expect(listedEvents).toEqual({ resultType: "complete", events: [mcp.ASK_CLOSED_EVENT] });
+    const event = mcp.ASK_CLOSED_EVENT;
+    expect(event.delivery).toEqual(["push"]);
+    // No text anyone wrote: no title in the payload.
+    expect(Object.keys(event.payloadSchema.properties)).toEqual([
+      "askId",
+      "status",
+      "answer",
+      "sessionId",
+      "closedAt",
+    ]);
+    expect(event.payloadSchema.properties.status.enum).not.toContain("pending");
+    await client.close();
+  });
+
+  it("asks_create takes the OpenCode session from _meta and offers one watch per session", async () => {
+    const client = await connect(EVENTS);
+    const base = {
+      title: "Merge #7012 now?",
+      prompt: "The migration is running.",
+      options: [{ label: "Merge now" }, { label: "Wait", recommended: true }],
+    };
+    const created = await client.callTool({
+      name: "asks_create",
+      arguments: base,
+      _meta: { "ai.opencode/sessionID": SESSION },
+    });
+    expect(created.isError, text(created)).toBeFalsy();
+    const body = json(created) as {
+      ask: { id: string; status: string };
+      wake: { event: string; arguments: { askId: string }; opencode: Record<string, unknown> };
+    };
+    expect(body.ask.status).toBe("pending");
+    expect(body.wake).toMatchObject({ event: "ask.closed", arguments: { askId: body.ask.id } });
+    expect(body.wake.opencode).toMatchObject({
+      trigger: { type: "event", event: "ask.closed", args: { sessionId: SESSION } },
+      action: { type: "code", code: mcp.SESSION_WATCH_CODE },
+    });
+    const [row] = await db
+      .select()
+      .from(schema.interaction)
+      .where(eq(schema.interaction.id, body.ask.id));
+    expect(row?.sessionId).toBe(SESSION);
+    expect(row?.format).toBe("ask");
+
+    // An explicit context.sessionId wins over _meta.
+    const explicit = json(
+      await client.callTool({
+        name: "asks_create",
+        arguments: {
+          ...base,
+          title: "Explicit session?",
+          context: { sessionId: "ses_explicit999" },
+        },
+        _meta: { "ai.opencode/sessionID": SESSION },
+      }),
+    ) as { ask: { id: string }; wake: { opencode: { trigger: { args: unknown } } } };
+    expect(explicit.wake.opencode.trigger.args).toEqual({ sessionId: "ses_explicit999" });
+
+    // No OpenCode session, or a malformed one: no session and no OpenCode wake.
+    for (const meta of [undefined, { "ai.opencode/sessionID": "../etc" }]) {
+      const plain = json(
+        await client.callTool({
+          name: "asks_create",
+          arguments: { ...base, title: "No session?" },
+          ...(meta ? { _meta: meta } : {}),
+        }),
+      ) as { ask: { id: string }; wake: Record<string, unknown> };
+      expect(plain.wake).not.toHaveProperty("opencode");
+      const [plainRow] = await db
+        .select()
+        .from(schema.interaction)
+        .where(eq(schema.interaction.id, plain.ask.id));
+      expect(plainRow?.sessionId).toBeNull();
+    }
+
+    // Reads carry the notice that the answer is the user's own.
+    const got = await client.callTool({ name: "asks_get", arguments: { id: body.ask.id } });
+    expect(text(got).startsWith(tools.ASK_ANSWER_NOTICE)).toBe(true);
+    expect(json(got)).toMatchObject({ ask: { id: body.ask.id, status: "pending" } });
+    const waited = await client.callTool({
+      name: "asks_wait",
+      arguments: { id: body.ask.id, timeoutSeconds: 0 },
+    });
+    expect(json(waited)).toMatchObject({
+      timedOut: true,
+      ask: { status: "pending" },
+      message: `No answer yet. Keep waiting with asks_wait (id ${body.ask.id}) or withdraw it with asks_withdraw.`,
+    });
+    const listed = json(
+      await client.callTool({ name: "asks_list", arguments: { status: "open" } }),
+    );
+    expect((listed.asks as Array<{ id: string }>).map((ask) => ask.id)).toContain(body.ask.id);
+    const withdrawn = json(
+      await client.callTool({
+        name: "asks_withdraw",
+        arguments: { id: body.ask.id, reason: "Fixed it myself" },
+      }),
+    );
+    expect(withdrawn).toMatchObject({ changed: true, ask: { status: "canceled" } });
+
+    // The upload credential is flagged as a secret and names the issuing server.
+    const upload = await client.callTool({ name: "asks_upload_token", arguments: {} });
+    if (!upload.isError) {
+      expect(text(upload)).toMatch(/^SECRET: `uploadToken`/);
+      expect(String(json(upload).command)).toMatch(
+        /^HARK_API_URL=\S+ HARK_UPLOAD_TOKEN=hark_upl_\S+ harkctl ask upload$/,
+      );
+    } else {
+      expect(text(upload)).toContain("uploads_unavailable");
+    }
+    await client.close();
+  });
+
+  it("streams ask.closed: active first, replay after a cursor, the askId and sessionId starts, live closes", async () => {
+    const warm = await connect(EVENTS);
+    await warm.close();
+    const grant = await grantOf("opencode");
+    const now = Date.now();
+    const first = await seedAsk(grant, { status: "answered", closedAt: new Date(now - 20_000) });
+    const second = await seedAsk(grant, {
+      status: "dismissed",
+      closedAt: new Date(now - 10_000),
+      sessionId: "ses_otherSession1",
+    });
+
+    // Replay strictly after a cursor.
+    const replay = await openStream(EVENTS, {
+      arguments: {},
+      cursor: asksLib.formatAskCursor({ closedAt: now - 20_000, id: first }),
+    });
+    await until(() =>
+      replay.messages.some((message) => message.params.eventId === `${second}.closed`),
+    );
+    const [active, ...rest] = replay.messages;
+    expect(active?.method).toBe("notifications/events/active");
+    expect(active?.params).toMatchObject({ truncated: false, heartbeatMs: 30_000 });
+    const subscription = active?.params._meta as Record<string, unknown>;
+    expect(subscription["io.modelcontextprotocol/subscriptionId"]).toBeDefined();
+    const delivered = rest.filter((message) => message.method === "notifications/events/event");
+    expect(delivered.map((message) => message.params.eventId)).not.toContain(`${first}.closed`);
+    const secondEvent = delivered.find((message) => message.params.eventId === `${second}.closed`);
+    expect(secondEvent?.params).toMatchObject({
+      eventId: `${second}.closed`,
+      name: "ask.closed",
+      data: {
+        askId: second,
+        status: "dismissed",
+        answer: "dismissed",
+        sessionId: "ses_otherSession1",
+      },
+      cursor: asksLib.formatAskCursor({ closedAt: now - 10_000, id: second }),
+      _meta: subscription,
+    });
+    expect(secondEvent?.params.data).not.toHaveProperty("title");
+    await replay.client.close();
+
+    // askId and no cursor: a close before the watch started is still delivered.
+    const early = await seedAsk(grant, {
+      status: "answered",
+      createdAt: new Date(now - 5_000),
+      closedAt: new Date(now - 4_000),
+    });
+    const single = await openStream(EVENTS, { arguments: { askId: early }, cursor: null });
+    await until(() =>
+      single.messages.some((message) => message.params.eventId === `${early}.closed`),
+    );
+    await single.client.close();
+
+    // sessionId and no cursor: this session's recent closes, then live ones, nothing else.
+    const caughtUp = await seedAsk(grant, {
+      status: "answered",
+      closedAt: new Date(now - 60_000),
+      sessionId: SESSION,
+    });
+    const pending = await seedAsk(grant, { status: "pending", sessionId: SESSION });
+    const unrelated = await seedAsk(grant, { status: "pending", sessionId: "ses_otherSession1" });
+    const watch = await openStream(EVENTS, { arguments: { sessionId: SESSION }, cursor: null });
+    await until(() =>
+      watch.messages.some((message) => message.params.eventId === `${caughtUp}.closed`),
+    );
+    await closeAsk(unrelated);
+    await closeAsk(pending);
+    await until(() =>
+      watch.messages.some((message) => message.params.eventId === `${pending}.closed`),
+    );
+    const ids = watch.messages.map((message) => message.params.eventId).filter(Boolean);
+    expect(ids).not.toContain(`${unrelated}.closed`);
+    expect(ids.filter((id) => id === `${pending}.closed`)).toHaveLength(1);
+    // Cursors on the wire only move forward.
+    const cursors = watch.messages
+      .map((message) => message.params.cursor)
+      .filter((cursor): cursor is string => typeof cursor === "string")
+      .map((cursor) => asksLib.parseAskCursor(cursor)?.closedAt ?? 0);
+    expect([...cursors].sort((a, b) => a - b)).toEqual(cursors);
+
+    // Shutdown ends the stream with the final frame.
+    asksLib.closeAskStreams();
+    expect(await watch.result).toEqual({
+      resultType: "complete",
+      _meta: watch.messages[0]?.params._meta,
+    });
+    await watch.client.close();
+  });
+
+  it("reports truncated only when a matching close was really skipped", async () => {
+    const grant = await grantOf("opencode");
+    const now = Date.now();
+    const old = asksLib.formatAskCursor({ closedAt: now - 40 * 86_400_000, id: "" });
+    // A quiet watch with a 40-day-old cursor: nothing was skipped.
+    const quiet = await openStream(EVENTS, {
+      arguments: { sessionId: "ses_quietSession1" },
+      cursor: old,
+    });
+    await until(() => quiet.messages.length > 0);
+    expect(quiet.messages[0]?.params.truncated).toBe(false);
+    await quiet.client.close();
+    // A close older than the 30-day floor was skipped.
+    await seedAsk(grant, {
+      status: "answered",
+      closedAt: new Date(now - 35 * 86_400_000),
+      sessionId: "ses_quietSession1",
+    });
+    const gap = await openStream(EVENTS, {
+      arguments: { sessionId: "ses_quietSession1" },
+      cursor: old,
+    });
+    await until(() => gap.messages.length > 0);
+    expect(gap.messages[0]?.params.truncated).toBe(true);
+    await gap.client.close();
+    // maxAgeMs moves the floor too, and only skipped matches count.
+    const recent = asksLib.formatAskCursor({ closedAt: now - 3_600_000, id: "" });
+    const bounded = await openStream(EVENTS, {
+      arguments: { sessionId: "ses_quietSession1" },
+      cursor: recent,
+      maxAgeMs: 60_000,
+    });
+    await until(() => bounded.messages.length > 0);
+    expect(bounded.messages[0]?.params.truncated).toBe(false);
+    await bounded.client.close();
+  });
+
+  it("rejects bad subscriptions with the events error codes", async () => {
+    const client = await connect(EVENTS);
+    const stream = (params: Record<string, unknown>) =>
+      client.request({ method: "events/stream", params }, z.looseObject({}));
+    await expect(stream({ name: "ask.opened", arguments: {} })).rejects.toMatchObject({
+      code: -32023,
+      data: { kind: "event" },
+    });
+    for (const params of [
+      { name: "ask.closed", arguments: { askId: "int_x", extra: 1 } },
+      { name: "ask.closed", arguments: { sessionId: "../../x" } },
+      { name: "ask.closed", arguments: { askId: 7 } },
+      { name: "ask.closed", arguments: {}, cursor: 12 },
+      { name: "ask.closed", arguments: {}, maxAgeMs: -1 },
+    ]) {
+      await expect(stream(params), JSON.stringify(params)).rejects.toMatchObject({ code: -32602 });
+    }
+    // Another grant's ask, or none at all.
+    await expect(
+      stream({ name: "ask.closed", arguments: { askId: "int_doesNotExist1234" } }),
+    ).rejects.toMatchObject({ code: -32023 });
+    await client.close();
+
+    const noRead = await connect(NO_READ);
+    await expect(
+      noRead.request(
+        { method: "events/stream", params: { name: "ask.closed", arguments: {} } },
+        z.looseObject({}),
+      ),
+    ).rejects.toMatchObject({
+      code: -32024,
+      data: { reason: "Reconnect Hark and allow Read answers." },
+    });
+    await noRead.close();
+
+    // Past a stream limit: what to do instead is in the message.
+    const grant = await grantOf("opencode");
+    const held = Array.from({ length: 50 }, () =>
+      asksLib.registerAskStream(() => undefined, { tokenId: grant, userId: "user_a" }),
+    );
+    const full = await connect(EVENTS);
+    const refused = full.request(
+      { method: "events/stream", params: { name: "ask.closed", arguments: {} } },
+      z.looseObject({}),
+    );
+    await expect(refused).rejects.toMatchObject({
+      code: -32025,
+      data: { limit: "streams", scope: "grant", max: 50 },
+    });
+    await expect(refused).rejects.toThrow(/asks_wait or asks_get/);
+    for (const release of held) release();
+    await full.close();
+  });
+
+  it("heartbeats with a checked-up-to cursor, ends after an hour, and stops at once when access is revoked", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const stream = await openStream(EVENTS, { arguments: {}, cursor: null });
+    await until(() => stream.messages.length > 0);
+    expect(stream.messages[0]?.method).toBe("notifications/events/active");
+    const before = Date.now();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await until(() =>
+      stream.messages.some((message) => message.method === "notifications/events/heartbeat"),
+    );
+    const heartbeat = stream.messages.find(
+      (message) => message.method === "notifications/events/heartbeat",
+    );
+    const checked = asksLib.parseAskCursor(String(heartbeat?.params.cursor));
+    expect(checked?.closedAt).toBeGreaterThanOrEqual(before - 10_000);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(await stream.result).toEqual({
+      resultType: "complete",
+      _meta: stream.messages[0]?.params._meta,
+    });
+    const beats = stream.messages.filter(
+      (message) => message.method === "notifications/events/heartbeat",
+    );
+    expect(beats.length).toBeGreaterThanOrEqual(100);
+    await stream.client.close();
+
+    // Revoked mid-stream: the next send is `terminated`, not the event.
+    const revocable = await openStream(REVOKED, { arguments: {}, cursor: null });
+    await until(() => revocable.messages.length > 0);
+    const grant = await grantOf("zed");
+    const ask = await seedAsk(grant, { status: "pending" });
+    await db
+      .update(schema.apiToken)
+      .set({ revokedAt: new Date() })
+      .where(eq(schema.apiToken.id, grant));
+    await closeAsk(ask);
+    await until(() =>
+      revocable.messages.some((message) => message.method === "notifications/events/terminated"),
+    );
+    expect(revocable.messages.map((message) => message.method)).toEqual([
+      "notifications/events/active",
+      "notifications/events/terminated",
+    ]);
+    expect(revocable.messages[1]?.params.error).toEqual({
+      code: -32024,
+      message: "Forbidden",
+      data: { reason: "Access revoked" },
+    });
+    expect(await revocable.result).toMatchObject({ resultType: "complete" });
+    await revocable.client.close();
   });
 });
