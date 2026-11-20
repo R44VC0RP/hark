@@ -46,6 +46,7 @@ import {
   onAskClosed,
   recordEgress,
   releaseUploadClaim,
+  reportLimit,
   resolveUploadToken,
   toAskDto,
   toUploadDto,
@@ -892,6 +893,7 @@ export const uploadsAgentRoute = new Hono<UploadEnv>()
         );
       }
       if (error instanceof UploadPaceError) {
+        reportLimit(`Uploads: cut a sender that stopped or slowed (${error.reason})`);
         return c.json({ error: error.message, code: "upload_too_slow", reason: error.reason }, 408);
       }
       // The client went away: nobody is left to answer (logged as 499).
@@ -1087,7 +1089,9 @@ export const asksSessionRoute = new Hono<AuthedEnv>()
     // it would never see the stream fail: close the connection directly.
     const outgoing = nodeOutgoing(c);
     meter.once("error", (error) => {
-      if (error instanceof UploadPaceError) outgoing?.destroy();
+      if (!(error instanceof UploadPaceError)) return;
+      reportLimit(`Downloads: cut a reader that stopped or slowed (${error.reason})`);
+      outgoing?.destroy();
     });
     pipeline(blob.body, meter, () => undefined);
     return new Response(Readable.toWeb(meter) as unknown as ReadableStream, {

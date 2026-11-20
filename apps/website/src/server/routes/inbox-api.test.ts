@@ -884,6 +884,7 @@ describe("ask attachments and history", () => {
     });
     const saved = { ...DOWNLOAD_PACE };
     Object.assign(DOWNLOAD_PACE, { idleMs: 200, checkEveryMs: 20 });
+    const warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     let port = 0;
     const server = await new Promise<{ close: (done: () => void) => void }>((resolve) => {
       const started = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" }, (info) => {
@@ -930,8 +931,13 @@ describe("ask attachments and history", () => {
       );
       expect(Date.now() - begun).toBeLessThan(3_000);
       expect(complete).toBe(false);
+      // The cut is logged for the pre-enable monitoring.
+      expect(warnings.mock.calls.flat().join("\n")).toMatch(
+        /\[limits\] Downloads: cut a reader that stopped or slowed \(idle\)/,
+      );
       req.destroy();
     } finally {
+      warnings.mockRestore();
       Object.assign(DOWNLOAD_PACE, saved);
       await new Promise<void>((done) => server.close(() => done()));
     }

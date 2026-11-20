@@ -96,7 +96,34 @@ earlier (unattached after a day, the rest 30 days after their last ask closed).
 Until it is configured, uploads stay off (`ATTACHMENTS_DRIVER` defaults to `off`
 in production; agents get 503 `uploads_unavailable` and asks without files work).
 A wrong or incomplete setting never stops the server: it logs an `[env]` error
-and keeps attachments off. To turn them on, after `cdk deploy`:
+and keeps attachments off.
+
+**Before turning them on** (security review, "before enabling uploads"):
+
+- Already in the server, nothing to set: per-account, per-IP and server-wide
+  slots for uploads (3 / 3 / 8) and downloads (12 / 24 / 64); idle, minimum-rate
+  and deadline cut-offs in both directions; an 8 GiB daily download budget per
+  account; S3 client timeouts and a 128-socket pool; event-stream caps (12 per
+  grant, 16 per account, 400 per server) with fair eviction; 50 undelivered
+  asks a day per account. Each limit, when hit, writes at most one `[limits]` line
+  a minute: `journalctl CONTAINER_NAME=hark-hark-1 | grep '\[limits\]'`.
+- Kill switch: `ATTACHMENTS_DRIVER=off` (put-env, then Production Update) stops
+  uploads and downloads at once (503 `uploads_unavailable`); asks keep working.
+- Set up in AWS:
+  - **Disk alarm:** a CloudWatch alarm on the root volume's disk use. This needs
+    the CloudWatch agent's `disk_used_percent` on `/`; alarm at 80%.
+  - **Network alarm:** a CloudWatch alarm on the instance's `NetworkOut`, well
+    below the t4g.small baseline. For example, more than 5 GB in an hour.
+  - **Bucket metrics:** S3 metrics on the attachments bucket: `BucketSizeBytes`,
+    plus request metrics (enable a metrics configuration).
+  - **Budget:** an AWS Budget line for data transfer, for example $20 a month.
+  - **Audit trail:** CloudTrail data events (read and write) on the attachments
+    bucket.
+- Set up in Cloudflare: rate-limiting rules per IP on `/api/asks/*/attachments/*`
+  (for example 120 requests a minute) and `/api/agent/uploads/*` (for example 60 a
+  minute), as a backstop in front of the server's own limits.
+
+To turn them on, after `cdk deploy` and the list above:
 
 1. `aws iam create-access-key --user-name hark-attachments` (the key is never in
    CloudFormation).
