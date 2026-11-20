@@ -765,14 +765,14 @@ async function streamAskEvents(
 }
 
 /** One stateless MCP server per request, bound to the caller's grant. */
-export function createHarkMcpServer(token: ApiTokenRow, dispatch: AgentDispatch): McpServer {
-  const server = new McpServer(
-    { name: "hark", title: "Hark", version: "1.0.0", websiteUrl: "https://hark.fyi" },
-    {
-      instructions: MCP_SERVER_INSTRUCTIONS,
-      capabilities: { tools: {}, extensions: { [MCP_EVENTS_EXTENSION]: {} } },
-    },
-  );
+const SERVER_INFO = {
+  name: "hark",
+  title: "Hark",
+  version: "1.0.0",
+  websiteUrl: "https://hark.fyi",
+};
+
+function registerEvents(server: McpServer, token: ApiTokenRow): void {
   server.server.setRequestHandler(eventsListRequestSchema, () => ({
     resultType: "complete",
     events: [ASK_CLOSED_EVENT],
@@ -780,6 +780,41 @@ export function createHarkMcpServer(token: ApiTokenRow, dispatch: AgentDispatch)
   server.server.setRequestHandler(eventsStreamRequestSchema, (request, extra) =>
     streamAskEvents(token, request.params ?? {}, extra),
   );
+}
+
+/**
+ * For `events/stream` and `events/list` requests only: the two event handlers
+ * and no tools. An open stream keeps its server for up to an hour, and the
+ * tool registrations are most of a full server's memory.
+ */
+export function createHarkEventsServer(token: ApiTokenRow): McpServer {
+  const server = new McpServer(SERVER_INFO, {
+    capabilities: { extensions: { [MCP_EVENTS_EXTENSION]: {} } },
+  });
+  registerEvents(server, token);
+  return server;
+}
+
+const EVENT_METHODS = new Set(["events/stream", "events/list"]);
+
+/** The request body when it is one JSON-RPC request for an events method, else undefined. */
+async function eventsRequestBody(request: Request): Promise<unknown> {
+  if (!request.headers.get("content-type")?.toLowerCase().includes("application/json")) return;
+  const body: unknown = await request
+    .clone()
+    .json()
+    .catch(() => undefined);
+  return isRecord(body) && typeof body.method === "string" && EVENT_METHODS.has(body.method)
+    ? body
+    : undefined;
+}
+
+export function createHarkMcpServer(token: ApiTokenRow, dispatch: AgentDispatch): McpServer {
+  const server = new McpServer(SERVER_INFO, {
+    instructions: MCP_SERVER_INSTRUCTIONS,
+    capabilities: { tools: {}, extensions: { [MCP_EVENTS_EXTENSION]: {} } },
+  });
+  registerEvents(server, token);
   for (const tool of harkMcpTools()) {
     server.registerTool(
       tool.spec.name,
@@ -852,7 +887,12 @@ export function createMcpRoute(dispatch: AgentDispatch) {
         );
       }
       const { caller } = authenticated;
-      const server = createHarkMcpServer(caller.token, dispatch);
+      // Event requests get a server without tools (an open stream holds it for up to an hour).
+      const eventsBody = await eventsRequestBody(c.req.raw);
+      const server =
+        eventsBody === undefined
+          ? createHarkMcpServer(caller.token, dispatch)
+          : createHarkEventsServer(caller.token);
       const transport = new WebStandardStreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
         maxRequestBodySize: MCP_MAX_BODY_BYTES,
@@ -860,6 +900,7 @@ export function createMcpRoute(dispatch: AgentDispatch) {
       await server.connect(transport);
       c.req.raw.signal.addEventListener("abort", () => void server.close(), { once: true });
       return transport.handleRequest(c.req.raw, {
+        ...(eventsBody === undefined ? {} : { parsedBody: eventsBody }),
         authInfo: {
           token: "",
           clientId: caller.clientId,
