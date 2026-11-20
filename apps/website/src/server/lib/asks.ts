@@ -492,6 +492,11 @@ function closePushAllowed(userId: string, now = Date.now()): boolean {
   return true;
 }
 
+/** Tests: forget every account's close-push window. */
+export function resetClosePushesForTests(): void {
+  closePushes.clear();
+}
+
 /** Best effort: iOS may delay or drop background pushes; the Inbox refresh covers that. */
 async function pushInteractionClosed(userId: string, interactionId: string): Promise<void> {
   const devices = db

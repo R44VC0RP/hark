@@ -2020,3 +2020,156 @@ describe("asks: races, guards and failures (code review)", () => {
     expect(asks.grantIsActive("tok_full")).toBe(true);
   });
 });
+
+describe("asks: security review fixes", () => {
+  it("clears a closed ask from devices only when a device got it, at most 30 times a minute (L3)", async () => {
+    const asks = await import("../lib/asks");
+    asks.resetClosePushesForTests();
+    const closePushes = () =>
+      sent.filter(
+        (message) =>
+          (message.data as { command?: string } | undefined)?.command === "interaction.closed",
+      );
+    const withdraw = (id: string) => agent(`/asks/${id}/withdraw`, SECRET, { method: "POST" });
+
+    billingState.acceptPush = false;
+    const unseen = await newAsk({ title: "Unseen?", prompt: "P" });
+    billingState.acceptPush = true;
+    sent.length = 0;
+    expect((await withdraw(unseen.id)).status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(closePushes()).toEqual([]);
+
+    const seen = await newAsk({ title: "Seen?", prompt: "P" });
+    sent.length = 0;
+    await withdraw(seen.id);
+    await vi.waitFor(() => expect(closePushes().length).toBe(2)); // both devices
+
+    const errors = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const many = [];
+      for (let i = 0; i < asks.CLOSE_PUSHES_PER_MINUTE + 3; i += 1)
+        many.push(await newAsk({ title: `Loop ${i}?`, prompt: "P" }));
+      sent.length = 0;
+      for (const ask of many) await withdraw(ask.id);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      // The window already holds the "Seen?" clear: 29 more, two devices each.
+      expect(closePushes().length).toBe((asks.CLOSE_PUSHES_PER_MINUTE - 1) * 2);
+    } finally {
+      errors.mockRestore();
+      asks.resetClosePushesForTests();
+    }
+  });
+
+  it("caps asks that reached no device at 50 a day, leaving classic prompts alone (M2)", async () => {
+    const asks = await import("../lib/asks");
+    const { eq, and, gte } = await import("drizzle-orm");
+    const since = new Date(Date.now() - 1_000);
+    const created: string[] = [];
+    // Earlier tests may have left undelivered asks of this account in the window.
+    const already = asks.undeliveredAsks(db, "user_1", new Date()).count;
+    billingState.acceptPush = false;
+    try {
+      for (let i = already; i < asks.ASK_QUOTAS.undeliveredAsksPerDay; i += 1) {
+        created.push((await newAsk({ title: `Nobody ${i}?`, prompt: "P" })).id);
+      }
+      const refused = await createAsk({ title: "One more?", prompt: "P" });
+      expect(refused.status).toBe(429);
+      expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
+      expect(await refused.json()).toMatchObject({ code: "no_device_reached" });
+      // Classic prompts keep their behaviour.
+      expect(
+        (await createInteraction({ title: "Classic", prompt: "P", kind: "approval" })).status,
+      ).toBe(201);
+    } finally {
+      billingState.acceptPush = true;
+      // Leave the account's later tests unaffected.
+      await db
+        .update(schema.interaction)
+        .set({ acceptedCount: 1 })
+        .where(
+          and(
+            eq(schema.interaction.userId, "user_1"),
+            eq(schema.interaction.acceptedCount, 0),
+            gte(schema.interaction.createdAt, new Date(since.getTime() - 86_400_000)),
+          ),
+        );
+    }
+    expect(created.length).toBeGreaterThan(0);
+    // A delivered ask doesn't count.
+    expect((await createAsk({ title: "Delivered?", prompt: "P" })).status).toBe(201);
+  });
+
+  it("drops a closed ask's bulky columns 30 days after it expired (M2)", async () => {
+    const asks = await import("../lib/asks");
+    const { inArray } = await import("drizzle-orm");
+    const now = Date.now();
+    const days = (n: number) => new Date(now - n * 86_400_000);
+    const row = (id: string, values: Record<string, unknown>) => ({
+      id,
+      userId: "user_1",
+      requesterTokenId: "tok_full",
+      title: "Old",
+      prompt: "P",
+      kind: "choice",
+      choices: ["A", "B"],
+      actionDigest: "d",
+      format: "ask",
+      body: "x".repeat(1000),
+      options: [{ label: "A" }, { label: "B" }],
+      links: [{ title: "PR", url: "https://example.com/1" }],
+      context: { repo: "hark" },
+      createdAt: days(40),
+      ...values,
+    });
+    await db.insert(schema.interaction).values([
+      row("int_retain_old", {
+        status: "answered",
+        expiresAt: days(31),
+        closedAt: days(38),
+        answer: { type: "options", options: ["A"], recommended: false },
+      }),
+      row("int_retain_new", { status: "dismissed", expiresAt: days(29), closedAt: days(30) }),
+      row("int_retain_open", { status: "pending", expiresAt: days(31) }),
+      row("int_retain_classic", {
+        status: "approved",
+        kind: "approval",
+        format: null,
+        choices: ["approve", "deny"],
+        expiresAt: days(31),
+        options: null,
+        links: null,
+        context: null,
+      }),
+    ] as Array<typeof schema.interaction.$inferInsert>);
+    expect(asks.sweepClosedAskDetails()).toBeGreaterThanOrEqual(1);
+    const rows = await db
+      .select()
+      .from(schema.interaction)
+      .where(
+        inArray(schema.interaction.id, [
+          "int_retain_old",
+          "int_retain_new",
+          "int_retain_open",
+          "int_retain_classic",
+        ]),
+      );
+    const byId = Object.fromEntries(rows.map((item) => [item.id, item]));
+    expect(byId.int_retain_old).toMatchObject({
+      body: null,
+      options: null,
+      links: null,
+      context: null,
+      title: "Old",
+      choices: ["A", "B"],
+    });
+    expect(byId.int_retain_old?.answer).toEqual({
+      type: "options",
+      options: ["A"],
+      recommended: false,
+    });
+    expect(byId.int_retain_new?.body).toBe("x".repeat(1000));
+    expect(byId.int_retain_open?.body).toBe("x".repeat(1000));
+    expect(byId.int_retain_classic?.body).toBe("x".repeat(1000));
+  });
+});

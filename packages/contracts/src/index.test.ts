@@ -510,6 +510,25 @@ describe("askCreateSchema", () => {
     expect(issues({ ...base, title: "\u200b" }).length).toBeGreaterThan(0);
   });
 
+  it("cleans the prompt, option details, captions and body of bidi and zero-width text (M3)", () => {
+    const parsed = askCreateSchema.parse({
+      title: "Merge?",
+      prompt: " Keep the\u202e branch\u200b?\r\nIt is \u2066safe\u2069. ",
+      options: [{ label: "A", detail: "keeps\u202e the branch\u200d\nfor now" }, { label: "B" }],
+      attachments: [{ uploadId: "upl_AAAAAAAAAAAAAAAA", caption: "Before\u202e\u200b shot" }],
+      body: "Text \u202ereversed\u202c and a family 👩\u200d👩\u200d👧 and `co\u2066de\u2069`",
+    });
+    expect(parsed.prompt).toBe("Keep the branch?\nIt is safe.");
+    expect(parsed.options?.[0]?.detail).toBe("keeps the branch for now");
+    expect(parsed.attachments?.[0]?.caption).toBe("Before shot");
+    expect(parsed.body).toBe("Text reversed and a family 👩\u200d👩\u200d👧 and `code`");
+    expect(askCreateSchema.safeParse({ title: "T", prompt: "\u200b\u202e" }).success).toBe(false);
+    // Classic prompts are untouched (their idempotency hashes don't change).
+    expect(
+      interactionCreateSchema.parse({ title: "T", prompt: "a\u202eb", kind: "reply" }).prompt,
+    ).toBe("a\u202eb");
+  });
+
   it("bounds body, links, context, replaces and expiry", () => {
     expect(issues({ ...base, body: "x".repeat(8_001) }).length).toBeGreaterThan(0);
     expect(issues({ ...base, body: "気".repeat(5_500) })).toEqual([

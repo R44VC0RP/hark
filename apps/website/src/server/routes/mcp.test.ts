@@ -1209,6 +1209,125 @@ describe("MCP asks and the ask.closed event", () => {
     await bounded.client.close();
   });
 
+  it("keeps a full stream pool fair to every account (security review M1)", async () => {
+    const held: Array<() => void> = [];
+    const evicted: string[] = [];
+    onTestFinished(() => {
+      for (const release of held) release();
+    });
+    const max = asksLib.ASK_QUOTAS.streamsPerServer;
+    const serverCount = () => asksLib.countAskStreams({ tokenId: "-", userId: "-" }).server;
+    const fill = (count: number, userId: string, evictable = true) => {
+      for (let i = 0; i < count; i += 1) {
+        const id = `${userId}-${i}`;
+        const unregister = asksLib.registerAskStream(
+          () => undefined,
+          { tokenId: `tok_${userId}`, userId },
+          evictable
+            ? () => {
+                evicted.push(id);
+                unregister();
+              }
+            : undefined,
+        );
+        held.push(unregister);
+      }
+    };
+
+    // One flooding account fills the pool: a newcomer ends the flood's oldest stream.
+    fill(max - serverCount(), "user_flood");
+    const admitted = await openStream(EVENTS, { arguments: {}, cursor: null });
+    await until(() => admitted.messages.length > 0);
+    expect(admitted.messages[0]?.method).toBe("notifications/events/active");
+    expect(evicted).toEqual(["user_flood-0"]);
+    await admitted.client.close();
+    await until(() => serverCount() === max - 1);
+    for (const release of held.splice(0)) release();
+
+    // Nothing to evict: refused, and told what to do instead.
+    fill(max, "user_static", false);
+    const full = await connect(EVENTS);
+    const refused = full.request(
+      { method: "events/stream", params: { name: "ask.closed", arguments: {} } },
+      z.looseObject({}),
+    );
+    await expect(refused).rejects.toMatchObject({ code: -32025, data: { scope: "server" } });
+    await expect(refused).rejects.toThrow(/asks_wait/);
+    await full.close();
+    for (const release of held.splice(0)) release();
+
+    // An evicted watch ends for good, with the fallback in its message.
+    const victim = await openStream(EVENTS, { arguments: {}, cursor: null });
+    await until(() => victim.messages.length > 0);
+    fill(3, "user_a");
+    expect(asksLib.evictForFairness({ tokenId: "tok_newcomer", userId: "user_newcomer" })).toBe(
+      true,
+    );
+    await until(() => victim.messages.some((m) => m.method === "notifications/events/terminated"));
+    const terminated = victim.messages.find((m) => m.method === "notifications/events/terminated");
+    expect(terminated?.params.error).toMatchObject({
+      code: -32025,
+      data: { reason: "streams_full" },
+    });
+    expect(String((terminated?.params.error as { message?: string })?.message)).toMatch(
+      /asks_wait/,
+    );
+    expect(await victim.result).toMatchObject({ resultType: "complete" });
+    expect(evicted).toEqual(["user_flood-0"]);
+    await victim.client.close();
+    // An account holding no more than the newcomer's is never evicted for it.
+    expect(asksLib.evictForFairness({ tokenId: "tok_a", userId: "user_a" })).toBe(false);
+  });
+
+  it("ends a watch in its post-close grace period before anyone else's stream when the pool is full", async () => {
+    const linger = mcp.SESSION_WATCH_LINGER.ms;
+    mcp.SESSION_WATCH_LINGER.ms = 60_000;
+    const held: Array<() => void> = [];
+    const evicted: string[] = [];
+    onTestFinished(() => {
+      mcp.SESSION_WATCH_LINGER.ms = linger;
+      for (const release of held) release();
+    });
+    const sessionId = "ses_poolGrace0001";
+    const client = await connect(EVENTS);
+    const created = json(
+      await client.callTool({
+        name: "asks_create",
+        arguments: { title: "Grace?", prompt: "P", kind: "yes_no" },
+        _meta: { "ai.opencode/sessionID": sessionId },
+      }),
+    ) as { ask: { id: string } };
+    const idle = await openStream(EVENTS, { arguments: { sessionId }, cursor: null });
+    await until(() => idle.messages.length > 0);
+    await closeAsk(created.ask.id);
+    await until(() => idle.messages.some((m) => m.params.eventId === `${created.ask.id}.closed`));
+    const max = asksLib.ASK_QUOTAS.streamsPerServer;
+    const room = max - asksLib.countAskStreams({ tokenId: "-", userId: "-" }).server;
+    for (let i = 0; i < room; i += 1) {
+      const id = `flood-${i}`;
+      const unregister = asksLib.registerAskStream(
+        () => undefined,
+        { tokenId: "tok_flood", userId: "user_flood" },
+        () => {
+          evicted.push(id);
+          unregister();
+        },
+      );
+      held.push(unregister);
+    }
+    const next = await openStream(EVENTS, {
+      arguments: { sessionId: "ses_poolGrace0002" },
+      cursor: null,
+    });
+    await until(() => next.messages.length > 0);
+    expect(next.messages[0]?.method).toBe("notifications/events/active");
+    await until(() => idle.messages.some((m) => m.method === "notifications/events/terminated"));
+    expect(evicted).toEqual([]);
+    await idle.client.close();
+    await next.client.close();
+    await client.close();
+  });
+
   it("rejects bad subscriptions with the events error codes", async () => {
     const client = await connect(EVENTS);
     const stream = (params: Record<string, unknown>) =>

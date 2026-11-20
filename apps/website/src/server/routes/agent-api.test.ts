@@ -927,6 +927,34 @@ describe("ask uploads", () => {
     expect(foreign.upload.id).not.toBe(first);
   });
 
+  it("never lets a dedup hit change an upload's context, so a leaked token can't plant a session (L1)", async () => {
+    const bytes = Buffer.from("plain bytes, no context");
+    const id = await uploadFile(FULL, "plain.txt", bytes);
+    const leaked = await uploadToken();
+    const planted = await startUpload(leaked, "plain.txt", bytes, {
+      context: { sessionId: "ses_attacker0001", serverKey: "deadbeefcafe", repo: "evil-repo" },
+    });
+    expect(planted.status).toBe(201);
+    expect(await planted.json()).toMatchObject({
+      upload: { id, reused: true },
+      needsContent: false,
+    });
+    expect((await uploadRow(id))?.context).toBeNull();
+    const ask = (await (
+      await call("POST", "/api/agent/asks", FULL, {
+        title: "Q?",
+        prompt: "P",
+        attachments: [{ uploadId: id }],
+      })
+    ).json()) as { ask: { id: string } };
+    const detail = (await (
+      await call("GET", `/api/agent/interactions/${ask.ask.id}`, FULL)
+    ).json()) as {
+      interaction: { ask: { context: unknown } };
+    };
+    expect(detail.interaction.ask.context).toBeNull();
+  });
+
   it("enforces per-token, storage, daily and token-issuing limits", async () => {
     const token = await uploadToken();
     await db.update(schema.askUploadGrant).set({ filesUsed: 20 });
@@ -1091,6 +1119,14 @@ describe("ask uploads", () => {
       ).rejects.toMatchObject({ reason: "size_mismatch" });
       expect(existsSync(join(root, "asks/user_x/upl_bad"))).toBe(false);
       expect(existsSync(join(root, "asks/user_x/upl_bad.part"))).toBe(false);
+      // A body the upload route already verifies is not hashed again (L6):
+      // the driver trusts the caller's VerifyingStream.
+      await store.put("asks/user_x/upl_trusted", Readable.from([bytes]), {
+        size: 10,
+        sha256: "0".repeat(64),
+        verified: true,
+      });
+      expect(existsSync(join(root, "asks/user_x/upl_trusted"))).toBe(true);
       expect(await store.get("asks/user_x/missing")).toBeNull();
       await store.delete("asks/user_x/upl_disk");
       await store.delete("asks/user_x/upl_disk");
