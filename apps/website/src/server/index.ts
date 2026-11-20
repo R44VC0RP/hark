@@ -14,6 +14,7 @@ import {
   ASK_UPLOAD_SWEEP_MS,
   closeAskStreams,
   sweepAskUploads,
+  sweepClosedAskDetails,
   sweepExpiredInteractions,
   UPLOAD_PACE,
 } from "./lib/asks";
@@ -86,6 +87,11 @@ function sweepUploads(): void {
   sweepAskUploads().catch((error: unknown) => {
     console.error("Failed to sweep ask uploads", error);
   });
+  try {
+    sweepClosedAskDetails();
+  } catch (error) {
+    console.error("Failed to sweep closed asks", error);
+  }
 }
 sweepAsks();
 sweepUploads();

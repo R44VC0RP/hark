@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, mkdirSync } from "node:fs";
 import { mkdir, rename, rm, stat } from "node:fs/promises";
+import { Agent as HttpAgent } from "node:http";
+import { Agent as HttpsAgent } from "node:https";
 import { dirname, resolve, sep } from "node:path";
 import { PassThrough, type Readable, Transform, type TransformCallback } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -18,8 +20,16 @@ import { env } from "../env";
  * (`asks/<userId>/<uploadId>`), never taken from a request.
  */
 export interface BlobStore {
-  /** Streams exactly info.size bytes; S3 verifies info.sha256 (ChecksumSHA256). Rejects on any mismatch. */
-  put(key: string, body: Readable, info: { size: number; sha256: string }): Promise<void>;
+  /**
+   * Streams exactly info.size bytes; S3 verifies info.sha256 (ChecksumSHA256). Rejects on any mismatch.
+   * `verified`: the body is already a VerifyingStream for this size and hash
+   * (the upload route's), so the driver doesn't hash it again (security review L6).
+   */
+  put(
+    key: string,
+    body: Readable,
+    info: { size: number; sha256: string; verified?: boolean },
+  ): Promise<void>;
   /** null when missing. range is inclusive and already validated against size. */
   get(
     key: string,
@@ -124,7 +134,9 @@ export function createDiskBlobStore(root: string): BlobStore {
       const part = `${path}.part`;
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
       try {
-        await pipeline(body, new VerifyingStream(info), createWriteStream(part, { mode: 0o600 }));
+        const write = createWriteStream(part, { mode: 0o600 });
+        if (info.verified) await pipeline(body, write);
+        else await pipeline(body, new VerifyingStream(info), write);
         await rename(part, path);
       } catch (error) {
         await rm(part, { force: true });
@@ -177,6 +189,33 @@ function isAccessDenied(error: unknown): boolean {
   );
 }
 
+/**
+ * The S3 client's keep-alive pool and timeouts (security review H1). The
+ * SDK's default pool is 50 sockets with no timeout, so a few slow readers
+ * could hold every socket and everyone else's reads would queue forever.
+ * 128 sockets leave room beyond the 64 server-wide download slots
+ * (DOWNLOAD_LIMITS) for deletes. Three bounds (@smithy/node-http-handler):
+ * - socketIdleMs: a socket that sends or receives nothing for 45 s fails, in
+ *   both directions. Longer than UPLOAD_PACE.idleMs and DOWNLOAD_PACE.idleMs
+ *   (30 s, checked every 5 s), so a stalled phone or agent is cut by its own
+ *   pace check first and answered 408, not as a storage failure; a slow but
+ *   moving transfer reads or writes every few seconds and never trips it.
+ * - headersTimeoutMs: waiting for S3's response headers (a read or a delete)
+ *   fails after 30 s. The SDK's requestTimeout only warns unless
+ *   throwOnRequestTimeout is set.
+ * - putTimeoutMs: a PUT's headers come only after its whole body, so it gets
+ *   the slowest allowed upload instead (UPLOAD_PACE.deadlineMs, 15 minutes,
+ *   plus a minute; checked in lib/asks.ts).
+ * Read when a store is created; mutable for tests only.
+ */
+export const S3_HTTP = {
+  maxSockets: 128,
+  connectionTimeoutMs: 5_000,
+  socketIdleMs: 45_000,
+  headersTimeoutMs: 30_000,
+  putTimeoutMs: 16 * 60_000,
+};
+
 /** The one S3Client method the driver uses; tests pass a fake. */
 export interface S3Sender {
   send: S3Client["send"];
@@ -192,8 +231,17 @@ export function createS3BlobStore(options: S3BlobStoreOptions, sender?: S3Sender
       // One plain PUT carrying the client's own SHA-256; no aws-chunked trailer.
       requestChecksumCalculation: "WHEN_REQUIRED",
       responseChecksumValidation: "WHEN_REQUIRED",
+      requestHandler: {
+        connectionTimeout: S3_HTTP.connectionTimeoutMs,
+        socketTimeout: S3_HTTP.socketIdleMs,
+        requestTimeout: S3_HTTP.headersTimeoutMs,
+        throwOnRequestTimeout: true,
+        httpAgent: new HttpAgent({ keepAlive: true, maxSockets: S3_HTTP.maxSockets }),
+        httpsAgent: new HttpsAgent({ keepAlive: true, maxSockets: S3_HTTP.maxSockets }),
+      },
       ...(options.endpoint ? { endpoint: options.endpoint, forcePathStyle: true } : {}),
     });
+  const putTimeoutMs = S3_HTTP.putTimeoutMs;
   const remove = async (key: string) => {
     assertKey(key);
     await client.send(new DeleteObjectCommand({ Bucket: options.bucket, Key: key }));
@@ -201,7 +249,14 @@ export function createS3BlobStore(options: S3BlobStoreOptions, sender?: S3Sender
   return {
     async put(key, body, info) {
       assertKey(key);
-      const verified = new VerifyingStream(info);
+      // The upload route's own VerifyingStream already checks; otherwise check here.
+      let verified: Readable = body;
+      if (!info.verified) {
+        const checking = new VerifyingStream(info);
+        body.once("error", (error) => checking.destroy(error));
+        body.pipe(checking);
+        verified = checking;
+      }
       // The SDK pipes the body without propagating its errors, so a size or
       // checksum failure would leave the request waiting: abort it instead.
       const abort = new AbortController();
@@ -210,8 +265,6 @@ export function createS3BlobStore(options: S3BlobStoreOptions, sender?: S3Sender
         streamError = error;
         abort.abort();
       });
-      body.once("error", (error) => verified.destroy(error));
-      body.pipe(verified);
       try {
         // S3 also checks ContentLength and ChecksumSHA256 itself.
         await client.send(
@@ -223,7 +276,8 @@ export function createS3BlobStore(options: S3BlobStoreOptions, sender?: S3Sender
             ContentType: "application/octet-stream",
             ChecksumSHA256: Buffer.from(info.sha256, "hex").toString("base64"),
           }),
-          { abortSignal: abort.signal },
+          // S3 answers only after the whole body: as long as the slowest allowed upload.
+          { abortSignal: abort.signal, requestTimeout: putTimeoutMs },
         );
       } catch (error) {
         throw streamError ?? error;

@@ -840,7 +840,7 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
       status: 201,
       response: ref("AskCreated"),
       description:
-        "Returns at once. The answer arrives as the MCP event `ask.closed` (arguments `{ askId }`), or read it with `GET /asks/{id}` or `GET /asks/{id}/wait`. Attach files by uploading them first (`POST /asks/upload-token`, then `harkctl ask upload`) and passing the upload ids. `replaces` withdraws an earlier pending ask and links the two (409 `ask_answered` if the earlier one was answered). Defaults: priority `soon`, expiry 1 day (at most 7).",
+        "Returns at once. The answer arrives as the MCP event `ask.closed` (arguments `{ askId }`), or read it with `GET /asks/{id}` or `GET /asks/{id}/wait`. Attach files by uploading them first (`POST /asks/upload-token`, then `harkctl ask upload`) and passing the upload ids (any ready upload of this account younger than 7 days, from any of its tokens: upload with harkctl logged in, ask through MCP). `replaces` withdraws an earlier pending ask and links the two (409 `ask_answered` if the earlier one was answered). Defaults: priority `soon`, expiry 1 day (at most 7).",
     },
   },
   "/asks/upload-token": {

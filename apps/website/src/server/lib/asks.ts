@@ -32,7 +32,7 @@ import {
   device,
   interaction,
 } from "../db/schema";
-import { blobStore } from "./blob-store";
+import { blobStore, S3_HTTP } from "./blob-store";
 import { buildInteractionClosedPushMessages, sendPushMessages } from "./push";
 
 export type InteractionRow = typeof interaction.$inferSelect;
@@ -64,13 +64,26 @@ export const ASK_QUOTAS = {
   /**
    * Open ask.closed event streams. Each holds a stateless MCP server and its
    * SSE response for up to an hour: about 190 KB of heap and 420 KB of RSS
-   * measured per stream (code review P2-4; 153 KB of heap for the server
-   * object alone). 400 streams cost about 165 MB of RSS, inside the share a
-   * 2 GiB t4g.small can give them next to Hark's own ~200-300 MB, the
-   * other containers and the OS. Four accounts are needed to fill it.
+   * measured per stream (code review P2-4), so 400 cost about 165 MB of RSS
+   * on the 2 GiB host. A person needs one watch per OpenCode session with
+   * open asks (watches end 5 minutes after the session's last ask closed),
+   * so 16 per account covers a busy day and 12 per grant a busy machine. 25
+   * accounts are needed to fill the pool, and a full pool still admits every
+   * account holding fewer streams than the biggest holder: it ends a watch
+   * in its post-close grace period first, else that holder's oldest stream
+   * (security review M1).
    */
-  streamsPerGrant: 50,
-  streamsPerAccount: 100,
+  /**
+   * Asks a day that reached no device (security review M2). A delivered ask
+   * counts against the monthly notification allowance; one no phone accepted
+   * never does, so without this an account with no (or a fake) device could
+   * store about 20 KB asks at the per-minute rate limit forever. 50 a day is
+   * plenty while a phone is being set up and bounds that to about 1 MB a day,
+   * shrunk to the small columns 30 days after they close.
+   */
+  undeliveredAsksPerDay: 50,
+  streamsPerGrant: 12,
+  streamsPerAccount: 16,
   streamsPerServer: 400,
 } as const;
 
@@ -99,6 +112,43 @@ export const UPLOAD_PACE: UploadPace = {
 };
 
 /** How long things are kept (SPEC 2.4). */
+/**
+ * Attachment downloads (security review H1). The real reader is the Hark app:
+ * a strip of up to 10 image thumbnails at once, then a video or PDF, with
+ * retries and Range resumes. So: 12 at once per account (10 thumbnails and a
+ * file), 24 per client IP (two accounts behind one carrier NAT), 64 per
+ * server; the S3 client's pool holds 128 sockets, so downloads can never take
+ * all of it (S3_HTTP in blob-store.ts) and no account can hold more than 12. A download is cut when the
+ * phone takes nothing for 30 s, averages under 32 KiB/s (about 0.26 Mbit/s)
+ * after its first minute, or runs past 30 minutes: a 50 MiB video still
+ * finishes at that rate, in 27 minutes. Each account may download 8 GiB a day
+ * (four times its stored quota), counted by bytes actually sent.
+ */
+export const DOWNLOAD_LIMITS = {
+  concurrentPerAccount: 12,
+  concurrentPerClientIp: 24,
+  concurrentPerServer: 64,
+  dailyEgressBytes: 8 * 1024 ** 3,
+  retryAfterSeconds: 5,
+} as const;
+
+// A PUT to S3 must be allowed to last as long as the slowest allowed upload,
+// and a quiet S3 socket must outlast the pace checks (see S3_HTTP).
+if (
+  S3_HTTP.putTimeoutMs <= UPLOAD_PACE.deadlineMs ||
+  S3_HTTP.socketIdleMs <= UPLOAD_PACE.idleMs + UPLOAD_PACE.checkEveryMs
+) {
+  throw new Error("S3 timeouts must outlast the upload pace rules");
+}
+
+export const DOWNLOAD_PACE: UploadPace = {
+  idleMs: 30_000,
+  minBytesPerSecond: 32 * 1024,
+  graceMs: 60_000,
+  deadlineMs: 30 * MINUTE,
+  checkEveryMs: 5_000,
+};
+
 export const ASK_RETENTION = {
   /** Uploads whose bytes never arrived. */
   pendingUploadMs: HOUR,
@@ -118,6 +168,8 @@ export const ASK_RETENTION = {
   stuckUploadMs: 2 * HOUR,
   /** Deleted, unattached upload rows stay this long so the daily quota counts failed attempts. */
   deletedRowMs: 2 * DAY,
+  /** Closed asks keep body, options, links and context this long after they expired (like their files). */
+  closedAskDetailsMs: 30 * DAY,
 } as const;
 
 /**
@@ -392,7 +444,8 @@ export function onAskClosed(listener: (event: AskClosed) => void): () => void {
 /**
  * Called by every path that moves a token-created interaction out of pending
  * (the winner of the conditional update only): emits ask.closed in process
- * and, for asks, clears the notification from the owner's devices.
+ * and, for asks a device received, clears the notification from the owner's
+ * devices (rate-limited per account).
  */
 export function afterInteractionClosed(row: InteractionRow): void {
   if (!row.requesterTokenId || row.status === "pending") return;
@@ -404,11 +457,39 @@ export function afterInteractionClosed(row: InteractionRow): void {
       console.error("ask.closed listener failed", error);
     }
   }
-  if (row.format === "ask") {
+  if (row.format === "ask" && row.acceptedCount > 0 && closePushAllowed(row.userId)) {
     void pushInteractionClosed(row.userId, row.id).catch((error: unknown) => {
       console.error("Failed to push interaction.closed", error);
     });
   }
+}
+
+/** Silent close pushes per account per minute; beyond that the Inbox refresh clears rows. */
+export const CLOSE_PUSHES_PER_MINUTE = 30;
+const closePushes = new Map<string, { windowStart: number; count: number }>();
+
+/**
+ * At most CLOSE_PUSHES_PER_MINUTE silent pushes a minute per account
+ * (security review L3): a looping agent creating and withdrawing asks would
+ * otherwise send one background push per close, and iOS throttles those per
+ * app, dropping the clears that matter.
+ */
+function closePushAllowed(userId: string, now = Date.now()): boolean {
+  let entry = closePushes.get(userId);
+  if (!entry || now - entry.windowStart >= MINUTE) {
+    if (closePushes.size >= 10_000) {
+      for (const [key, value] of closePushes)
+        if (now - value.windowStart >= MINUTE) closePushes.delete(key);
+    }
+    entry = { windowStart: now, count: 0 };
+    closePushes.set(userId, entry);
+  }
+  if (entry.count >= CLOSE_PUSHES_PER_MINUTE) {
+    reportLimit("Pushes: an account passed the close-push rate; skipping silent clears");
+    return false;
+  }
+  entry.count += 1;
+  return true;
 }
 
 /** Best effort: iOS may delay or drop background pushes; the Inbox refresh covers that. */
@@ -706,6 +787,9 @@ export function grantIsActive(tokenId: string): boolean {
 interface AskStream {
   close: () => void;
   owner?: { tokenId: string; userId: string };
+  openedAt: number;
+  /** Ends the stream to free its slot for another account (fair eviction). */
+  evict?: () => void;
 }
 
 const streams = new Set<AskStream>();
@@ -717,12 +801,51 @@ const streams = new Set<AskStream>();
 export function registerAskStream(
   close: () => void,
   owner?: { tokenId: string; userId: string },
+  evict?: () => void,
 ): () => void {
-  const entry: AskStream = { close, ...(owner ? { owner } : {}) };
+  const entry: AskStream = {
+    close,
+    openedAt: Date.now(),
+    ...(owner ? { owner } : {}),
+    ...(evict ? { evict } : {}),
+  };
   streams.add(entry);
   return () => {
     streams.delete(entry);
   };
+}
+
+/**
+ * The server-wide pool is full and `owner` wants a stream: end the oldest
+ * evictable stream of the account holding the most streams, if it holds more
+ * than `owner`'s account does (so a few accounts can never keep everyone
+ * else out). True when a slot was freed.
+ */
+export function evictForFairness(owner: { tokenId: string; userId: string }): boolean {
+  const byAccount = new Map<string, AskStream[]>();
+  for (const stream of streams) {
+    if (!stream.owner) continue;
+    const list = byAccount.get(stream.owner.userId) ?? [];
+    list.push(stream);
+    byAccount.set(stream.owner.userId, list);
+  }
+  const own = byAccount.get(owner.userId)?.length ?? 0;
+  let victim: AskStream | undefined;
+  let most = own;
+  for (const list of byAccount.values()) {
+    const evictable = list.filter((stream) => stream.evict).sort((a, b) => a.openedAt - b.openedAt);
+    if (list.length > most && evictable[0]) {
+      most = list.length;
+      victim = evictable[0];
+    }
+  }
+  if (!victim?.evict) return false;
+  reportLimit(
+    "Event streams: the server-wide pool is full; ended the oldest watch of the biggest holder",
+  );
+  streams.delete(victim);
+  victim.evict();
+  return true;
 }
 
 /** Open streams of one grant, of its account and of the whole server. */
@@ -944,18 +1067,10 @@ export function createUpload(
       .orderBy(desc(askUpload.createdAt))
       .limit(1)
       .get();
-    if (reusable) {
-      if (!reusable.context && input.context) {
-        const updated = tx
-          .update(askUpload)
-          .set({ context: input.context })
-          .where(eq(askUpload.id, reusable.id))
-          .returning()
-          .get();
-        return { kind: "reused", upload: updated ?? reusable };
-      }
-      return { kind: "reused", upload: reusable };
-    }
+    // A reuse never changes the stored row: its context comes only from the
+    // request that created it, so a leaked upload token can't plant a session
+    // (and an Open in OpenCode target) on the agent's own upload (security review L1).
+    if (reusable) return { kind: "reused", upload: reusable };
 
     const stored = tx
       .select({ bytes: sql<number>`coalesce(sum(${askUpload.size}), 0)` })
@@ -973,10 +1088,15 @@ export function createUpload(
     // Every attempt in the last day counts, failed ones too: deleted rows are
     // kept for ASK_RETENTION.deletedRowMs.
     const since = new Date(now.getTime() - DAY);
+    // A row still pending or uploading counts its declared size; a finished one
+    // its size; a failed or abandoned one only the bytes that arrived, so a
+    // leaked token's declared-but-never-sent files stop counting once they
+    // fail or are swept (security review L2).
+    const live = sql`${askUpload.status} in ('ready', 'pending', 'uploading')`;
     const daily = tx
       .select({
-        bytes: sql<number>`coalesce(sum(${askUpload.size}), 0)`,
-        files: count(),
+        bytes: sql<number>`coalesce(sum(case when ${live} then ${askUpload.size} else coalesce(${askUpload.receivedBytes}, 0) end), 0)`,
+        files: sql<number>`coalesce(sum(case when ${live} or coalesce(${askUpload.receivedBytes}, 0) > 0 then 1 else 0 end), 0)`,
         oldest: sql<number | null>`min(${askUpload.createdAt})`,
       })
       .from(askUpload)
@@ -1105,10 +1225,6 @@ export function classifyUpload(input: {
   return { kind: "file", contentType: "application/octet-stream" };
 }
 
-const accountUploads = new Map<string, number>();
-const clientUploads = new Map<string, number>();
-let serverUploads = 0;
-
 export type UploadSlot =
   | { ok: true; release: () => void }
   | { ok: false; scope: "account" | "client" | "server" };
@@ -1119,32 +1235,112 @@ function bump(map: Map<string, number>, key: string, delta: number): void {
   else map.delete(key);
 }
 
-/**
- * Holds an in-flight content slot: at most 3 per account, 3 per client IP
- * (when the edge supplies a trusted one) and 8 per server.
- */
-export function acquireUploadSlot(userId: string, clientIp: string | null): UploadSlot {
-  if (serverUploads >= ASK_QUOTAS.concurrentPerServer) return { ok: false, scope: "server" };
-  if ((accountUploads.get(userId) ?? 0) >= ASK_QUOTAS.concurrentPerAccount) {
-    return { ok: false, scope: "account" };
-  }
-  if (clientIp && (clientUploads.get(clientIp) ?? 0) >= ASK_QUOTAS.concurrentPerClientIp) {
-    return { ok: false, scope: "client" };
-  }
-  serverUploads += 1;
-  bump(accountUploads, userId, 1);
-  if (clientIp) bump(clientUploads, clientIp, 1);
-  let released = false;
-  return {
-    ok: true,
-    release: () => {
-      if (released) return;
-      released = true;
-      serverUploads -= 1;
-      bump(accountUploads, userId, -1);
-      if (clientIp) bump(clientUploads, clientIp, -1);
-    },
+/** In-flight request slots: per account, per client IP (when the edge supplies a trusted one) and per server. */
+function slotPool(
+  name: string,
+  limits: {
+    concurrentPerAccount: number;
+    concurrentPerClientIp: number;
+    concurrentPerServer: number;
+  },
+) {
+  const byAccount = new Map<string, number>();
+  const byClient = new Map<string, number>();
+  let total = 0;
+  return (userId: string, clientIp: string | null): UploadSlot => {
+    if (total >= limits.concurrentPerServer) {
+      reportLimit(`${name} slots: the server-wide limit (${limits.concurrentPerServer}) is full`);
+      return { ok: false, scope: "server" };
+    }
+    if ((byAccount.get(userId) ?? 0) >= limits.concurrentPerAccount) {
+      return { ok: false, scope: "account" };
+    }
+    if (clientIp && (byClient.get(clientIp) ?? 0) >= limits.concurrentPerClientIp) {
+      return { ok: false, scope: "client" };
+    }
+    total += 1;
+    bump(byAccount, userId, 1);
+    if (clientIp) bump(byClient, clientIp, 1);
+    let released = false;
+    return {
+      ok: true,
+      release: () => {
+        if (released) return;
+        released = true;
+        total -= 1;
+        bump(byAccount, userId, -1);
+        if (clientIp) bump(byClient, clientIp, -1);
+      },
+    };
   };
+}
+
+/** Holds an in-flight content upload slot: at most 3 per account, 3 per client IP and 8 per server. */
+export const acquireUploadSlot = slotPool("Upload", ASK_QUOTAS);
+
+/** Holds an attachment download slot (DOWNLOAD_LIMITS). */
+export const acquireDownloadSlot = slotPool("Download", DOWNLOAD_LIMITS);
+
+const LIMIT_LOG_MS = 60_000;
+const limitReports = new Map<string, { at: number; missed: number }>();
+
+/**
+ * One log line a minute per kind of limit hit (a shared pool full, an egress
+ * budget used up), with how many more happened in between: the signal to
+ * watch before and after attachments go on.
+ */
+export function reportLimit(message: string): void {
+  const now = Date.now();
+  const last = limitReports.get(message);
+  if (last && now - last.at < LIMIT_LOG_MS) {
+    last.missed += 1;
+    return;
+  }
+  const more = last?.missed ? ` (+${last.missed} more in the last minute)` : "";
+  console.warn(`[limits] ${message}${more}`);
+  limitReports.set(message, { at: now, missed: 0 });
+}
+
+const egress = new Map<string, { windowStart: number; bytes: number }>();
+
+function egressWindow(userId: string, now: number): { windowStart: number; bytes: number } {
+  let entry = egress.get(userId);
+  if (!entry || now - entry.windowStart >= DAY) {
+    if (egress.size >= 10_000) {
+      for (const [key, value] of egress) if (now - value.windowStart >= DAY) egress.delete(key);
+    }
+    entry = { windowStart: now, bytes: 0 };
+    egress.set(userId, entry);
+  }
+  return entry;
+}
+
+/**
+ * Whether the account may start another attachment download: at most
+ * DOWNLOAD_LIMITS.dailyEgressBytes in its current 24-hour window (it opens
+ * with the first byte sent). Counted in memory: a restart forgives the day.
+ */
+export function egressAllowance(
+  userId: string,
+  now = Date.now(),
+): { ok: true } | { ok: false; retryAfterSeconds: number } {
+  const entry = egressWindow(userId, now);
+  if (entry.bytes < DOWNLOAD_LIMITS.dailyEgressBytes) return { ok: true };
+  reportLimit("Downloads: an account used its daily egress budget");
+  return {
+    ok: false,
+    retryAfterSeconds: Math.max(1, Math.ceil((entry.windowStart + DAY - now) / 1000)),
+  };
+}
+
+/** Bytes actually sent to an account's device (ranged responses count what was sent). */
+export function recordEgress(userId: string, bytes: number, now = Date.now()): void {
+  egressWindow(userId, now).bytes += bytes;
+}
+
+/** Tests: forget every account's egress. */
+export function resetEgressForTests(): void {
+  egress.clear();
 }
 
 /**
@@ -1163,10 +1359,16 @@ export function claimUpload(uploadId: string): AskUploadRow | null {
   );
 }
 
-/** Gives a failed claim back (uploading → pending), after its object was deleted. */
-export function releaseUploadClaim(uploadId: string): void {
+/**
+ * Gives a failed claim back (uploading → pending), after its object was
+ * deleted, and records the bytes that arrived (they count toward the day).
+ */
+export function releaseUploadClaim(uploadId: string, receivedBytes = 0): void {
   db.update(askUpload)
-    .set({ status: "pending" })
+    .set({
+      status: "pending",
+      receivedBytes: sql`coalesce(${askUpload.receivedBytes}, 0) + ${receivedBytes}`,
+    })
     .where(and(eq(askUpload.id, uploadId), eq(askUpload.status, "uploading")))
     .run();
 }
@@ -1184,6 +1386,7 @@ export function markUploadReady(
         readyAt: new Date(),
         kind: classification.kind,
         contentType: classification.contentType,
+        receivedBytes: askUpload.size,
       })
       .where(and(eq(askUpload.id, uploadId), eq(askUpload.status, "uploading")))
       .returning()
@@ -1215,7 +1418,11 @@ export class UploadPaceMonitor extends Transform {
   #bytes = 0;
   readonly #timer: NodeJS.Timeout;
 
-  constructor(readonly pace: UploadPace = UPLOAD_PACE) {
+  constructor(
+    readonly pace: UploadPace = UPLOAD_PACE,
+    /** Sees every chunk's size as it passes (the download egress meter). */
+    private readonly onBytes?: (bytes: number) => void,
+  ) {
     super();
     this.#timer = setInterval(() => this.#check(), pace.checkEveryMs);
     this.#timer.unref();
@@ -1246,6 +1453,7 @@ export class UploadPaceMonitor extends Transform {
   override _transform(chunk: Buffer, _encoding: BufferEncoding, done: TransformCallback): void {
     this.#bytes += chunk.length;
     this.#lastByteAt = Date.now();
+    this.onBytes?.(chunk.length);
     done(null, chunk);
   }
 }
@@ -1386,5 +1594,82 @@ export async function sweepAskUploads(now = new Date()): Promise<UploadSweepResu
     retired: retired.length,
     pruned,
     grants,
+  };
+}
+
+const CLOSED_STATUSES = [
+  "approved",
+  "denied",
+  "yes",
+  "no",
+  "replied",
+  "canceled",
+  "expired",
+  "answered",
+  "more_context",
+  "dismissed",
+];
+
+/**
+ * Retention for closed asks (security review M2): 30 days after an ask
+ * expired (so at least 30 days after it closed, and its attachments are gone),
+ * the bulky columns go: body, options, links and context. Title, prompt,
+ * choices and the answer stay for History and the agent. Up to 500 a run.
+ */
+export function sweepClosedAskDetails(now = new Date()): number {
+  const before = new Date(now.getTime() - ASK_RETENTION.closedAskDetailsMs);
+  return db
+    .update(interaction)
+    .set({ body: null, options: null, links: null, context: null })
+    .where(
+      inArray(
+        interaction.id,
+        db
+          .select({ id: interaction.id })
+          .from(interaction)
+          .where(
+            and(
+              inArray(interaction.status, CLOSED_STATUSES),
+              lte(interaction.expiresAt, before),
+              eq(interaction.format, "ask"),
+              or(
+                isNotNull(interaction.body),
+                isNotNull(interaction.options),
+                isNotNull(interaction.links),
+                isNotNull(interaction.context),
+              ),
+            ),
+          )
+          .limit(SWEEP_BATCH),
+      ),
+    )
+    .run().changes;
+}
+
+/**
+ * Asks of this account in the last day that no device accepted, and when the
+ * oldest of them leaves that window (M2). Run inside the create transaction.
+ */
+export function undeliveredAsks(
+  tx: Pick<typeof db, "select">,
+  userId: string,
+  now: Date,
+): { count: number; retryAfterSeconds: number } {
+  const row = tx
+    .select({ count: count(), oldest: sql<number | null>`min(${interaction.createdAt})` })
+    .from(interaction)
+    .where(
+      and(
+        eq(interaction.userId, userId),
+        gte(interaction.createdAt, new Date(now.getTime() - DAY)),
+        eq(interaction.format, "ask"),
+        eq(interaction.acceptedCount, 0),
+      ),
+    )
+    .get();
+  const oldest = row?.oldest ?? now.getTime();
+  return {
+    count: row?.count ?? 0,
+    retryAfterSeconds: Math.max(1, Math.ceil((oldest + DAY - now.getTime()) / 1000)),
   };
 }

@@ -32,6 +32,7 @@ import {
   askEventsAfter,
   askForToken,
   askStreamLimitHit,
+  evictForFairness,
   formatAskCursor,
   grantIsActive,
   type InteractionRow,
@@ -39,6 +40,7 @@ import {
   onAskClosed,
   parseAskCursor,
   registerAskStream,
+  reportLimit,
 } from "../lib/asks";
 import {
   ASK_DEFAULT_TIMEOUT_SECONDS,
@@ -420,6 +422,8 @@ const EVENT_PAGE = 100;
  * close stamped a moment before an earlier-committed one is still delivered.
  */
 const EVENT_LOOKBACK_MS = 5_000;
+const STREAM_EVICTED_REASON =
+  "Watch ended: Hark's event streams are full right now. Don't open another watch for this session: get its answers with asks_wait (up to 10 minutes per call) or asks_get.";
 const STREAM_LIMIT_MESSAGE =
   "Too many open ask.closed watches. Don't open another: keep one watch per session (arguments { sessionId }), or get answers with asks_wait or asks_get.";
 
@@ -552,6 +556,16 @@ async function streamAskEvents(
   const owner = { tokenId: token.id, userId: token.userId };
   // Checked here and registered below in the same synchronous step (no await between).
   let limit = askStreamLimitHit(owner);
+  if (limit === "server") {
+    // A full pool admits a newcomer fairly (security review M1): a watch in its
+    // post-close grace period ends first, else the oldest stream of the
+    // account holding the most, when it holds more than this one's account.
+    reportLimit(`Event streams: the server-wide pool (${ASK_QUOTAS.streamsPerServer}) is full`);
+    const idle = [...lingeringWatches][0];
+    if (idle) idle.yieldSlot();
+    else evictForFairness(owner);
+    limit = askStreamLimitHit(owner);
+  }
   if (limit === "grant" || limit === "account") {
     const scope = limit;
     const idle = [...lingeringWatches].find((watch) =>
@@ -756,13 +770,13 @@ async function streamAskEvents(
       }
       if (reason) await endWatch(reason);
     };
-    const endWatch = async (reason: string) => {
+    const endWatch = async (
+      reason: string,
+      code: number = EVENT_ERRORS.notFound,
+      dataReason = "nothing_to_watch",
+    ) => {
       await send("notifications/events/terminated", {
-        error: {
-          code: EVENT_ERRORS.notFound,
-          message: reason,
-          data: { reason: "nothing_to_watch" },
-        },
+        error: { code, message: reason, data: { reason: dataReason } },
       });
       finish(complete);
     };
@@ -814,9 +828,18 @@ async function streamAskEvents(
       await endResponse();
       finish();
     };
-    const unregister = registerAskStream(() => {
-      endForRestart().catch(() => finish());
-    }, owner);
+    const unregister = registerAskStream(
+      () => {
+        endForRestart().catch(() => finish());
+      },
+      owner,
+      () => {
+        // Evicted to admit another account: end for good, with the fallback.
+        lingeringWatches.delete(lingering);
+        unregister();
+        endWatch(STREAM_EVICTED_REASON, EVENT_ERRORS.resourceExhausted, "streams_full").catch(fail);
+      },
+    );
     const lifetime = setTimeout(() => finish(complete), ASK_STREAM_TIMING.lifetimeMs);
     extra.signal.addEventListener("abort", onAbort, { once: true });
     if (extra.signal.aborted) {

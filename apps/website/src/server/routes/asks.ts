@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { Readable } from "node:stream";
+import { pipeline, Readable } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import {
   ASK_DEFAULT_PRIORITY,
@@ -27,6 +27,7 @@ import { failureBucket, track } from "../lib/analytics";
 import {
   ASK_QUOTAS,
   ASK_RETENTION,
+  acquireDownloadSlot,
   acquireUploadSlot,
   acquireWaitSlot,
   afterInteractionClosed,
@@ -35,11 +36,15 @@ import {
   closeTime,
   contentDisposition,
   createUpload,
+  DOWNLOAD_LIMITS,
+  DOWNLOAD_PACE,
+  egressAllowance,
   expireInteractionIfNeeded,
   type InteractionRow,
   issueUploadToken,
   markUploadReady,
   onAskClosed,
+  recordEgress,
   releaseUploadClaim,
   resolveUploadToken,
   toAskDto,
@@ -49,6 +54,7 @@ import {
   type UploadOwner,
   UploadPaceError,
   UploadPaceMonitor,
+  undeliveredAsks,
 } from "../lib/asks";
 import { checkNotificationAllowance, getBilling, trackNotification } from "../lib/billing";
 import {
@@ -58,7 +64,7 @@ import {
   VerifyingStream,
 } from "../lib/blob-store";
 import { newId } from "../lib/id";
-import { liftBodyDeadline, nodeIncoming } from "../lib/node-request";
+import { liftBodyDeadline, nodeIncoming, nodeOutgoing } from "../lib/node-request";
 import { canonicalOrigin } from "../lib/origins";
 import { buildAskPushMessages, sendPushMessages } from "../lib/push";
 import {
@@ -132,7 +138,7 @@ class ReplaceRaceError extends Error {}
 type CreateOutcome =
   | { kind: "created"; row: InteractionRow; closed: InteractionRow | null }
   | { kind: "error"; status: 400 | 404 | 409 | 410; body: Record<string, unknown> }
-  | { kind: "limited"; body: Record<string, unknown> };
+  | { kind: "limited"; body: Record<string, unknown>; retryAfterSeconds?: number };
 
 /** Reads an optional JSON body: empty is {}, anything unparsable is null. */
 async function optionalJson(request: Request): Promise<unknown> {
@@ -360,6 +366,20 @@ export const asksAgentRoute = new Hono<AgentEnv>()
         // 8. Rate limits, then the rows.
         const limited = agentRateLimited(tx, token, billing);
         if (limited) return { kind: "limited", body: limited };
+        // Asks no phone received don't count against the monthly allowance, so
+        // they get their own small daily cap (security review M2).
+        const undelivered = undeliveredAsks(tx, token.userId, now);
+        if (undelivered.count >= ASK_QUOTAS.undeliveredAsksPerDay) {
+          return {
+            kind: "limited",
+            retryAfterSeconds: undelivered.retryAfterSeconds,
+            body: {
+              error: `None of this account's last ${ASK_QUOTAS.undeliveredAsksPerDay} asks reached an iPhone, so new asks are paused for now. Ask the user to open Hark on their iPhone, sign in and allow notifications; meanwhile ask in the chat.`,
+              code: "no_device_reached",
+              retryAfterSeconds: undelivered.retryAfterSeconds,
+            },
+          };
+        }
         const attachments = refs.map((ref, position) => ({
           id: newId("att"),
           interactionId: id,
@@ -474,7 +494,7 @@ export const asksAgentRoute = new Hono<AgentEnv>()
     }
     if (outcome.kind === "error") return c.json(outcome.body, outcome.status);
     if (outcome.kind === "limited") {
-      c.header("Retry-After", "60");
+      c.header("Retry-After", String(outcome.retryAfterSeconds ?? 60));
       return c.json(outcome.body, 429);
     }
     let row = outcome.row;
@@ -849,10 +869,14 @@ export const uploadsAgentRoute = new Hono<UploadEnv>()
         source.pause();
       });
       source.pipe(pace).pipe(verified);
-      await store.put(row.blobKey, verified, { size: row.size, sha256: row.sha256 });
+      await store.put(row.blobKey, verified, {
+        size: row.size,
+        sha256: row.sha256,
+        verified: true,
+      });
     } catch (error) {
       await store.delete(row.blobKey).catch(() => undefined);
-      releaseUploadClaim(row.id);
+      releaseUploadClaim(row.id, verified.bytes);
       // Whatever is still arriving is discarded with the connection, never drained.
       c.header("Connection", "close");
       if (error instanceof BlobMismatchError) {
@@ -1004,10 +1028,35 @@ export const asksSessionRoute = new Hono<AuthedEnv>()
         headers,
       });
     }
+    // Daily egress budget (security review H1), checked before any byte.
+    const allowance = egressAllowance(user.id);
+    if (!allowance.ok) {
+      c.header("Retry-After", String(allowance.retryAfterSeconds));
+      return c.json(
+        {
+          error: "This account downloaded its daily allowance of attachments. Try again later.",
+          code: "quota_exceeded",
+          limit: "egress",
+          retryAfterSeconds: allowance.retryAfterSeconds,
+        },
+        429,
+      );
+    }
+    // One of the account's (and the server's) download slots, held until the
+    // response body ends, fails or is abandoned.
+    const slot = acquireDownloadSlot(user.id, requestKey(c));
+    if (!slot.ok) {
+      c.header("Retry-After", String(DOWNLOAD_LIMITS.retryAfterSeconds));
+      return c.json(
+        { error: "Too many downloads at once. Try again shortly.", code: "downloads_busy" },
+        slot.scope === "server" ? 503 : 429,
+      );
+    }
     let blob: Awaited<ReturnType<typeof store.get>>;
     try {
       blob = await store.get(upload.blobKey, range ?? undefined);
     } catch (error) {
+      slot.release();
       if (!(error instanceof BlobAccessDeniedError)) throw error;
       // The database lists the object, S3 won't show it: without ListBucket a
       // missing key reads as 403, so it is treated as gone. Logged, because a
@@ -1015,7 +1064,10 @@ export const asksSessionRoute = new Hono<AuthedEnv>()
       reportDeniedRead();
       blob = null;
     }
-    if (!blob) return c.json({ error: "Attachment not found", code: "not_found" }, 404);
+    if (!blob) {
+      slot.release();
+      return c.json({ error: "Attachment not found", code: "not_found" }, 404);
+    }
     if (range) {
       headers.set("Content-Range", `bytes ${range.start}-${range.end}/${upload.size}`);
       headers.set("Content-Length", String(range.end - range.start + 1));
@@ -1023,10 +1075,22 @@ export const asksSessionRoute = new Hono<AuthedEnv>()
       headers.set("Content-Length", String(upload.size));
     }
     if (c.req.method === "HEAD") {
+      slot.release();
       blob.body.destroy();
       return new Response(null, { status: range ? 206 : 200, headers });
     }
-    return new Response(Readable.toWeb(blob.body) as unknown as ReadableStream, {
+    // Cut a reader that takes nothing for 30 s or trickles (DOWNLOAD_PACE), and
+    // count what was actually sent toward the account's egress budget.
+    const meter = new UploadPaceMonitor(DOWNLOAD_PACE, (bytes) => recordEgress(user.id, bytes));
+    meter.once("close", () => slot.release());
+    // A reader that stopped reading leaves the adapter waiting for "drain", so
+    // it would never see the stream fail: close the connection directly.
+    const outgoing = nodeOutgoing(c);
+    meter.once("error", (error) => {
+      if (error instanceof UploadPaceError) outgoing?.destroy();
+    });
+    pipeline(blob.body, meter, () => undefined);
+    return new Response(Readable.toWeb(meter) as unknown as ReadableStream, {
       status: range ? 206 : 200,
       headers,
     });

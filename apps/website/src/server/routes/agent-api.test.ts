@@ -935,6 +935,7 @@ describe("ask uploads", () => {
     expect(await limited.json()).toMatchObject({ code: "token_limit" });
 
     const now = new Date();
+    const { like } = await import("drizzle-orm");
     const filler = (id: string, size: number, status: string) => ({
       id,
       userId: "user_a",
@@ -952,17 +953,24 @@ describe("ask uploads", () => {
     expect(await storage.json()).toMatchObject({ code: "quota_exceeded", limit: "storage" });
     await db.delete(schema.askUpload).where(eq(schema.askUpload.id, "upl_quota_storage"));
 
-    // Failed attempts count toward the day too (deleted rows are kept).
+    // Declared but never sent (a leaked token's way to burn the day): once
+    // failed or swept they count nothing (security review L2).
     await db
       .insert(schema.askUpload)
       .values(
         Array.from({ length: 200 }, (_, index) => filler(`upl_quota_day_${index}`, 1, "deleted")),
       );
+    const declaredOnly = await startUpload(FULL, "declared.txt", Buffer.from("d1"));
+    expect(declaredOnly.status).toBe(201);
+    // Failed attempts whose bytes arrived count toward the day (deleted rows are kept).
+    await db
+      .update(schema.askUpload)
+      .set({ receivedBytes: 1 })
+      .where(like(schema.askUpload.id, "upl_quota_day_%"));
     const daily = await startUpload(FULL, "z.txt", Buffer.from("z1"));
     expect(daily.status).toBe(429);
     expect(daily.headers.get("retry-after")).toMatch(/^\d+$/);
     expect(await daily.json()).toMatchObject({ code: "quota_exceeded", limit: "daily" });
-    const { like } = await import("drizzle-orm");
     await db.delete(schema.askUpload).where(like(schema.askUpload.id, "upl_quota_day_%"));
 
     const tooLarge = await startUpload(FULL, "huge.bin", Buffer.from("h"), { size: 52_428_801 });
@@ -1679,6 +1687,146 @@ describe("S3 blob driver through a fake client", () => {
       name: "InternalError",
     });
   });
+});
+
+describe("S3 client limits (security review H1)", () => {
+  /** A loopback stand-in for S3 whose behaviour each test picks. */
+  async function fakeS3(
+    handler: (
+      req: import("node:http").IncomingMessage,
+      res: import("node:http").ServerResponse,
+    ) => void,
+  ) {
+    const { createServer } = await import("node:http");
+    const stats = { open: 0, peak: 0 };
+    const server = createServer((req, res) => {
+      stats.open += 1;
+      stats.peak = Math.max(stats.peak, stats.open);
+      req.on("close", () => {
+        stats.open -= 1;
+      });
+      handler(req, res);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const { createS3BlobStore } = await import("../lib/blob-store");
+    const store = createS3BlobStore({
+      bucket: "b",
+      region: "us-east-1",
+      accessKeyId: "id",
+      secretAccessKey: "secret",
+      endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    });
+    const close = () => {
+      server.closeAllConnections();
+      return new Promise<void>((resolve) => server.close(() => resolve()));
+    };
+    return { store, stats, close };
+  }
+
+  async function withTimeouts(
+    values: Partial<typeof import("../lib/blob-store")["S3_HTTP"]>,
+    run: () => Promise<void>,
+  ) {
+    const { S3_HTTP } = await import("../lib/blob-store");
+    const saved = { ...S3_HTTP };
+    Object.assign(S3_HTTP, values);
+    try {
+      await run();
+    } finally {
+      Object.assign(S3_HTTP, saved);
+    }
+  }
+
+  it("bounds the socket pool and the wait for response headers", async () => {
+    await withTimeouts({ maxSockets: 2, headersTimeoutMs: 300 }, async () => {
+      const silent = await fakeS3(() => undefined);
+      try {
+        const started = Date.now();
+        const reads = await Promise.allSettled(
+          [1, 2, 3].map((i) => silent.store.get(`asks/user_s3/upl_quiet${i}`)),
+        );
+        expect(reads.every((read) => read.status === "rejected")).toBe(true);
+        // Three reads (and their retries) through two sockets, each given up on.
+        expect(silent.stats.peak).toBe(2);
+        expect(Date.now() - started).toBeLessThan(10_000);
+      } finally {
+        await silent.close();
+      }
+    });
+  }, 15_000);
+
+  it("fails a read whose socket goes quiet mid-body, and finishes a slow one that keeps moving", async () => {
+    await withTimeouts({ socketIdleMs: 300, headersTimeoutMs: 300 }, async () => {
+      const stalls = await fakeS3((_req, res) => {
+        res.writeHead(200, { "content-length": "1000" });
+        res.write(Buffer.alloc(100, 1)); // then nothing
+      });
+      try {
+        const read = await stalls.store.get("asks/user_s3/upl_stall");
+        await expect(read?.body.toArray()).rejects.toThrow();
+      } finally {
+        await stalls.close();
+      }
+      const slow = await fakeS3((_req, res) => {
+        res.writeHead(200, { "content-length": String(16 * 100) });
+        let sent = 0;
+        const timer = setInterval(() => {
+          res.write(Buffer.alloc(100, 2));
+          sent += 1;
+          if (sent === 16) {
+            clearInterval(timer);
+            res.end();
+          }
+        }, 100);
+      });
+      try {
+        const started = Date.now();
+        const read = await slow.store.get("asks/user_s3/upl_slow");
+        const bytes = Buffer.concat((await read?.body.toArray()) ?? []);
+        expect(bytes.length).toBe(1600);
+        // Longer than both bounds: neither cut it.
+        expect(Date.now() - started).toBeGreaterThan(1_000);
+      } finally {
+        await slow.close();
+      }
+    });
+  }, 15_000);
+
+  it("lets a slow upload take longer than the headers bound", async () => {
+    await withTimeouts(
+      { socketIdleMs: 400, headersTimeoutMs: 300, putTimeoutMs: 10_000 },
+      async () => {
+        const sink = await fakeS3((req, res) => {
+          req.resume();
+          req.on("end", () => {
+            res.writeHead(200, { etag: '"x"' });
+            res.end();
+          });
+        });
+        try {
+          const bytes = Buffer.alloc(12 * 1024, 4);
+          const body = new Readable({ read() {} });
+          let index = 0;
+          const timer = setInterval(() => {
+            body.push(bytes.subarray(index * 1024, (index + 1) * 1024));
+            index += 1;
+            if (index === 12) {
+              clearInterval(timer);
+              body.push(null);
+            }
+          }, 100);
+          const started = Date.now();
+          await sink.store.put("asks/user_s3/upl_slowput", body, {
+            size: bytes.length,
+            sha256: sha256(bytes),
+          });
+          expect(Date.now() - started).toBeGreaterThan(1_000);
+        } finally {
+          await sink.close();
+        }
+      },
+    );
+  }, 15_000);
 });
 
 describe("startup with attachment settings", () => {

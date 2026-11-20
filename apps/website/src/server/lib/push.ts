@@ -244,6 +244,9 @@ export function askCategoryId(input: {
  */
 export function buildAskPushMessages(input: BuildAskPushInput): ExpoPushMessage[] {
   const categoryId = askCategoryId(input);
+  // Agent text beside the title on the lock screen: only repo and branch, both
+  // one line and sanitized (askLine). Don't add directory, sessionTitle or other
+  // context here without the same care (security review L7).
   const subtitle = input.repo
     ? input.branch
       ? `${input.repo} · ${input.branch}`

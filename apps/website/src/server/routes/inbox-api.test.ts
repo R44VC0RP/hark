@@ -774,6 +774,169 @@ describe("ask attachments and history", () => {
     expect((await get("/api/asks/int_blob_png/attachments/att_nope")).status).toBe(404);
   });
 
+  it("meters downloads: per-account and server slots, freed after each download (security review H1)", async () => {
+    const path = await seedAsk("int_blob_slots", {
+      id: "upl_blob_slots",
+      kind: "file",
+      contentType: "application/octet-stream",
+      name: "slots.bin",
+    });
+    const { acquireDownloadSlot, DOWNLOAD_LIMITS } = await import("../lib/asks");
+    const mine = Array.from({ length: DOWNLOAD_LIMITS.concurrentPerAccount }, () =>
+      acquireDownloadSlot("user_a", null),
+    );
+    const busy = await get(path);
+    expect(busy.status).toBe(429);
+    expect(busy.headers.get("retry-after")).toBe("5");
+    expect(await busy.json()).toMatchObject({ code: "downloads_busy" });
+    for (const slot of mine) if (slot.ok) slot.release();
+
+    const server = Array.from({ length: DOWNLOAD_LIMITS.concurrentPerServer }, (_, i) =>
+      acquireDownloadSlot(`user_dl_${i}`, null),
+    );
+    expect((await get(path)).status).toBe(503);
+    for (const slot of server) if (slot.ok) slot.release();
+
+    // Every finished download gives its slot back.
+    for (let i = 0; i < DOWNLOAD_LIMITS.concurrentPerAccount + 2; i += 1) {
+      const response = await get(path);
+      expect(response.status).toBe(200);
+      await response.arrayBuffer();
+    }
+    const again = Array.from({ length: DOWNLOAD_LIMITS.concurrentPerAccount }, () =>
+      acquireDownloadSlot("user_a", null),
+    );
+    expect(again.every((slot) => slot.ok)).toBe(true);
+    for (const slot of again) if (slot.ok) slot.release();
+  });
+
+  it("stops an account's downloads at its daily egress budget, counting bytes sent", async () => {
+    const path = await seedAsk("int_blob_egress", {
+      id: "upl_blob_egress",
+      kind: "file",
+      contentType: "application/octet-stream",
+      name: "egress.bin",
+    });
+    const { DOWNLOAD_LIMITS, recordEgress, resetEgressForTests } = await import("../lib/asks");
+    resetEgressForTests();
+    try {
+      // Just under the budget: one more download is allowed, and its bytes count.
+      recordEgress("user_a", DOWNLOAD_LIMITS.dailyEgressBytes - 5);
+      const last = await get(path);
+      expect(last.status).toBe(200);
+      await last.arrayBuffer();
+      const over = await get(path);
+      expect(over.status).toBe(429);
+      expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(86_000);
+      expect(await over.json()).toMatchObject({ code: "quota_exceeded", limit: "egress" });
+      // A 304 sends nothing and stays allowed.
+      const cached = await app.request(path, { headers: { "if-none-match": `"${SHA}"` } });
+      expect(cached.status).toBe(304);
+    } finally {
+      resetEgressForTests();
+    }
+  });
+
+  it("cuts off a download the phone stops reading, and frees its slot", async () => {
+    const { serve } = await import("@hono/node-server");
+    const { request } = await import("node:http");
+    const { DOWNLOAD_PACE, acquireDownloadSlot, DOWNLOAD_LIMITS } = await import("../lib/asks");
+    const { blobStore } = await import("../lib/blob-store");
+    const big = Buffer.alloc(8 * 1024 * 1024, 9);
+    const sha = createHash("sha256").update(big).digest("hex");
+    await blobStore()?.put("asks/user_a/upl_blob_pace", Readable.from([big]), {
+      size: big.length,
+      sha256: sha,
+    });
+    const now = new Date(BASE);
+    await db.insert(schema.askUpload).values({
+      id: "upl_blob_pace",
+      userId: "user_a",
+      tokenId: "tok_a",
+      name: "big.bin",
+      size: big.length,
+      sha256: sha,
+      contentType: "application/octet-stream",
+      kind: "file",
+      blobKey: "asks/user_a/upl_blob_pace",
+      status: "ready",
+      createdAt: now,
+    });
+    await db.insert(schema.interaction).values({
+      id: "int_blob_pace",
+      userId: "user_a",
+      requesterTokenId: "tok_a",
+      title: "Big",
+      prompt: "P",
+      kind: "reply",
+      choices: ["reply"],
+      actionDigest: "d",
+      format: "ask",
+      expiresAt: new Date(Date.now() + 86_400_000),
+      createdAt: now,
+    });
+    await db.insert(schema.askAttachment).values({
+      id: "att_blob_pace",
+      interactionId: "int_blob_pace",
+      uploadId: "upl_blob_pace",
+      position: 0,
+      name: "big.bin",
+    });
+    const saved = { ...DOWNLOAD_PACE };
+    Object.assign(DOWNLOAD_PACE, { idleMs: 200, checkEveryMs: 20 });
+    let port = 0;
+    const server = await new Promise<{ close: (done: () => void) => void }>((resolve) => {
+      const started = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" }, (info) => {
+        port = info.port;
+        resolve(started);
+      });
+    });
+    try {
+      // The phone reads the first chunk, then stops; a paused socket never
+      // notices the close, so the test watches the server free the slot.
+      let received = 0;
+      let complete = false;
+      const req = request(
+        {
+          host: "127.0.0.1",
+          port,
+          path: "/api/asks/int_blob_pace/attachments/att_blob_pace",
+          headers: { cookie: "x" },
+        },
+        (res) => {
+          res.once("data", (chunk: Buffer) => {
+            received += chunk.length;
+            res.pause();
+          });
+          res.on("end", () => {
+            complete = true;
+          });
+        },
+      );
+      req.on("error", () => undefined);
+      req.end();
+      await vi.waitFor(() => expect(received).toBeGreaterThan(0));
+      const begun = Date.now();
+      await vi.waitFor(
+        () => {
+          const held = Array.from({ length: DOWNLOAD_LIMITS.concurrentPerAccount }, () =>
+            acquireDownloadSlot("user_a", null),
+          );
+          const free = held.every((slot) => slot.ok);
+          for (const slot of held) if (slot.ok) slot.release();
+          expect(free).toBe(true);
+        },
+        { timeout: 3_000, interval: 50 },
+      );
+      expect(Date.now() - begun).toBeLessThan(3_000);
+      expect(complete).toBe(false);
+      req.destroy();
+    } finally {
+      Object.assign(DOWNLOAD_PACE, saved);
+      await new Promise<void>((done) => server.close(() => done()));
+    }
+  });
+
   it("words ask answers in History and links them to the ask", async () => {
     const now = new Date(BASE + 3_600_000);
     const row = (id: string, values: Record<string, unknown>) => ({

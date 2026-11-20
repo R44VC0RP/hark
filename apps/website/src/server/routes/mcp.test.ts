@@ -657,9 +657,10 @@ describe("MCP asks and the ask.closed event", () => {
 
   /** Stands in for the phone answering: the winning update, then the close hook. */
   async function closeAsk(id: string) {
+    // As if a phone had received it: asks no device got are capped per day.
     const [row] = await db
       .update(schema.interaction)
-      .set({ status: "answered", closedAt: new Date(), respondedAt: new Date() })
+      .set({ status: "answered", closedAt: new Date(), respondedAt: new Date(), acceptedCount: 1 })
       .where(eq(schema.interaction.id, id))
       .returning();
     if (!row) throw new Error(`No ask ${id}`);
@@ -1062,7 +1063,7 @@ describe("MCP asks and the ask.closed event", () => {
     ]);
     await idle.client.close();
 
-    // Sixty sessions in sequence on one grant (the cap is 50): each asks, watches, is answered and
+    // Sixty sessions in sequence on one grant (more than its cap): each asks, watches, is answered and
     // its watch ends, so the grant never holds more than one stream and none is refused.
     const peak: number[] = [];
     for (let index = 0; index < 60; index += 1) {
@@ -1154,7 +1155,7 @@ describe("MCP asks and the ask.closed event", () => {
     const ended = () => idle.messages.some((m) => m.method === "notifications/events/terminated");
     expect(ended()).toBe(false);
     // The grant is at its cap, the lingering watch included.
-    while (asksLib.countAskStreams(owner).grant < 50) {
+    while (asksLib.countAskStreams(owner).grant < asksLib.ASK_QUOTAS.streamsPerGrant) {
       held.push(asksLib.registerAskStream(() => undefined, owner));
     }
     const next = await openStream(EVENTS, {
@@ -1165,7 +1166,7 @@ describe("MCP asks and the ask.closed event", () => {
     expect(next.messages[0]?.method).toBe("notifications/events/active");
     await until(ended);
     expect(await idle.result).toMatchObject({ resultType: "complete" });
-    expect(asksLib.countAskStreams(owner).grant).toBe(50);
+    expect(asksLib.countAskStreams(owner).grant).toBe(asksLib.ASK_QUOTAS.streamsPerGrant);
     await idle.client.close();
     await next.client.close();
     await client.close();
@@ -1245,7 +1246,7 @@ describe("MCP asks and the ask.closed event", () => {
 
     // Past a stream limit: what to do instead is in the message.
     const grant = await grantOf("opencode");
-    const held = Array.from({ length: 50 }, () =>
+    const held = Array.from({ length: asksLib.ASK_QUOTAS.streamsPerGrant }, () =>
       asksLib.registerAskStream(() => undefined, { tokenId: grant, userId: "user_a" }),
     );
     const full = await connect(EVENTS);
@@ -1255,7 +1256,7 @@ describe("MCP asks and the ask.closed event", () => {
     );
     await expect(refused).rejects.toMatchObject({
       code: -32025,
-      data: { limit: "streams", scope: "grant", max: 50 },
+      data: { limit: "streams", scope: "grant", max: asksLib.ASK_QUOTAS.streamsPerGrant },
     });
     await expect(refused).rejects.toThrow(/asks_wait or asks_get/);
     for (const release of held) release();

@@ -13,7 +13,8 @@ export function nodeIncoming(c: Context): IncomingMessage | undefined {
   return incoming instanceof Readable ? (incoming as IncomingMessage) : undefined;
 }
 
-function nodeOutgoing(c: Context): ServerResponse | undefined {
+/** The Node response under @hono/node-server; absent in tests (`app.request`). */
+export function nodeOutgoing(c: Context): ServerResponse | undefined {
   return (c.env as { outgoing?: ServerResponse } | undefined)?.outgoing;
 }
 

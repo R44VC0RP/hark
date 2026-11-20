@@ -748,6 +748,7 @@ export const interaction = sqliteTable(
     index("interaction_token_closed_idx").on(table.requesterTokenId, table.closedAt, table.id),
     index("interaction_status_expiry_idx").on(table.status, table.expiresAt),
     index("interaction_token_session_idx").on(table.requesterTokenId, table.sessionId),
+    index("interaction_user_created_idx").on(table.userId, table.createdAt),
   ],
 );
 
@@ -794,6 +795,8 @@ export const askUpload = sqliteTable(
     kind: text("kind"),
     /** asks/<userId>/<uploadId> */
     blobKey: text("blob_key").notNull(),
+    /** Bytes that actually arrived; what a failed upload counts toward the daily quota. */
+    receivedBytes: integer("received_bytes"),
     /** pending | ready | deleted */
     status: text("status").notNull(),
     context: text("context", { mode: "json" }).$type<AskContext>(),
