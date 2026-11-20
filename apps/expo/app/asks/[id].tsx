@@ -14,6 +14,7 @@ import {
   usePreventRemove,
   useRoute,
 } from "expo-router/react-navigation";
+import * as SecureStore from "expo-secure-store";
 import { SymbolView } from "expo-symbols";
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -67,7 +68,8 @@ import {
   sendAnswer,
   settleRequests,
 } from "../../src/lib/inbox-cache";
-import type { InteractionAnswer } from "../../src/lib/interactions";
+import { DEVICE_ID_KEY, type InteractionAnswer } from "../../src/lib/interactions";
+import { deviceNoun } from "../../src/lib/layout";
 import { closeSheetsFrom, setLeaveGuard } from "../../src/lib/navigation";
 import { spoken } from "../../src/ui/a11y";
 import { SourceAvatar } from "../../src/ui/avatar";
@@ -96,6 +98,7 @@ type Sending = "send" | "more_context" | "dismiss" | null;
 
 /** The toolbar's one item once the request closed while open (SPEC 6.2). */
 const CLOSED_WORDS: Record<Exclude<ClosedReason, "replaced">, string> = {
+  answeredHere: "Answer Sent",
   answeredElsewhere: "Answered Elsewhere",
   withdrawn: "Withdrawn",
   expired: "Expired",
@@ -103,6 +106,7 @@ const CLOSED_WORDS: Record<Exclude<ClosedReason, "replaced">, string> = {
 
 /** What VoiceOver says when the request closes while the sheet is open. */
 const CLOSED_ANNOUNCEMENTS: Record<ClosedReason, string> = {
+  answeredHere: "Answer sent",
   answeredElsewhere: "Answered on another device",
   withdrawn: "Withdrawn by the agent",
   expired: "Expired",
@@ -111,10 +115,20 @@ const CLOSED_ANNOUNCEMENTS: Record<ClosedReason, string> = {
 
 /** Why an answer wasn't sent (SPEC 6.2 "taken"). */
 const NOT_SENT: Record<ClosedReason, string> = {
+  answeredHere: `It was already answered on this ${deviceNoun}.`,
   answeredElsewhere: "It was already answered on another device.",
   expired: "It expired before your answer arrived.",
   withdrawn: "The agent withdrew it before your answer arrived.",
   replaced: "The agent replaced it with a newer version.",
+};
+
+/** The header's first words once the request closed while the sheet was open (AV-04). */
+const CLOSED_LINES: Record<ClosedReason, string> = {
+  answeredHere: `Answered on this ${deviceNoun}`,
+  answeredElsewhere: "Answered on another device",
+  withdrawn: "Withdrawn by the agent",
+  expired: "Expired",
+  replaced: "Updated by the agent",
 };
 
 /** The closed sheet's "Status" words (SPEC 6.2 "Opened closed"). */
@@ -191,7 +205,8 @@ function AskContent({
   useEffect(() => {
     if (item && openedOpen === null) setOpenedOpen(item.status === "pending");
   }, [item, openedOpen]);
-  const closed = item ? closedReason(item) : null;
+  const deviceId = useDeviceId();
+  const closed = item ? closedReason(item, deviceId) : null;
   const open = openedOpen === true && closed === null;
   const [now, setNow] = useState(() => Date.now());
   const [sending, setSending] = useState<Sending>(null);
@@ -633,7 +648,13 @@ function AskContent({
           />
         ) : (
           <>
-            <Header item={item} now={now} openedOpen={openedOpen !== false} stacked={stacked} />
+            <Header
+              closed={openedOpen === true ? closed : null}
+              item={item}
+              now={now}
+              openedOpen={openedOpen !== false}
+              stacked={stacked}
+            />
             <AttachmentsSection attachments={ask.attachments} onOpen={openAttachment} />
             {ask.links.length > 0 ? (
               <Section title="Links">
@@ -663,6 +684,7 @@ function AskContent({
                 binary={binary}
                 choose={choose}
                 closed={closed !== null}
+                footer={closed ? closedFooter(item, closed) : undefined}
                 input={input}
                 item={item}
                 note={note}
@@ -682,17 +704,15 @@ function AskContent({
                   symbol="questionmark.bubble"
                   title="Ask for More Context"
                 />
-                <Row
-                  accessibilityHint="Asks first"
-                  disabled={!open || sending !== null}
-                  onPress={dismiss}
-                  ref={dismissRow}
-                  style={!open || sending !== null ? styles.disabled : undefined}
-                  symbol="xmark.circle"
-                  symbolColor="label"
-                  title="Dismiss"
-                  titleColor="label"
-                />
+                <View collapsable={false} ref={dismissRow}>
+                  <ActionRow
+                    accessibilityHint="Asks first"
+                    disabled={!open || sending !== null}
+                    onPress={dismiss}
+                    symbol="xmark.circle"
+                    title="Dismiss"
+                  />
+                </View>
               </Section>
             ) : null}
           </>
@@ -701,6 +721,21 @@ function AskContent({
       <View collapsable={false} pointerEvents="none" ref={anchor} style={styles.cancelAnchor} />
     </>
   );
+}
+
+/** This device's registration id, to tell its own answers from another device's (AR1-02). */
+function useDeviceId(): string | null {
+  const [deviceId, setDeviceId] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void SecureStore.getItemAsync(DEVICE_ID_KEY).then((value) => {
+      if (live) setDeviceId(value);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  return deviceId;
 }
 
 /** Why a request that refused an answer had closed, as the sheet words it. */
@@ -723,17 +758,21 @@ function Header({
   now,
   openedOpen,
   stacked,
+  closed,
 }: {
   item: AskInteraction;
   now: number;
   openedOpen: boolean;
   stacked: boolean;
+  /** Closed while the sheet was open: the header says so first (AV-04). */
+  closed: ClosedReason | null;
 }) {
   const repo = item.ask.context?.repo ?? null;
   const ago = formatAgo(item.createdAt, now);
   const asked = `Asked ${ago === "now" ? "just now" : ago === "Yesterday" ? "yesterday" : ago}`;
-  const meta =
-    openedOpen && item.status === "pending"
+  const meta = closed
+    ? `${CLOSED_LINES[closed]} · Asked ${formatDateTime(item.createdAt, now)}`
+    : openedOpen && item.status === "pending"
       ? [
           // A new version says so (orchestrator ruling, round 1).
           item.ask.replacesId ? "Updated by the agent" : null,
@@ -765,7 +804,7 @@ function Header({
             {repo ? ` · ${repo}` : ""}
           </Text>
         </View>
-        <Text color="tertiaryLabel" tabular variant="footnote">
+        <Text color={closed ? "secondaryLabel" : "tertiaryLabel"} tabular variant="footnote">
           {meta}
         </Text>
       </View>
@@ -784,6 +823,30 @@ function Header({
   );
 }
 
+/** The Your Answer footer once the request closed while the sheet was open (AV-04). */
+function closedFooter(item: AskInteraction, closed: ClosedReason): string {
+  switch (closed) {
+    case "withdrawn":
+      return item.ask.withdrawReason ?? "The agent no longer needs an answer.";
+    case "expired":
+      return "It expired before an answer was sent.";
+    case "replaced":
+      return "The agent sent a newer version. Your note goes with you to it.";
+    default: {
+      const answer = item.ask.answer;
+      const words =
+        answer?.type === "options"
+          ? answeredOptions(answer).join(", ")
+          : answer?.type === "text"
+            ? "Replied"
+            : answer && "label" in answer
+              ? answer.label
+              : null;
+      return words ? `Answer: ${words}` : "It already has an answer.";
+    }
+  }
+}
+
 /** "Your Answer" (options and a note) or "Your Reply", while the request was open (SPEC 6.2 item 6). */
 function AnswerSection({
   item,
@@ -793,10 +856,13 @@ function AnswerSection({
   note,
   onNote,
   closed,
+  footer,
   sending,
   input,
 }: {
   item: AskInteraction;
+  /** Once closed: why, in the footer's place (AV-04). */
+  footer?: string;
   binary: ReturnType<typeof binaryAnswers>;
   selected: readonly string[];
   choose: (key: string) => void;
@@ -826,7 +892,13 @@ function AnswerSection({
       />
     </Cell>
   );
-  if (reply) return <Section title="Your Reply">{field}</Section>;
+  if (reply) {
+    return (
+      <Section footer={footer} title="Your Reply">
+        {field}
+      </Section>
+    );
+  }
   const options =
     item.kind === "choice"
       ? item.ask.options.map((option) => ({
@@ -852,7 +924,7 @@ function AnswerSection({
           ]
         : [];
   return (
-    <Section footer="The agent sees your note with your answer." title="Your Answer">
+    <Section footer={footer ?? "The agent sees your note with your answer."} title="Your Answer">
       {options.map((option) => (
         <OptionRow
           detail={option.detail}
@@ -886,7 +958,7 @@ function ClosedAnswer({ item, now }: { item: AskInteraction; now: number }) {
   const closedAt = ask.closedAt ?? item.respondedAt ?? item.canceledAt;
   if (status) {
     return (
-      <Section title="Answer">
+      <Section title="Result">
         <LabeledRow label="Status" value={status} />
         {note ? <TextRow label="Note" text={note} /> : null}
         {item.status === "canceled" && ask.withdrawReason ? (
@@ -905,7 +977,7 @@ function ClosedAnswer({ item, now }: { item: AskInteraction; now: number }) {
           ? answer.label
           : (item.response ?? "Answered");
   return (
-    <Section title="Answer">
+    <Section title="Result">
       <TextRow label="Answer" text={words} />
       {answer?.type === "text" ? <TextRow label="Reply" text={answer.text} /> : null}
       {note ? <TextRow label="Note" text={note} /> : null}

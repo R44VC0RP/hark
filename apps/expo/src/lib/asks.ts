@@ -45,10 +45,15 @@ export function compareRequests(a: InboxInteractionDto, b: InboxInteractionDto):
   return requestRank(a) - requestRank(b) || Date.parse(b.createdAt) - Date.parse(a.createdAt);
 }
 
-export const PRIORITY_WORDS: Record<AskPriority, string> = {
-  now: "Now",
-  soon: "Soon",
-  later: "Later",
+/**
+ * A priority's words on rows and in the sheet (orchestrator ruling, AV-05):
+ * "now" asks arrive as time-sensitive pushes and say so in iOS's own words;
+ * "soon" and "later" say nothing (the Later section groups later asks).
+ */
+export const PRIORITY_WORDS: Record<AskPriority, string | null> = {
+  now: "Time Sensitive",
+  soon: null,
+  later: null,
 };
 
 /** The recommended options' labels, in the ask's order. */
@@ -226,9 +231,17 @@ export function answerNote(answer: AskAnswer | null): string | null {
  * Why a request stopped waiting, as the ask sheet says it in its toolbar
  * and to VoiceOver (SPEC 6.2).
  */
-export type ClosedReason = "answeredElsewhere" | "withdrawn" | "expired" | "replaced";
+export type ClosedReason =
+  | "answeredHere"
+  | "answeredElsewhere"
+  | "withdrawn"
+  | "expired"
+  | "replaced";
 
-export function closedReason(item: InboxInteractionDto): ClosedReason | null {
+export function closedReason(
+  item: InboxInteractionDto,
+  deviceId: string | null = null,
+): ClosedReason | null {
   switch (item.status) {
     case "pending":
       return null;
@@ -237,7 +250,10 @@ export function closedReason(item: InboxInteractionDto): ClosedReason | null {
     case "canceled":
       return item.ask?.cancelReason === "replaced" ? "replaced" : "withdrawn";
     default:
-      return "answeredElsewhere";
+      // This device's own answer is never "elsewhere" (AR1-02).
+      return deviceId !== null && item.respondingDeviceId === deviceId
+        ? "answeredHere"
+        : "answeredElsewhere";
   }
 }
 

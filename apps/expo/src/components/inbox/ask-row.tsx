@@ -76,8 +76,12 @@ export const AskRow = memo(function AskRow({
   const where = ask.context?.repo ?? projectName;
   const attachments = ask.attachments.length;
   const attachmentWords =
-    attachments > 0 ? `${attachments} ${attachments === 1 ? "Attachment" : "Attachments"}` : null;
-  const timing = `${PRIORITY_WORDS[ask.priority]} · ${formatTimeLeft(item.expiresAt, now)}`;
+    attachments > 0 ? `${attachments} ${attachments === 1 ? "attachment" : "attachments"}` : null;
+  // The classic rows' grammar (AV-05): clock "24 hr left", then "Time
+  // Sensitive" for a "now" ask; "soon" and "later" say nothing.
+  const timeLeft = formatTimeLeft(item.expiresAt, now);
+  const priorityWords = PRIORITY_WORDS[ask.priority];
+  const timing = priorityWords ? `${timeLeft} · ${priorityWords}` : timeLeft;
   const recommendation = recommended.length > 0 ? `Recommended: ${recommended.join(", ")}` : null;
   const settled = outcome !== null;
   const inactive = busy || settled;
@@ -145,9 +149,7 @@ export const AskRow = memo(function AskRow({
     item.title,
     item.prompt,
     source,
-    result
-      ? result.text
-      : spokenTime(`${PRIORITY_WORDS[ask.priority]}, ${formatTimeLeft(item.expiresAt, now)}`),
+    result ? result.text : spokenTime(priorityWords ? `${timeLeft}, ${priorityWords}` : timeLeft),
     result ? result.note : recommendation,
     result ? null : attachmentWords,
   );
@@ -157,14 +159,20 @@ export const AskRow = memo(function AskRow({
       {formatAgo(item.createdAt, now)}
     </Text>
   );
-  // "Now · 13 min left · 📎 2 Attachments". It keeps its line in every state;
-  // settled, it is invisible and the note is drawn over it.
+  // "🕘 13 min left · Time Sensitive · 📎 2 attachments". It keeps its line in
+  // every state; settled, it is invisible and the note is drawn over it.
   const metaLine = (
     <View
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       style={[styles.meta, settled && styles.spent]}
     >
+      <SymbolView
+        name="clock"
+        size={Math.round(12 * scale)}
+        style={styles.clock}
+        tintColor={colors.tertiaryLabel}
+      />
       <Text color="tertiaryLabel" tabular variant="footnote">
         {attachmentWords ? `${timing} · ` : timing}
       </Text>
@@ -450,6 +458,9 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
     alignItems: "center",
     marginTop: space.xxs,
+  },
+  clock: {
+    marginRight: space.xxs,
   },
   attachments: {
     flexDirection: "row",
