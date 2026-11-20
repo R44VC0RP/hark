@@ -449,10 +449,13 @@ describe("askCreateSchema", () => {
     ).toBeGreaterThan(0);
   });
 
-  it("needs option labels that differ ignoring case (rule 4)", () => {
+  it("needs option labels that differ ignoring case and composition (rule 4)", () => {
     expect(issues({ ...base, options: [{ label: "Wait" }, { label: "wait" }] })).toEqual([
       "options: Option labels must be different",
     ]);
+    expect(issues({ ...base, options: [{ label: "Caf\u00e9" }, { label: "Cafe\u0301" }] })).toEqual(
+      ["options: Option labels must be different"],
+    );
   });
 
   it("allows multiple only on a choice (rule 5)", () => {
@@ -470,6 +473,16 @@ describe("askCreateSchema", () => {
       "options: Recommend at most one option, or set multiple",
     ]);
     expect(issues({ ...base, options, multiple: true })).toEqual([]);
+  });
+
+  it("sanitizes custom labels like every ask line", () => {
+    const parsed = askCreateSchema.parse({
+      ...base,
+      kind: "yes_no",
+      primaryLabel: "Merge\u202e Now\u200b",
+    });
+    expect(parsed.primaryLabel).toBe("Merge Now");
+    expect(issues({ ...base, kind: "yes_no", primaryLabel: "x".repeat(25) }).length).toBe(1);
   });
 
   it("allows custom labels only on yes_no and approval (rule 7)", () => {
@@ -669,6 +682,9 @@ describe("uploadCreateSchema", () => {
       ".._a_b_c.png",
     );
     expect(uploadCreateSchema.safeParse({ ...upload, name: "\u0000" }).success).toBe(false);
+    expect(uploadCreateSchema.safeParse({ ...upload, name: "." }).success).toBe(false);
+    expect(uploadCreateSchema.safeParse({ ...upload, name: " .. " }).success).toBe(false);
+    expect(uploadCreateSchema.safeParse({ ...upload, name: "..." }).success).toBe(true);
   });
 });
 
@@ -934,6 +950,8 @@ describe("pushDataSchema", () => {
     };
     expect(pushDataSchema.safeParse(ask).success).toBe(true);
     expect(pushDataSchema.safeParse({ ...ask, priority: "urgent" }).success).toBe(false);
+    const { categoryId: _category, ...withoutCategory } = ask;
+    expect(pushDataSchema.safeParse(withoutCategory).success).toBe(true);
     expect(
       pushDataSchema.safeParse({ v: 1, command: "interaction.closed", interactionId: "int_1" })
         .success,
