@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, View } from "react-native";
 import { HISTORY_AVATAR, HistoryRow } from "../../../src/components/inbox/history-row";
 import { api } from "../../../src/lib/api";
-import { askFixtures, previewAskHistory } from "../../../src/lib/asks";
+import { previewAskHistory } from "../../../src/lib/asks";
 import { previewActivity } from "../../../src/lib/inbox-preview";
 import { createRefreshSequence } from "../../../src/lib/inbox-refresh";
 import { Button } from "../../../src/ui/button";
@@ -89,10 +89,6 @@ export default function HistoryScreen() {
         };
       } else {
         result = await api.listActivityFeed(target, pageIndex);
-        // Development fixtures (`askFixtures`): the closed fixture asks lead page one.
-        if (askFixtures && pageIndex === 0 && (target === "all" || target === "response")) {
-          result = { ...result, items: [...previewAskHistory, ...result.items] };
-        }
       }
       if (!sequence.isCurrent(token)) return;
       page.current = pageIndex;

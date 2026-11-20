@@ -37,13 +37,11 @@ import {
   answeredOptions,
   answerNote,
   answerText,
-  askFixtures,
   binaryAnswers,
   type ClosedReason,
   closedReason,
   hasSession,
   isAsk,
-  isPreviewAsk,
   onAskClosed,
   PRIORITY_WORDS,
   previewAskById,
@@ -157,7 +155,6 @@ function initialLoaded(id: string): Loaded {
   const cached = cachedInteraction(id)?.interaction;
   if (cached && isAsk(cached)) return cached;
   if (simulatorPreview) return previewAskById(id) ?? "missing";
-  if (askFixtures && isPreviewAsk(id)) return previewAskById(id) ?? "missing";
   return "loading";
 }
 
@@ -205,7 +202,7 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
   // --- Data ---------------------------------------------------------------
 
   const refresh = useCallback(async () => {
-    if (simulatorPreview || isPreviewAsk(id)) return;
+    if (simulatorPreview) return;
     try {
       const { interaction } = await api.getInteraction(id);
       if (!isAsk(interaction)) {
@@ -423,8 +420,7 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
     busy.current = true;
     setSending(kind);
     try {
-      const sent =
-        simulatorPreview || isPreviewAsk(item.id) ? "sent" : await sendAnswer(item, given.input);
+      const sent = simulatorPreview ? "sent" : await sendAnswer(item, given.input);
       if (sent === "taken") {
         // Closed on the server first: the Inbox row settles with what really
         // happened, the sheet shows it in place, and this says so.

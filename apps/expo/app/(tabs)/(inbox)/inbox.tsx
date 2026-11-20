@@ -28,11 +28,9 @@ import { publishInboxCounts } from "../../../src/lib/app-directory";
 import {
   type AskInteraction,
   answerText,
-  askFixtures,
   compareRequests,
   isAsk,
   isLater,
-  isPreviewAsk,
   onAskClosed,
   previewAsks,
 } from "../../../src/lib/asks";
@@ -228,9 +226,7 @@ export default function InboxScreen() {
       await showQueuedAnswers(interactionResult.interactions);
       if (!refreshSequence.isCurrent(token)) return;
       next = {
-        pending: askFixtures
-          ? [...interactionResult.interactions, ...previewAsks]
-          : interactionResult.interactions,
+        pending: interactionResult.interactions,
         active: activityResult.activities,
         projects: projectResult?.projects ?? [],
       };
@@ -454,8 +450,7 @@ export default function InboxScreen() {
       // their word, as before.
       const words = text ? "Answer sent" : ANSWER_LABELS[action];
       try {
-        const sent =
-          simulatorPreview || isPreviewAsk(item.id) ? "sent" : await sendAnswer(item, answer);
+        const sent = simulatorPreview ? "sent" : await sendAnswer(item, answer);
         if (sent === "sent") {
           haptic.success();
           // No list animation: the row stays and shows the answer where its

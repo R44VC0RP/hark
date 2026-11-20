@@ -363,21 +363,6 @@ export function emitAskClosed(interactionId: string): void {
 
 // --- Simulator preview data (`__DEV__ && !Device.isDevice`) ------------------
 
-/**
- * The fixture asks on a development build that talks to a real server
- * without asks yet: `EXPO_PUBLIC_HARK_ASK_PREVIEW=1` in the dev environment
- * (never set for release builds, where `__DEV__` is false anyway). They
- * join the server's own requests, answer locally and open the sheet and the
- * viewer like real ones. The simulator preview always shows them.
- */
-export const askFixtures =
-  typeof __DEV__ !== "undefined" && __DEV__ && process.env.EXPO_PUBLIC_HARK_ASK_PREVIEW === "1";
-
-/** Fixture asks' ids; their answers never reach a server. */
-export function isPreviewAsk(id: string): boolean {
-  return id.startsWith("int_preview");
-}
-
 const now = Date.now();
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;

@@ -26,14 +26,7 @@ import {
   useAttachmentDownload,
 } from "../../src/components/asks/attachments";
 import { ApiError, api } from "../../src/lib/api";
-import {
-  type AskInteraction,
-  askFixtures,
-  isAsk,
-  isMedia,
-  isPreviewAsk,
-  previewAskById,
-} from "../../src/lib/asks";
+import { type AskInteraction, isAsk, isMedia, previewAskById } from "../../src/lib/asks";
 import { cachedInteraction } from "../../src/lib/inbox-cache";
 import { EmptyState, ErrorState, isNetworkError, LoadingState } from "../../src/ui/empty-state";
 import { ProgressBar } from "../../src/ui/progress-bar";
@@ -55,7 +48,7 @@ type Loaded = AskInteraction | "loading" | "missing" | "network" | "failed";
 function initialLoaded(id: string): Loaded {
   const cached = cachedInteraction(id)?.interaction;
   if (cached && isAsk(cached)) return cached;
-  if (simulatorPreview || (askFixtures && isPreviewAsk(id))) {
+  if (simulatorPreview) {
     return previewAskById(id) ?? "missing";
   }
   return "loading";
