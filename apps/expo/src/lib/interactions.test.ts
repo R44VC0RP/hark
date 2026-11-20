@@ -10,6 +10,8 @@ const state = vi.hoisted(() => ({
     | ((id: string, input: Record<string, unknown>) => Promise<unknown>)
     | undefined,
   cacheFolders: new Set<string>(),
+  presented: [] as Array<{ request: { identifier: string; content: { data: unknown } } }>,
+  dismissed: [] as string[],
 }));
 
 vi.mock("expo-secure-store", () => ({
@@ -25,7 +27,16 @@ vi.mock("expo-secure-store", () => ({
 vi.mock("expo-notifications", () => ({
   DEFAULT_ACTION_IDENTIFIER: "expo.modules.notifications.actions.DEFAULT",
   setNotificationCategoryAsync: vi.fn(),
+  // The silent `interaction.closed` command's task (notification-withdrawals.ts).
+  BackgroundNotificationTaskResult: { NewData: 1, NoData: 2, Failed: 3 },
+  registerTaskAsync: vi.fn(async () => undefined),
+  getPresentedNotificationsAsync: async () => state.presented,
+  dismissNotificationAsync: async (identifier: string) => {
+    state.dismissed.push(identifier);
+  },
 }));
+
+vi.mock("expo-task-manager", () => ({ defineTask: vi.fn() }));
 
 vi.mock("expo-router", () => ({ router: { push: vi.fn() } }));
 
@@ -87,6 +98,7 @@ vi.mock("./api", () => ({
 import { router } from "expo-router";
 import { Alert, Linking } from "react-native";
 import { ApiError } from "./api";
+import { onAskClosed } from "./asks";
 import {
   clearInteractionResponses,
   DEVICE_ID_KEY,
@@ -95,6 +107,7 @@ import {
   handleNotificationResponse,
   submitInteractionResponse,
 } from "./interactions";
+import { handleNotificationWithdrawalTask } from "./notification-withdrawals";
 
 const QUEUE_KEY = "hark.interaction.responseQueue.v1";
 const DIGEST = "a".repeat(64);
@@ -526,5 +539,43 @@ describe("on-call pages", () => {
       params: { code: "abc123" },
     });
     expect(Linking.openURL).not.toHaveBeenCalled();
+  });
+});
+
+describe("interaction.closed (the silent command, SPEC 6.4)", () => {
+  const command = { v: 1, command: "interaction.closed", interactionId: "int_closed" };
+  const presented = (identifier: string, interactionId: string) => ({
+    request: { identifier, content: { data: { format: "ask", interactionId } } },
+  });
+
+  it.each([
+    ["the command itself", command],
+    ["Expo's task envelope", { data: command }],
+    ["a string inside the envelope", { data: { dataString: JSON.stringify(command) } }],
+    ["an APNs body", { aps: { "content-available": 1 }, body: command }],
+  ])(
+    "from %s: tells an open sheet and clears only that ask's notifications",
+    async (_shape, data) => {
+      state.presented = [presented("n-closed", "int_closed"), presented("n-other", "int_other")];
+      state.dismissed = [];
+      const closed: string[] = [];
+      const stop = onAskClosed((id) => closed.push(id));
+      const result = await handleNotificationWithdrawalTask({ data, error: null });
+      stop();
+      expect(closed).toEqual(["int_closed"]);
+      expect(state.dismissed).toEqual(["n-closed"]);
+      expect(result).toBe(1);
+    },
+  );
+
+  it("ignores a command from another push schema version", async () => {
+    state.presented = [presented("n-closed", "int_closed")];
+    state.dismissed = [];
+    const closed: string[] = [];
+    const stop = onAskClosed((id) => closed.push(id));
+    await handleNotificationWithdrawalTask({ data: { ...command, v: 2 }, error: null });
+    stop();
+    expect(closed).toEqual([]);
+    expect(state.dismissed).toEqual([]);
   });
 });
