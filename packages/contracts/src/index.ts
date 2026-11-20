@@ -1400,6 +1400,43 @@ export function isPlainWebUrl(value: string): boolean {
   }
 }
 
+/**
+ * Multi-line agent text (an ask's prompt): what sanitizeDisplayText strips
+ * (C0/C1 controls, bidi embeddings, overrides and isolates, zero-width
+ * characters) except line breaks and tabs, which it keeps. Lines stay as they
+ * are; the whole is trimmed.
+ */
+export function sanitizeMultilineText(value: string): string {
+  let result = "";
+  for (const character of value.replace(/\r\n?/g, "\n")) {
+    const code = character.codePointAt(0) as number;
+    if (code === 0x0a || code === 0x09) result += character;
+    else if (code === 0x85) result += "\n";
+    else if (!isInvisibleOrControl(code)) result += character;
+  }
+  return result.trim();
+}
+
+/** Bidi embeddings, overrides and isolates, and the BOM: they can make shown text differ from what it says. */
+function isBidiControl(code: number): boolean {
+  return (
+    (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) || code === 0xfeff
+  );
+}
+
+/**
+ * An ask's Markdown body: bidi controls removed everywhere (code included),
+ * so what the person reads is the text's logical order. Zero-width joiners
+ * stay: emoji sequences need them.
+ */
+export function stripBidiControls(value: string): string {
+  let result = "";
+  for (const character of value) {
+    if (!isBidiControl(character.codePointAt(0) as number)) result += character;
+  }
+  return result;
+}
+
 /** One line of display text: no control characters; sanitized with sanitizeDisplayText. */
 const askLine = (max: number) =>
   z
@@ -1411,15 +1448,21 @@ const askLine = (max: number) =>
 
 export const askOptionSchema = z.object({
   label: askLine(ASK_LIMITS.optionLabelChars),
-  detail: z.string().trim().min(1).max(ASK_LIMITS.optionDetailChars).optional(),
+  /** Shown under the label; cleaned like it (line breaks become spaces). */
+  detail: z
+    .string()
+    .overwrite(sanitizeDisplayText)
+    .min(1)
+    .max(ASK_LIMITS.optionDetailChars)
+    .optional(),
   recommended: z.boolean().optional(),
 });
 export type AskOption = z.infer<typeof askOptionSchema>;
 
 export const askAttachmentRefSchema = z.object({
   uploadId: z.string().regex(/^upl_[A-Za-z0-9_-]{16}$/),
-  /** Shown under the thumbnail or as the file row's title. */
-  caption: z.string().trim().min(1).max(ASK_LIMITS.captionChars).optional(),
+  /** Shown under the thumbnail or as the file row's title; cleaned like a label. */
+  caption: z.string().overwrite(sanitizeDisplayText).min(1).max(ASK_LIMITS.captionChars).optional(),
 });
 export type AskAttachmentRef = z.infer<typeof askAttachmentRefSchema>;
 
@@ -1465,9 +1508,10 @@ export function resolveAskKind(value: {
 export const askCreateSchema = z
   .object({
     title: askLine(80),
-    prompt: z.string().trim().min(1).max(ASK_LIMITS.promptChars),
+    prompt: z.string().overwrite(sanitizeMultilineText).min(1).max(ASK_LIMITS.promptChars),
     body: z
       .string()
+      .overwrite(stripBidiControls)
       .trim()
       .min(1)
       .max(ASK_LIMITS.bodyChars)
