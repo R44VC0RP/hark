@@ -181,6 +181,21 @@ export default function RootLayout() {
           timeline below the fold.
         */}
         <Stack.Screen name="pages/[id]" options={{ ...sheetOptions, presentation: "pageSheet" }} />
+        {/*
+          An ask (SPEC 6.2) is a page sheet like a page: full height on iPad
+          in portrait, swipe down to close. Its attachments open full screen
+          over it (6.3), on paper, with a transparent bar.
+        */}
+        <Stack.Screen name="asks/[id]" options={{ ...sheetOptions, presentation: "pageSheet" }} />
+        <Stack.Screen
+          name="asks/viewer"
+          options={{
+            ...stackScreenOptions,
+            presentation: "fullScreenModal",
+            headerShown: true,
+            title: "",
+          }}
+        />
         <Stack.Screen name="join/[code]" options={sheetOptions} />
         <Stack.Screen name="critical-alerts" options={sheetOptions} />
         <Stack.Screen

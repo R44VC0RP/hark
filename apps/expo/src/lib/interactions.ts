@@ -10,14 +10,17 @@ import {
   HARK_REPLY_CATEGORY_ID,
   HARK_YES_ACTION_ID,
   HARK_YES_NO_CATEGORY_ID,
+  type InteractionCredentialResponseInput,
   type InteractionResponseInput,
   tapDestinationUrlSchema,
 } from "@hark/contracts";
+import { Directory, Paths } from "expo-file-system";
 import * as Notifications from "expo-notifications";
 import { router } from "expo-router";
 import * as SecureStore from "expo-secure-store";
 import { trackAppEvent } from "./analytics";
 import { ApiError, api } from "./api";
+import { ASK_CACHE_FOLDER } from "./asks";
 import { getCookie } from "./auth";
 import { compositeIdForPushEvent, openTopLevelDestination } from "./inbox-body";
 import { claimedPageId, joinCodeFromUrl, pagePushData } from "./teams";
@@ -26,9 +29,25 @@ export const DEVICE_ID_KEY = "hark.device.serverId";
 const RETRY_QUEUE_KEY = "hark.interaction.responseQueue.v1";
 const MAX_QUEUED_RESPONSES = 20;
 
-export type InteractionActionInput =
-  | { action: "approve" | "deny" | "yes" | "no"; actionDigest: string }
-  | { action: "reply"; response: string; actionDigest: string };
+/**
+ * An answer as the app sends it, without the device and the digest: the
+ * classic answers, and for asks a note with them, a choice, Ask for More
+ * Context and Dismiss (SPEC 2.6, 6.6).
+ */
+export type InteractionAnswer =
+  | { action: "approve" | "deny" | "yes" | "no"; note?: string }
+  | { action: "reply"; response: string }
+  | { action: "choose"; options: string[]; note?: string }
+  | { action: "more_context"; note?: string }
+  | { action: "dismiss" };
+
+/**
+ * What the retry queue stores per answer (`{ interactionId, input,
+ * responseToken? }`, key unchanged): the answer and the digest of what the
+ * person saw. The reader only checks `actionDigest`, so older entries and
+ * new actions read the same way.
+ */
+export type InteractionActionInput = InteractionAnswer & { actionDigest: string };
 
 interface QueuedResponse {
   interactionId: string;
@@ -225,11 +244,14 @@ export async function flushInteractionResponses(): Promise<void> {
         if (removedSinceRead.has(response.interactionId)) continue;
         try {
           if (response.responseToken) {
-            await api.respondToInteractionWithToken(response.interactionId, {
-              ...response.input,
-              responseToken: response.responseToken,
-              deviceId,
-            });
+            // Response tokens come with webhook prompts, which only take
+            // the classic answers (asks never carry one).
+            const credential = credentialInput(response.input, response.responseToken, deviceId);
+            if (!credential) {
+              completed.add(response.interactionId);
+              continue;
+            }
+            await api.respondToInteractionWithToken(response.interactionId, credential);
           } else {
             if (!getCookie()) continue;
             const input: InteractionResponseInput = { ...response.input, deviceId };
@@ -262,11 +284,43 @@ export async function flushInteractionResponses(): Promise<void> {
   }
 }
 
+/**
+ * A queued answer as the per-device token route takes it (the same body as
+ * before asks); null for an answer it can't take.
+ */
+function credentialInput(
+  input: InteractionActionInput,
+  responseToken: string,
+  deviceId: string,
+): InteractionCredentialResponseInput | null {
+  if (
+    input.action === "reply" ||
+    input.action === "approve" ||
+    input.action === "deny" ||
+    input.action === "yes" ||
+    input.action === "no"
+  ) {
+    return { ...input, responseToken, deviceId };
+  }
+  return null;
+}
+
+/**
+ * Sign-out and account deletion (`src/lib/account.ts`): forgets queued
+ * answers and acknowledgements, and the ask attachments downloaded to the
+ * cache (SPEC 6.3), which belong to the account.
+ */
 export async function clearInteractionResponses(): Promise<void> {
   await withQueueLock(async () => {
     await SecureStore.deleteItemAsync(RETRY_QUEUE_KEY);
     await SecureStore.deleteItemAsync(PAGE_ACK_QUEUE_KEY);
   });
+  try {
+    const folder = new Directory(Paths.cache, ASK_CACHE_FOLDER);
+    if (folder.exists) folder.delete();
+  } catch {
+    // Best effort: the system also clears caches when space runs low.
+  }
 }
 
 // On-call page acknowledgements from the lock screen use their own queue so
@@ -409,7 +463,7 @@ export async function registerInteractionCategories(): Promise<void> {
 
 /** Where a notification tap goes: a route in the router's object form. */
 export interface NotificationDestination {
-  pathname: "/pages/[id]" | "/join/[code]" | "/notification/[id]" | "/web/[id]";
+  pathname: "/pages/[id]" | "/join/[code]" | "/notification/[id]" | "/web/[id]" | "/asks/[id]";
   params: Record<string, string>;
 }
 
@@ -492,6 +546,12 @@ function openNotificationDetail(compositeId: string): void {
   );
 }
 
+function openAsk(interactionId: string): void {
+  navigateSoon(() =>
+    notificationNavigation.open({ pathname: "/asks/[id]", params: { id: interactionId } }),
+  );
+}
+
 function openWebApp(appId: string, url: string | undefined): void {
   navigateSoon(() =>
     notificationNavigation.open({
@@ -512,10 +572,22 @@ export async function handleNotificationResponse(
         url?: string;
         eventId?: string;
         appId?: string;
+        format?: string;
       }
     | undefined;
   if (await handlePageResponse(response)) return;
   if (response.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER) {
+    // An ask opens its sheet (SPEC 6.4); asks carry no tap URL. Classic
+    // prompts keep opening the app as they did.
+    if (
+      data?.format === "ask" &&
+      typeof data.interactionId === "string" &&
+      data.interactionId.length > 0
+    ) {
+      void trackAppEvent("notification_opened", { path: "/asks", properties: {} });
+      openAsk(data.interactionId);
+      return;
+    }
     // Team invites open the in-app join screen instead of the browser.
     const joinCode = joinCodeFromUrl(data?.url);
     if (joinCode) {

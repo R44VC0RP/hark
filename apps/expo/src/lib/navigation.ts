@@ -67,7 +67,11 @@ interface NavigatorState {
   preloadedRoutes?: unknown[];
 }
 
-/** Root routes presented as sheets (`app/_layout.tsx`). */
+/**
+ * Root routes presented as sheets (`app/_layout.tsx`). The attachment
+ * viewer is a full-screen modal over the ask sheet: for links it is a
+ * sheet too, and both close before anything opens.
+ */
 export const SHEET_ROUTES: ReadonlySet<string> = new Set([
   "apps/[id]",
   "pages/[id]",
@@ -75,6 +79,8 @@ export const SHEET_ROUTES: ReadonlySet<string> = new Set([
   "critical-alerts",
   "reply/[id]",
   "settings",
+  "asks/[id]",
+  "asks/viewer",
 ]);
 
 /** The root Stack's state: expo-router nests it under its own `__root` route. */
@@ -93,11 +99,52 @@ function topSheet(): { key: string; name: string; stackKey: string } | null {
   return { key: top.key, name: top.name, stackKey: stack.key };
 }
 
-/** Closes the sheet on top of the app, if any (links, and Esc and ⌘W through `escapeTopSheet`). */
+/**
+ * The sheets at the top of the root stack, top first: one, or the
+ * attachment viewer over the ask sheet that opened it.
+ */
+function topSheets(): { key: string; name: string }[] {
+  const stack = rootStack();
+  if (!stack) return [];
+  const sheets: { key: string; name: string }[] = [];
+  for (let index = stack.index ?? stack.routes.length - 1; index >= 0; index -= 1) {
+    const route = stack.routes[index] as { key?: string; name?: string } | undefined;
+    if (!route?.key || !route.name || !SHEET_ROUTES.has(route.name)) break;
+    sheets.push({ key: route.key, name: route.name });
+  }
+  return sheets;
+}
+
+/** Closes the sheet on top of the app, if any (Esc and ⌘W through `escapeTopSheet`). */
 export function closeTopSheet(): boolean {
   const sheet = topSheet();
   if (!sheet || !navigationRef) return false;
   navigationRef.dispatch({ ...StackActions.pop(), target: sheet.stackKey });
+  return true;
+}
+
+/** Closes every sheet on top of the app in one step (links: the viewer and its ask sheet). */
+function closeTopSheets(): boolean {
+  const sheet = topSheet();
+  const count = topSheets().length;
+  if (!sheet || !navigationRef || count === 0) return false;
+  navigationRef.dispatch({ ...StackActions.pop(count), target: sheet.stackKey });
+  return true;
+}
+
+/**
+ * Closes the sheet with this route key and whatever is above it (the
+ * attachment viewer over an ask sheet), in one step. A sheet's own Back
+ * would take only itself out from under the viewer. False when it isn't
+ * in the root stack.
+ */
+export function closeSheetsFrom(routeKey: string): boolean {
+  const stack = rootStack();
+  if (!stack || !navigationRef) return false;
+  const index = stack.routes.findIndex((route) => route.key === routeKey);
+  if (index <= 0) return false;
+  const top = stack.index ?? stack.routes.length - 1;
+  navigationRef.dispatch({ ...StackActions.pop(top - index + 1), target: stack.key });
   return true;
 }
 
@@ -114,7 +161,7 @@ export interface LeaveGuard {
 
 let leaveGuard: { routeKey: string; guard: LeaveGuard } | null = null;
 
-/** Reply only, while it has a draft. Returns the removal. */
+/** Reply and the ask sheet, while they have a draft. Returns the removal. */
 export function setLeaveGuard(routeKey: string, guard: LeaveGuard): () => void {
   const entry = { routeKey, guard };
   leaveGuard = entry;
@@ -123,9 +170,14 @@ export function setLeaveGuard(routeKey: string, guard: LeaveGuard): () => void {
   };
 }
 
+/**
+ * The guard of a sheet on top, also when the attachment viewer covers it:
+ * a link then asks about the ask sheet's draft before both close.
+ */
 function guardOfTopSheet(): LeaveGuard | null {
-  const sheet = topSheet();
-  return sheet && leaveGuard?.routeKey === sheet.key ? leaveGuard.guard : null;
+  const guard = leaveGuard;
+  if (!guard) return null;
+  return topSheets().some((sheet) => sheet.key === guard.routeKey) ? guard.guard : null;
 }
 
 /**
@@ -303,7 +355,7 @@ export function followLink(path: string): string | null | Promise<string | null>
  */
 function closeSheet(sheet: { key: string }): Promise<boolean> {
   const guard = guardOfTopSheet();
-  const closing = guard ? guard.ask() : Promise.resolve(closeTopSheet());
+  const closing = guard ? guard.ask() : Promise.resolve(closeTopSheets());
   return closing.then((closed) => {
     if (!closed) return false;
     const gone: Promise<void> = sheetGone(sheet.key).then(() => {

@@ -18,12 +18,22 @@ import {
 } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, AppState, Linking } from "react-native";
+import { AskRow } from "../../../src/components/inbox/ask-row";
 import { ANSWER_LABELS, projectNameFor } from "../../../src/components/inbox/format";
 import { LiveActivityRow } from "../../../src/components/inbox/live-activity-row";
 import { ProjectRow } from "../../../src/components/inbox/project-row";
 import { type RequestAction, RequestRow } from "../../../src/components/inbox/request-row";
 import { ApiError, api } from "../../../src/lib/api";
 import { publishInboxCounts } from "../../../src/lib/app-directory";
+import {
+  type AskInteraction,
+  answerText,
+  compareRequests,
+  isAsk,
+  isLater,
+  onAskClosed,
+  previewAsks,
+} from "../../../src/lib/asks";
 import { useSession } from "../../../src/lib/auth";
 import { alertFailure, haptic } from "../../../src/lib/haptics";
 import {
@@ -46,6 +56,7 @@ import {
 } from "../../../src/lib/inbox-cache";
 import { previewActive, previewPending, previewProjects } from "../../../src/lib/inbox-preview";
 import { createFocusRefreshPolicy, createRefreshSequence } from "../../../src/lib/inbox-refresh";
+import type { InteractionAnswer } from "../../../src/lib/interactions";
 import { TabRootToolbar } from "../../../src/ui/account-button";
 import { EmptyState, ErrorState, isNetworkError, LoadingState } from "../../../src/ui/empty-state";
 import { List, Row, Section } from "../../../src/ui/list";
@@ -90,7 +101,11 @@ interface RequestEntry {
   outcome: RequestOutcome | null;
 }
 
-/** Open requests plus the settled ones, each once, newest first (the order at rest). */
+/**
+ * Open requests plus the settled ones, each once, in the order at rest
+ * (SPEC 1.11): classic prompts and `now` asks, then `soon` asks, then
+ * `later` asks, newest first inside each.
+ */
 function requestEntries(
   pending: readonly InboxInteractionDto[],
   settled: ReadonlyMap<string, SettledRequest>,
@@ -101,7 +116,17 @@ function requestEntries(
       .filter((item) => !handled.has(item.id) && !settled.has(item.id))
       .map((item) => ({ item, outcome: null })),
     ...[...settled.values()].map(({ interaction, outcome }) => ({ item: interaction, outcome })),
-  ].sort((a, b) => Date.parse(b.item.createdAt) - Date.parse(a.item.createdAt));
+  ].sort((a, b) => compareRequests(a.item, b.item));
+}
+
+/** A section's count: how many still wait, in words once settled rows share it (V2-02). */
+function waitingDetail(entries: readonly RequestEntry[]): string {
+  const waiting = entries.filter((entry) => entry.outcome === null).length;
+  return waiting === entries.length
+    ? String(waiting)
+    : waiting > 0
+      ? `${waiting} waiting`
+      : "None waiting";
 }
 
 /**
@@ -173,7 +198,7 @@ export default function InboxScreen() {
     let totalUnread: number;
     if (simulatorPreview) {
       next = {
-        pending: previewPending,
+        pending: [...previewPending, ...previewAsks],
         active: previewActive,
         projects: previewProjects.projects,
       };
@@ -208,8 +233,12 @@ export default function InboxScreen() {
       totalUnread = projectResult?.totalUnread ?? 0;
     }
     // Also sets the app icon badge (pending requests plus unread
-    // notifications; the server never sends badge values itself).
-    publishInboxCounts({ unread: totalUnread, waiting: next.pending.length });
+    // notifications; the server never sends badge values itself). Later
+    // asks don't count: the badges count Needs You (SPEC 6.1).
+    publishInboxCounts({
+      unread: totalUnread,
+      waiting: next.pending.filter((item) => !isLater(item)).length,
+    });
     setLoadFailure(null);
     const visible = !covered.current && AppState.currentState === "active";
     const atRest = pulling.current || restNext.current;
@@ -253,6 +282,18 @@ export default function InboxScreen() {
           ).map((entry) => entry.item.id);
         const arrived = Date.now();
         for (const item of arrivals) arrivedAt.current.set(item.id, arrived);
+        // An arrival in Needs You pushes Later down: its rows ignore taps
+        // as an arrival does, so a tap aimed at one of their buttons can't
+        // land on the row that slid under the finger.
+        if (arrivals.some((item) => !isLater(item))) {
+          for (const entry of requestEntries(
+            current.summary?.pending ?? [],
+            currentSettledRequests(),
+            currentHandledIds(),
+          )) {
+            if (isLater(entry.item)) arrivedAt.current.set(entry.item.id, arrived);
+          }
+        }
         const placed = new Set(base);
         const nextOrder = [
           ...base,
@@ -282,6 +323,8 @@ export default function InboxScreen() {
     const quiet = () => void refresh().catch(() => {});
     const timer = setInterval(quiet, POLL_MS);
     const received = Notifications.addNotificationReceivedListener(quiet);
+    // An ask closed on the server (silent `interaction.closed`): it settles now.
+    const closed = onAskClosed(quiet);
     const appState = AppState.addEventListener("change", (state) => {
       if (state === "active") quiet();
       else if (state === "background") {
@@ -292,6 +335,7 @@ export default function InboxScreen() {
     return () => {
       clearInterval(timer);
       received.remove();
+      closed();
       appState.remove();
     };
   }, [load, ready, refresh, restOrder]);
@@ -388,28 +432,40 @@ export default function InboxScreen() {
     }
   };
 
-  const respond = useCallback(
-    async (item: InboxInteractionDto, action: RequestAction) => {
+  /**
+   * Sends an answer from a row (classic buttons, an ask's one-tap answers):
+   * only that row waits, and it settles in place with what happened.
+   */
+  const answerWith = useCallback(
+    async (item: InboxInteractionDto, answer: InteractionAnswer) => {
       if (sending.current.has(item.id) || arrivedJustNow(item.id)) return;
       sending.current.add(item.id);
       setSendingIds(new Set(sending.current));
+      const { action } = answer;
+      const text = answerText(item, {
+        action,
+        options: answer.action === "choose" ? answer.options : undefined,
+      });
+      // Asks are announced as answers ("Answer sent"); classic prompts by
+      // their word, as before.
+      const words = text ? "Answer sent" : ANSWER_LABELS[action];
       try {
-        const sent = simulatorPreview ? "sent" : await sendAnswer(item, { action });
+        const sent = simulatorPreview ? "sent" : await sendAnswer(item, answer);
         if (sent === "sent") {
           haptic.success();
           // No list animation: the row stays and shows the answer where its
           // buttons were, so nothing moves under the finger that tapped.
-          markInteractionHandled(item, action);
-          AccessibilityInfo.announceForAccessibility(ANSWER_LABELS[action]);
+          markInteractionHandled(item, action, text);
+          AccessibilityInfo.announceForAccessibility(words);
         } else if (sent === "offline" || sent === "slow") {
           // No response (no connection) or none in time (a hung
           // connection): the answer waits in the retry queue and goes out
           // when the connection works; the row says so, then shows what
           // really happened.
           haptic.warning();
-          markInteractionQueued(item, action, sent);
+          markInteractionQueued(item, action, sent, text);
           AccessibilityInfo.announceForAccessibility(
-            `${ANSWER_LABELS[action]}, ${sent === "offline" ? "will send when you’re back online" : "will send when the connection responds"}`,
+            `${words}, ${sent === "offline" ? "will send when you’re back online" : "will send when the connection responds"}`,
           );
         } else {
           // Already closed on the server (a stale tap after an answer on
@@ -425,7 +481,11 @@ export default function InboxScreen() {
                 ? `${outcome.result}, answered on another device`
                 : outcome.kind === "expired"
                   ? "Expired"
-                  : "No longer waiting",
+                  : outcome.kind === "withdrawn"
+                    ? outcome.replaced
+                      ? "Updated by the agent"
+                      : "Withdrawn"
+                    : "No longer waiting",
             );
           }
         }
@@ -443,11 +503,39 @@ export default function InboxScreen() {
     [arrivedJustNow, refresh],
   );
 
+  /** A classic request's Approve/Deny or Yes/No. */
+  const respond = useCallback(
+    (item: InboxInteractionDto, action: RequestAction) => {
+      if (action === "approve" || action === "deny" || action === "yes" || action === "no") {
+        void answerWith(item, { action });
+      }
+    },
+    [answerWith],
+  );
+
+  const answerAsk = useCallback(
+    (item: AskInteraction, answer: InteractionAnswer) => void answerWith(item, answer),
+    [answerWith],
+  );
+
   const reply = useCallback(
     (item: InboxInteractionDto, projectName: string | null) => {
       if (arrivedJustNow(item.id)) return;
       rememberInteraction(item, projectName);
       router.push({ pathname: "/reply/[id]", params: { id: item.id } });
+    },
+    [arrivedJustNow, router],
+  );
+
+  /** Opens an ask's sheet (Choose…, Reply…, the row's text); `replyField` focuses its reply field. */
+  const openAsk = useCallback(
+    (item: AskInteraction, replyField: boolean) => {
+      if (arrivedJustNow(item.id)) return;
+      rememberInteraction(item, null);
+      router.push({
+        pathname: "/asks/[id]",
+        params: replyField ? { id: item.id, focus: "reply" } : { id: item.id },
+      });
     },
     [arrivedJustNow, router],
   );
@@ -468,16 +556,37 @@ export default function InboxScreen() {
       ...entries.filter((entry) => !pinned.has(entry.item.id)),
     ];
   }, [handled, order, settled, summary]);
-  const waiting = requests.filter((request) => request.outcome === null).length;
-  // The count says how many still wait; with settled rows on screen it says
-  // so in words, so "3" never sits over five rows (V2-02).
-  const needsYouDetail =
-    waiting === requests.length
-      ? String(waiting)
-      : waiting > 0
-        ? `${waiting} waiting`
-        : "None waiting";
+  // Needs You holds classic prompts and `now` and `soon` asks; Later the
+  // `later` asks, with the same rows (SPEC 6.1). Each keeps the pinned order.
+  const needsYou = requests.filter((request) => !isLater(request.item));
+  const later = requests.filter((request) => isLater(request.item));
   const empty = requests.length === 0 && active.length === 0 && projects.length === 0;
+  const row = ({ item, outcome }: RequestEntry) =>
+    isAsk(item) ? (
+      <AskRow
+        busy={sendingIds.has(item.id)}
+        item={item}
+        key={item.id}
+        now={now}
+        onAnswer={answerAsk}
+        onOpen={openAsk}
+        outcome={outcome}
+        projectName={projectNameFor(item, projects)}
+        sending={sendingIds.has(item.id)}
+      />
+    ) : (
+      <RequestRow
+        busy={sendingIds.has(item.id)}
+        item={item}
+        key={item.id}
+        now={now}
+        outcome={outcome}
+        onRespond={respond}
+        onReply={reply}
+        projectName={projectNameFor(item, projects)}
+        sending={sendingIds.has(item.id)}
+      />
+    );
 
   return (
     <>
@@ -498,21 +607,14 @@ export default function InboxScreen() {
           )
         ) : (
           <>
-            {requests.length > 0 ? (
-              <Section detail={needsYouDetail} prominent title="Needs You">
-                {requests.map(({ item, outcome }) => (
-                  <RequestRow
-                    busy={sendingIds.has(item.id)}
-                    item={item}
-                    key={item.id}
-                    now={now}
-                    outcome={outcome}
-                    onRespond={respond}
-                    onReply={reply}
-                    projectName={projectNameFor(item, projects)}
-                    sending={sendingIds.has(item.id)}
-                  />
-                ))}
+            {needsYou.length > 0 ? (
+              <Section detail={waitingDetail(needsYou)} prominent title="Needs You">
+                {needsYou.map(row)}
+              </Section>
+            ) : null}
+            {later.length > 0 ? (
+              <Section detail={waitingDetail(later)} prominent title="Later">
+                {later.map(row)}
               </Section>
             ) : null}
             {active.length > 0 ? (
