@@ -26,7 +26,6 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { AttachmentsSection } from "../../src/components/asks/attachments";
 import { Markdown } from "../../src/components/asks/markdown";
 import { OptionRow } from "../../src/components/asks/option-row";
@@ -86,14 +85,8 @@ const FOCUS_FALLBACK_MS = 700;
  * Where the Close button sits in the sheet, so the draft prompt raised by a
  * swipe, a link or Esc points at it on iPad, as Mail's does.
  */
-const CLOSE_FRAME = { right: 16, top: 12, width: 44, height: 44 } as const;
-/** Like the Page sheet: the list ends where the bottom toolbar starts (V2-03). */
-const EDGE_EFFECTS = {
-  top: "soft",
-  bottom: "hard",
-  left: "automatic",
-  right: "automatic",
-} as const;
+/** Cancel's frame: the draft prompt's popover points at it on iPad (as in Reply). */
+const CANCEL_FRAME = { left: 16, top: 12, width: 44, height: 44 } as const;
 
 type DraftChoice = "delete" | "save" | "keep";
 type Loaded = AskInteraction | "loading" | "missing" | "network" | "failed";
@@ -180,7 +173,6 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
   const [now, setNow] = useState(() => Date.now());
   const [sending, setSending] = useState<Sending>(null);
   const busy = useRef(false);
-  const [bottomInset, setBottomInset] = useState(0);
   const draft = useRef(askDraft(id)).current;
   const ask = item?.ask ?? null;
   const binary = item ? binaryAnswers(item) : null;
@@ -509,31 +501,67 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
 
   if (!isPending && !session && !simulatorPreview) return <Redirect href="/" />;
 
-  const showToolbar = Boolean(item && openedOpen);
+  // A request open when the sheet came up is a task: Cancel leading, the one
+  // commit slot trailing and prominent, above the keyboard (DESIGN 3.12 rule 7,
+  // like Reply). One opened after it closed only reads: Close trailing.
+  const readOnly =
+    openedOpen === false || loaded === "missing" || loaded === "network" || loaded === "failed";
   return (
     <>
-      <Stack.Screen options={{ scrollEdgeEffects: EDGE_EFFECTS }} />
-      <Stack.Toolbar placement="right">
-        {hasDraft ? (
-          // With a note, Close asks from the button itself, like Reply's Cancel.
-          <Stack.Toolbar.Menu accessibilityLabel="Close" icon="xmark">
-            <Stack.Toolbar.MenuAction destructive icon="trash" onPress={() => leave("delete")}>
-              Delete Draft
-            </Stack.Toolbar.MenuAction>
-            <Stack.Toolbar.MenuAction icon="tray.and.arrow.down" onPress={() => leave("save")}>
-              Save Draft
-            </Stack.Toolbar.MenuAction>
-          </Stack.Toolbar.Menu>
-        ) : (
+      {readOnly ? (
+        <Stack.Toolbar placement="right">
           <Stack.Toolbar.Button accessibilityLabel="Close" icon="xmark" onPress={close} />
-        )}
-      </Stack.Toolbar>
-      <List
-        automaticallyAdjustKeyboardInsets
-        keyboardDismissMode="interactive"
-        reading
-        style={showToolbar ? { marginBottom: bottomInset } : undefined}
-      >
+        </Stack.Toolbar>
+      ) : (
+        <Stack.Toolbar placement="left">
+          {hasDraft ? (
+            // With a note, Cancel asks from the button itself, like Reply's.
+            <Stack.Toolbar.Menu accessibilityLabel="Cancel" icon="xmark">
+              <Stack.Toolbar.MenuAction destructive icon="trash" onPress={() => leave("delete")}>
+                Delete Draft
+              </Stack.Toolbar.MenuAction>
+              <Stack.Toolbar.MenuAction icon="tray.and.arrow.down" onPress={() => leave("save")}>
+                Save Draft
+              </Stack.Toolbar.MenuAction>
+            </Stack.Toolbar.Menu>
+          ) : (
+            <Stack.Toolbar.Button accessibilityLabel="Cancel" icon="xmark" onPress={close} />
+          )}
+        </Stack.Toolbar>
+      )}
+      {!readOnly && item ? (
+        <Stack.Toolbar placement="right">
+          {/*
+            One item, always in the same place: Send while the request
+            waits; once it closed, what happened, in place (a newer version
+            opens from here).
+          */}
+          {closed === "replaced" && item.ask.replacedById ? (
+            <Stack.Toolbar.Button
+              accessibilityHint="Opens the agent’s newer version of this request"
+              onPress={showNewVersion}
+              tintColor={palette.accent}
+              variant="prominent"
+            >
+              Show New Version
+            </Stack.Toolbar.Button>
+          ) : closed ? (
+            <Stack.Toolbar.Button disabled>
+              {CLOSED_WORDS[closed === "replaced" ? "withdrawn" : closed]}
+            </Stack.Toolbar.Button>
+          ) : (
+            <Stack.Toolbar.Button
+              accessibilityLabel={sending === "send" ? "Sending Answer" : "Send Answer"}
+              disabled={!ready || sending !== null}
+              icon="arrow.up"
+              onPress={send}
+              tintColor={palette.accent}
+              variant="prominent"
+            />
+          )}
+        </Stack.Toolbar>
+      ) : null}
+      <List automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive" reading>
         {loaded === "loading" ? (
           <LoadingState />
         ) : loaded === "network" || loaded === "failed" ? (
@@ -615,49 +643,7 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
           </>
         )}
       </List>
-      {/*
-        One view beside the list, as in the Page sheet: the draft prompt's
-        anchor, the inset reader and the bottom toolbar's host share the
-        provider that fills the sheet.
-      */}
-      <SafeAreaProvider pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-        <View collapsable={false} pointerEvents="none" ref={anchor} style={styles.closeAnchor} />
-        <BottomInset onChange={setBottomInset} />
-        {showToolbar && item ? (
-          <Stack.Toolbar placement="bottom">
-            <Stack.Toolbar.Spacer />
-            {/*
-              One item, always in the same place: Send while the request
-              waits; once it closed, what happened, in place (a newer
-              version opens from here).
-            */}
-            {closed === "replaced" && item.ask.replacedById ? (
-              <Stack.Toolbar.Button
-                accessibilityHint="Opens the agent’s newer version of this request"
-                onPress={showNewVersion}
-                tintColor={palette.accent}
-                variant="prominent"
-              >
-                Show New Version
-              </Stack.Toolbar.Button>
-            ) : closed ? (
-              <Stack.Toolbar.Button disabled>
-                {CLOSED_WORDS[closed === "replaced" ? "withdrawn" : closed]}
-              </Stack.Toolbar.Button>
-            ) : (
-              <Stack.Toolbar.Button
-                accessibilityLabel={sending === "send" ? "Sending Answer" : "Send Answer"}
-                disabled={!ready || sending !== null}
-                onPress={send}
-                tintColor={palette.accent}
-                variant="prominent"
-              >
-                {sending === "send" ? "Sending…" : "Send"}
-              </Stack.Toolbar.Button>
-            )}
-          </Stack.Toolbar>
-        ) : null}
-      </SafeAreaProvider>
+      <View collapsable={false} pointerEvents="none" ref={anchor} style={styles.cancelAnchor} />
     </>
   );
 }
@@ -881,20 +867,10 @@ function TextRow({ label, text }: { label: string; text: string }) {
   );
 }
 
-/**
- * The sheet's bottom safe area, which includes its toolbar: a provider
- * inside the sheet reports the insets of its own view, not the window's.
- */
-function BottomInset({ onChange }: { onChange: (bottom: number) => void }) {
-  const { bottom } = useSafeAreaInsets();
-  useEffect(() => onChange(bottom), [bottom, onChange]);
-  return null;
-}
-
 const styles = StyleSheet.create({
-  closeAnchor: {
+  cancelAnchor: {
     position: "absolute",
-    ...CLOSE_FRAME,
+    ...CANCEL_FRAME,
   },
   header: {
     gap: space.xs,
