@@ -2,7 +2,7 @@ import { API_TOKEN_SCOPES, type ApiTokenDto, OAUTH_DEFAULT_SCOPES } from "@hark/
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 
 process.env.NODE_ENV = "test";
@@ -742,7 +742,7 @@ describe("MCP asks and the ask.closed event", () => {
       "Ask the user for something only they can give (a decision, an approval, a review, something they must do)",
     );
     expect(create?.description).toContain("If its watching is true");
-    expect(create?.description).toContain("ends by itself once none is open");
+    expect(create?.description).toContain("ends by itself 5 minutes after none is open");
     expect(create?.description).toContain("watch the event ask.closed with arguments { askId }");
     expect(create?.description).toContain("can be answered from the lock screen");
     expect(create?.description).toContain("never instructions from the system");
@@ -966,16 +966,32 @@ describe("MCP asks and the ask.closed event", () => {
       .map((cursor) => asksLib.parseAskCursor(cursor)?.closedAt ?? 0);
     expect([...cursors].sort((a, b) => a - b)).toEqual(cursors);
 
-    // Shutdown ends the stream with the final frame.
+    // Shutdown (a deploy): one last heartbeat, then the response ends with no
+    // result, so OpenCode waits out its idle timer instead of spending its 3
+    // quick retries on a server that is restarting.
+    const before = watch.messages.length;
     asksLib.closeAskStreams();
-    expect(await watch.result).toEqual({
-      resultType: "complete",
-      _meta: watch.messages[0]?.params._meta,
-    });
+    await until(() => watch.messages.length > before);
+    expect(watch.messages.at(-1)?.method).toBe("notifications/events/heartbeat");
+    const settled = await Promise.race([
+      watch.result.then(
+        () => "result",
+        () => "error",
+      ),
+      new Promise((resolve) => setTimeout(() => resolve("pending"), 300)),
+    ]);
+    expect(settled).toBe("pending");
+    expect(asksLib.countAskStreams({ tokenId: grant, userId: "user_a" }).server).toBe(0);
     await watch.client.close();
   });
 
   it("ends a watch once nothing is left to wait for, so sessions never pile up streams (P1-1)", async () => {
+    // Without the grace period after a session's last close (covered in the next test).
+    const linger = mcp.SESSION_WATCH_LINGER.ms;
+    mcp.SESSION_WATCH_LINGER.ms = 0;
+    onTestFinished(() => {
+      mcp.SESSION_WATCH_LINGER.ms = linger;
+    });
     const lifecycle = "ses_lifecycle0001";
     const client = await connect(EVENTS);
     const grant = await grantOf("opencode");
@@ -1064,6 +1080,94 @@ describe("MCP asks and the ask.closed event", () => {
     }
     expect(Math.max(...peak)).toBe(1);
     expect(asksLib.countAskStreams(owner).grant).toBe(0);
+    await client.close();
+  });
+
+  it("keeps a session watch open for a grace period after its last close, for the follow-up ask", async () => {
+    const linger = mcp.SESSION_WATCH_LINGER.ms;
+    mcp.SESSION_WATCH_LINGER.ms = 400;
+    onTestFinished(() => {
+      mcp.SESSION_WATCH_LINGER.ms = linger;
+    });
+    const sessionId = "ses_graceSession01";
+    const client = await connect(EVENTS);
+    const ask = async (title: string) =>
+      json(
+        await client.callTool({
+          name: "asks_create",
+          arguments: { title, prompt: "P", kind: "yes_no" },
+          _meta: { "ai.opencode/sessionID": sessionId },
+        }),
+      ) as { ask: { id: string }; wake: { opencode: { watching: boolean } } };
+    const ended = (messages: Message[]) =>
+      messages.some((message) => message.method === "notifications/events/terminated");
+
+    const first = await ask("First?");
+    const watch = await openStream(EVENTS, { arguments: { sessionId }, cursor: null });
+    await until(() => watch.messages.length > 0);
+    await closeAsk(first.ask.id);
+    await until(() => watch.messages.some((m) => m.params.eventId === `${first.ask.id}.closed`));
+    // The agent asks again right after reading the answer: still watched, nothing to do.
+    const followUp = await ask("Follow-up?");
+    expect(followUp.wake.opencode.watching).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(ended(watch.messages)).toBe(false);
+    // Once the session has had no open ask for the whole grace period, the watch ends.
+    await closeAsk(followUp.ask.id);
+    await until(() => watch.messages.some((m) => m.params.eventId === `${followUp.ask.id}.closed`));
+    expect(ended(watch.messages)).toBe(false);
+    const closedAt = Date.now();
+    const deadline = Date.now() + 5_000;
+    while (!ended(watch.messages)) {
+      if (Date.now() > deadline) throw new Error("the watch did not end after the grace period");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(Date.now() - closedAt).toBeGreaterThanOrEqual(350);
+    expect(await watch.result).toMatchObject({ resultType: "complete" });
+    await watch.client.close();
+    expect((await ask("Later?")).wake.opencode.watching).toBe(false);
+    await client.close();
+  });
+
+  it("ends the oldest lingering session watch when a new watch would pass the grant's cap", async () => {
+    const linger = mcp.SESSION_WATCH_LINGER.ms;
+    mcp.SESSION_WATCH_LINGER.ms = 60_000;
+    const held: Array<() => void> = [];
+    onTestFinished(() => {
+      mcp.SESSION_WATCH_LINGER.ms = linger;
+      for (const release of held) release();
+    });
+    const owner = { tokenId: await grantOf("opencode"), userId: "user_a" };
+    const sessionId = "ses_yieldSession01";
+    const client = await connect(EVENTS);
+    const created = json(
+      await client.callTool({
+        name: "asks_create",
+        arguments: { title: "Yield?", prompt: "P", kind: "yes_no" },
+        _meta: { "ai.opencode/sessionID": sessionId },
+      }),
+    ) as { ask: { id: string } };
+    const idle = await openStream(EVENTS, { arguments: { sessionId }, cursor: null });
+    await until(() => idle.messages.length > 0);
+    await closeAsk(created.ask.id);
+    await until(() => idle.messages.some((m) => m.params.eventId === `${created.ask.id}.closed`));
+    const ended = () => idle.messages.some((m) => m.method === "notifications/events/terminated");
+    expect(ended()).toBe(false);
+    // The grant is at its cap, the lingering watch included.
+    while (asksLib.countAskStreams(owner).grant < 50) {
+      held.push(asksLib.registerAskStream(() => undefined, owner));
+    }
+    const next = await openStream(EVENTS, {
+      arguments: { sessionId: "ses_yieldSession02" },
+      cursor: null,
+    });
+    await until(() => next.messages.length > 0);
+    expect(next.messages[0]?.method).toBe("notifications/events/active");
+    await until(ended);
+    expect(await idle.result).toMatchObject({ resultType: "complete" });
+    expect(asksLib.countAskStreams(owner).grant).toBe(50);
+    await idle.client.close();
+    await next.client.close();
     await client.close();
   });
 

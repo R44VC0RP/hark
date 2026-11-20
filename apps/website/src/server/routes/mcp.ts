@@ -18,7 +18,7 @@ import {
   type ServerNotification,
   type ServerRequest,
 } from "@modelcontextprotocol/sdk/types.js";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { z } from "zod";
@@ -358,7 +358,7 @@ export const SESSION_WATCH_EXPIRES = "in 8 days";
 export const WATCHING_NOTE =
   "A Hark watch for this session is open: it will wake you when they answer. Don't create another.";
 export const NOT_WATCHING_NOTE =
-  "No Hark watch is open for this session. Look at automation_list: if a Hark ask.closed watch for this session is active, leave it; if it is paused, resume it with automation_resume (it replays what it missed); if there is none, create one with automation_create using trigger (add server: the name of this Hark server in your config, the prefix of this tool's name), action and expires below. A watch ends by itself once this session has no open asks.";
+  "No Hark watch is open for this session. Look at automation_list: if a Hark ask.closed watch for this session is active, leave it; if it is paused, resume it with automation_resume (it replays what it missed); if there is none, create one with automation_create using trigger (add server: the name of this Hark server in your config, the prefix of this tool's name), action and expires below. A watch ends by itself 5 minutes after this session's last open ask closed. If automation_create is missing or fails (event automations off), wait with asks_wait instead.";
 
 /** Session watches streaming in this process, by grant and session (for wake.opencode.watching). */
 const sessionStreams = new Map<string, number>();
@@ -368,22 +368,39 @@ export function isSessionWatched(tokenId: string, sessionId: string): boolean {
   return (sessionStreams.get(sessionKey(tokenId, sessionId)) ?? 0) > 0;
 }
 
-/** This grant's asks from the session that still wait for an answer. */
-function sessionHasOpenAsks(tokenId: string, sessionId: string): boolean {
-  return (
-    db
-      .select({ id: interaction.id })
-      .from(interaction)
-      .where(
-        and(
-          eq(interaction.requesterTokenId, tokenId),
-          eq(interaction.sessionId, sessionId),
-          eq(interaction.status, "pending"),
-        ),
-      )
-      .limit(1)
-      .get() !== undefined
-  );
+/**
+ * How long a session watch stays open after the session's last open ask
+ * closed. An agent usually asks again right after reading an answer (a re-ask
+ * after More Context, a follow-up), and that ask is then covered without the
+ * agent touching its watch; sessions done asking still release their stream
+ * within minutes, so streams per grant stay far below the cap. (Tests shorten it.)
+ */
+export const SESSION_WATCH_LINGER = { ms: 5 * 60_000 };
+
+/**
+ * Session watches inside that grace period (no open ask), oldest first. At a
+ * grant's or account's stream cap the oldest one ends to make room, so the
+ * grace never costs a session its watch.
+ */
+const lingeringWatches = new Set<{ tokenId: string; userId: string; yieldSlot: () => void }>();
+
+const SESSION_IDLE_REASON =
+  "Watch ended: this session has no open Hark asks. After your next asks_create, follow its wake.opencode (resume this watch or create one).";
+
+/** Whether the grant's session has open asks, and when its last ask closed (ms). */
+function sessionAskState(
+  tokenId: string,
+  sessionId: string,
+): { open: boolean; lastClosedAt: number | null } {
+  const row = db
+    .select({
+      open: sql<number>`coalesce(sum(case when ${interaction.status} = 'pending' then 1 else 0 end), 0)`,
+      lastClosedAt: sql<number | null>`max(${interaction.closedAt})`,
+    })
+    .from(interaction)
+    .where(and(eq(interaction.requesterTokenId, tokenId), eq(interaction.sessionId, sessionId)))
+    .get();
+  return { open: (row?.open ?? 0) > 0, lastClosedAt: row?.lastClosedAt ?? null };
 }
 
 export const SESSION_WATCH_CODE =
@@ -512,12 +529,15 @@ function streamStart(
  * confirms with `active`, replays closes after the cursor, then delivers new
  * ones as they happen, with heartbeats that re-check the grant and re-query
  * the database. Resolves with the empty result when the server ends it (one
- * hour, shutdown, revoked access); a client abort just releases it.
+ * hour, revoked access); a shutdown ends the response without a result (see
+ * endForRestart); a client abort just releases it.
  */
 async function streamAskEvents(
   token: ApiTokenRow,
   params: Record<string, unknown>,
   extra: ToolExtra,
+  /** Ends this request's HTTP response without sending a result (closes its transport). */
+  endResponse: () => Promise<void>,
 ): Promise<Record<string, unknown>> {
   const input = parseStreamInput(params);
   if (!token.scopes.includes("interactions:read")) {
@@ -531,7 +551,17 @@ async function streamAskEvents(
   }
   const owner = { tokenId: token.id, userId: token.userId };
   // Checked here and registered below in the same synchronous step (no await between).
-  const limit = askStreamLimitHit(owner);
+  let limit = askStreamLimitHit(owner);
+  if (limit === "grant" || limit === "account") {
+    const scope = limit;
+    const idle = [...lingeringWatches].find((watch) =>
+      scope === "grant" ? watch.tokenId === owner.tokenId : watch.userId === owner.userId,
+    );
+    if (idle) {
+      idle.yieldSlot();
+      limit = askStreamLimitHit(owner);
+    }
+  }
   if (limit) {
     const max = {
       grant: ASK_QUOTAS.streamsPerGrant,
@@ -568,6 +598,18 @@ async function streamAskEvents(
     let heartbeat: ReturnType<typeof setTimeout> | undefined;
     let pumping: Promise<void> | undefined;
     let pumpAgain = false;
+    const openedAt = Date.now();
+    let lingerCheck: ReturnType<typeof setTimeout> | undefined;
+    const lingering = {
+      tokenId: token.id,
+      userId: token.userId,
+      /** Frees this stream's slot now (another stream is waiting for it), then ends it. */
+      yieldSlot: () => {
+        lingeringWatches.delete(lingering);
+        unregister();
+        endWatch(SESSION_IDLE_REASON).catch(fail);
+      },
+    };
     // A watch on one session (not one ask) counts as that session's watch.
     const watchedSession =
       input.filter.sessionId && !input.filter.askId
@@ -587,6 +629,8 @@ async function streamAskEvents(
       }
       clearTimeout(heartbeat);
       clearTimeout(lifetime);
+      clearTimeout(lingerCheck);
+      lingeringWatches.delete(lingering);
       unsubscribe();
       unregister();
       extra.signal.removeEventListener("abort", onAbort);
@@ -695,12 +739,24 @@ async function streamAskEvents(
           reason = "Watch ended: the ask closed and its answer was sent. Read it with asks_get.";
         }
       } else if (input.filter.sessionId) {
-        if (!sessionHasOpenAsks(token.id, input.filter.sessionId)) {
-          reason =
-            "Watch ended: this session has no open Hark asks. After your next asks_create, follow its wake.opencode (resume this watch or create one).";
+        const state = sessionAskState(token.id, input.filter.sessionId);
+        if (state.open) lingeringWatches.delete(lingering);
+        else {
+          // Idle since the last close (or since this stream opened, if later).
+          const idleFor = Date.now() - Math.max(state.lastClosedAt ?? 0, openedAt);
+          const left = SESSION_WATCH_LINGER.ms - idleFor;
+          if (left > 0) {
+            lingeringWatches.add(lingering);
+            clearTimeout(lingerCheck);
+            lingerCheck = setTimeout(() => void pump(), left + 50);
+            return;
+          }
+          reason = SESSION_IDLE_REASON;
         }
       }
-      if (!reason) return;
+      if (reason) await endWatch(reason);
+    };
+    const endWatch = async (reason: string) => {
       await send("notifications/events/terminated", {
         error: {
           code: EVENT_ERRORS.notFound,
@@ -722,15 +778,16 @@ async function streamAskEvents(
      * emitter missed), else a heartbeat with the cursor checked up to, which
      * keeps a quiet watch's saved cursor recent. `send` re-checks the grant.
      */
+    const heartbeatCursor = () => {
+      const checked = { closedAt: Date.now() - EVENT_LOOKBACK_MS, id: "" };
+      return { cursor: forward(compareCursors(checked, position) > 0 ? checked : position) };
+    };
     const beat = async () => {
       if (closed) return;
       const before = messages;
       await pump();
       if (messages === before && !closed) {
-        const checked = { closedAt: Date.now() - EVENT_LOOKBACK_MS, id: "" };
-        await send("notifications/events/heartbeat", () => ({
-          cursor: forward(compareCursors(checked, position) > 0 ? checked : position),
-        }));
+        await send("notifications/events/heartbeat", heartbeatCursor);
       }
     };
     const beatSafely = () => {
@@ -743,7 +800,23 @@ async function streamAskEvents(
       if (closedAsk.tokenId === token.id) queueMicrotask(() => void pump());
     });
     // (pump catches its own failures.)
-    const unregister = registerAskStream(() => finish(complete), owner);
+    /**
+     * Shutdown (every deploy): one last heartbeat, then the response ends with
+     * no result. OpenCode reopens a stream that ended with a result only 3
+     * times, 1 s apart, then pauses the watch for good, so a restart longer
+     * than ~3 s would pause every watch. A stream that ends without a result
+     * is reopened when OpenCode's 60-s idle timer (from this heartbeat) runs
+     * out, by when the next process serves it; the cursor replays the gap.
+     */
+    const endForRestart = async () => {
+      if (closed) return;
+      await send("notifications/events/heartbeat", heartbeatCursor);
+      await endResponse();
+      finish();
+    };
+    const unregister = registerAskStream(() => {
+      endForRestart().catch(() => finish());
+    }, owner);
     const lifetime = setTimeout(() => finish(complete), ASK_STREAM_TIMING.lifetimeMs);
     extra.signal.addEventListener("abort", onAbort, { once: true });
     if (extra.signal.aborted) {
@@ -778,7 +851,7 @@ function registerEvents(server: McpServer, token: ApiTokenRow): void {
     events: [ASK_CLOSED_EVENT],
   }));
   server.server.setRequestHandler(eventsStreamRequestSchema, (request, extra) =>
-    streamAskEvents(token, request.params ?? {}, extra),
+    streamAskEvents(token, request.params ?? {}, extra, () => server.close()),
   );
 }
 

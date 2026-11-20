@@ -321,9 +321,10 @@ Uploads not attached to an ask are deleted after a day. With harkctl alone,
 `harkctl ask create … --attach before.png --caption "Before"` uploads with your login.
 
 Add up to 5 `links` (`{ "title", "url" }`, http or https) for pull requests, artifacts and dashboards.
-OpenCode sends your session ID with every tool call and harkctl adds repo, branch, machine and
-directory when it uploads; without uploads, pass `context: { "repo", "branch", "model", "machine" }`
-when you know them.
+OpenCode sends your session ID with every tool call and harkctl adds the session title, model,
+repo, branch, machine and directory when it uploads. Without uploads, `harkctl ask context` prints
+the same `{ "context": { … } }` to pass as `context`; or pass `context: { "repo", "branch", "model",
+"machine" }` with what you know.
 
 ### Send It
 
@@ -353,8 +354,9 @@ harkctl ask create "Merge #7012 before the billing migration finishes?" \
   --link "PR #7012=https://github.com/acme/app/pull/7012"
 ```
 
-The result has `ask.id` (`int_…`). `accepted: 0` with a `delivery` reason means no phone got it; tell
-the user instead of waiting.
+The result has `ask.id` (`int_…`). `accepted: 0` with a `delivery` reason means no phone got a push:
+tell the user once, but the ask is still open in the Hark app, where they can answer it, so still get
+the answer as below.
 
 ### Get the Answer
 
@@ -365,7 +367,7 @@ Use the first that works:
    - `watching: true`: a Hark watch for this session is already open. Do nothing more.
    - `watching: false`: look at `automation_list` (in Code Mode, `tools.opencode.automation_list`). A Hark
      `ask.closed` watch for this session that is **active**: leave it. **Paused** (for example after Hark
-     was unreachable for a few seconds, or "Watch ended" after its last ask closed): resume it with
+     was unreachable for too long, or "Watch ended" after its last ask closed): resume it with
      `automation_resume`; it replays what it missed. **None**: create one with `automation_create`,
      passing `wake.opencode`'s `trigger`, `action` and `expires`, plus `server` in the trigger:
 
@@ -384,15 +386,26 @@ Use the first that works:
    `server` is the name of the Hark MCP server in the user's OpenCode config: the prefix of its tool
    names (`hark` in `hark_asks_create`). One watch covers every ask from the session. It also
    delivers a close from the 10 minutes before you created it, so an answer that beat you to it
-   still wakes you. It ends by itself once the session has no open asks (`automation_list` then
+   still wakes you. It stays open for 5 minutes after your last open ask closed, so a follow-up
+   ask right after reading an answer is covered too, then ends by itself (`automation_list` then
    shows it paused with "Watch ended: …"; that is expected). Then keep working on something else,
    or end your turn. Each time the user answers, your session receives that prompt; read the answer
    with `asks_get`. If `automation_create` is missing, says automations or event automations are
    disabled, or reports a limit, use 2 and 3 instead; don't retry it and don't change the user's
    OpenCode config yourself. Other clients with MCP Events: watch `ask.closed` with arguments
    `{ "askId" }` for each ask.
+
+   When Hark restarts (every deploy), the watch reconnects by itself, usually within a minute, and
+   then delivers anything answered meanwhile. If `automation_list` ever shows your Hark watch
+   paused with a connection error (Hark was unreachable for longer), resume it with
+   `automation_resume`; it replays what it missed. And whenever your session wakes for any other
+   reason (the user writes, another automation fires) while you have open asks, check them with
+   `asks_get` (or `asks_list`) before going on: an answer may be waiting.
 2. **`asks_wait`** `{ "id", "timeoutSeconds" }` (up to 600 seconds per call) while you have nothing else to
    do. It returns `timedOut: true` when there is no answer yet; the ask stays open on their phone.
+   Use it whenever you can't watch: no OpenCode, or `automation_create` is missing or fails (for
+   example "Event automations require experimental.mcp_events"). If the user asked you to carry on
+   once they answer, keep calling it until the ask closes; don't stop and ask them to tell you.
 3. **`asks_get`** `{ "id" }` later, for example when the user is back. `asks_list` shows your open asks and
    those closed in the last 7 days.
 
