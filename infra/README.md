@@ -100,18 +100,58 @@ and keeps attachments off.
 
 **Before turning them on** (security review, "before enabling uploads"):
 
-- Already in the server, nothing to set: per-account, per-IP and server-wide
-  slots for uploads (3 / 3 / 8) and downloads (12 / 24 / 64); idle, minimum-rate
-  and deadline cut-offs in both directions; an 8 GiB daily download budget per
-  account; S3 client timeouts and a 128-socket pool; event-stream caps (12 per
-  grant, 16 per account, 400 per server) with fair eviction; 50 undelivered
-  asks a day per account. Each limit, when hit, writes at most one `[limits]` line
-  a minute: `journalctl CONTAINER_NAME=hark-hark-1 | grep '\[limits\]'`.
+- Already in the server, nothing to set:
+  - slots for uploads (3 per account, 3 per IP, 8 per server) and downloads
+    (12 / 24 / 256); a full download pool ends the newest download of the
+    account holding the most, so a few accounts can't take it all;
+  - idle, minimum-rate and deadline cut-offs in both directions;
+  - an 8 GiB daily download budget per account;
+  - S3 client timeouts and a 512-socket pool;
+  - event-stream caps (12 per grant, 16 per account, 400 per server) with fair
+    eviction;
+  - 50 undelivered asks a day per account.
+- **Client IP:** the per-IP caps (and every per-IP rate limit) count only
+  `TRUSTED_CLIENT_IP_HEADER=cf-connecting-ip`, which Cloudflare overwrites on
+  every request and which is safe because the tunnel is the only way in. Never
+  point it at `X-Forwarded-For` or another list header: its first element is
+  whatever the client sent. A request without the header holds no IP's slots.
+- **The `[limits]` lines page nobody.** Each limit, when hit, writes at most one
+  line a minute, to journald only:
+  `journalctl CONTAINER_NAME=hark-hark-1 | grep '\[limits\]'`. To be told, use the
+  host timer under "Disk alarm" (it posts them too), or ship journald to
+  CloudWatch Logs with a metric filter and alarm on it.
+- **Counters reset on deploy:** these are in memory and start at zero after
+  every deploy or restart:
+  - slot counts (harmless: open downloads end with the old process);
+  - the 8 GiB daily download budget (an account that used its day gets
+    another 8 GiB);
+  - the close-push window and the `[limits]` throttle.
+
+  The upload quotas (2 GiB stored, 1 GiB and 200 files a day) and the 50
+  undelivered asks a day are counted from the database and survive. When
+  reading the alarms, remember that a restart during an attack forgives the
+  attacker's day.
 - Kill switch: `ATTACHMENTS_DRIVER=off` (put-env, then Production Update) stops
   uploads and downloads at once (503 `uploads_unavailable`); asks keep working.
 - Set up in AWS:
-  - **Disk alarm:** a CloudWatch alarm on the root volume's disk use. This needs
-    the CloudWatch agent's `disk_used_percent` on `/`; alarm at 80%.
+  - **Disk alarm.** CloudWatch has no disk-use metric of its own, and nothing on
+    the host publishes one yet. Pick one:
+    - **CloudWatch agent:**
+      1. Install `amazon-cloudwatch-agent` (`dnf install`; add it to
+         `host/bootstrap.sh`).
+      2. Give it a config that collects `disk` `used_percent` for `/` (it
+         becomes `CWAgent` `disk_used_percent`).
+      3. Attach the managed policy `CloudWatchAgentServerPolicy` to the
+         instance role in `lib/hark-stack.ts`.
+      4. Add an alarm at 80% on the alert topic.
+    - **Or only what the host already has:** a systemd timer every 15 minutes
+      that runs `df --output=pcent /` and
+      `journalctl CONTAINER_NAME=hark-hark-1 --since -15min | grep '\[limits\]'`.
+      When the disk is over 80% or there is any `[limits]` line, it posts them
+      with `curl` to `OPS_WEBHOOK_URL`: the Hark webhook the server already
+      uses for its own error alerts (set it in the production env file if it
+      isn't). The post goes through Hark itself, so it can't report Hark being
+      down; the EC2 status-check alarm covers the host.
   - **Network alarm:** a CloudWatch alarm on the instance's `NetworkOut`, well
     below the t4g.small baseline. For example, more than 5 GB in an hour.
   - **Bucket metrics:** S3 metrics on the attachments bucket: `BucketSizeBytes`,
