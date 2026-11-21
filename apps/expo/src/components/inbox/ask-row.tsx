@@ -5,6 +5,7 @@ import {
   type AskInteraction,
   binaryAnswers,
   PRIORITY_WORDS,
+  readableText,
   recommendedLabels,
 } from "../../lib/asks";
 import { formatAgo, formatTimeLeft, spokenTime } from "../../lib/dates";
@@ -13,7 +14,7 @@ import type { InteractionAnswer } from "../../lib/interactions";
 import { spoken } from "../../ui/a11y";
 import { SourceAvatar } from "../../ui/avatar";
 import { Button } from "../../ui/button";
-import { Cell, useStackedRows, useTextMeasure } from "../../ui/list";
+import { Cell, useBreakable, useStackedRows, useTextMeasure } from "../../ui/list";
 import { Text, useFontScale } from "../../ui/text";
 import { colors, metrics, space } from "../../ui/tokens";
 import { outcomeLine } from "./format";
@@ -43,7 +44,7 @@ interface AskRowProps {
  * left · 2 Attachments", then its answers. When the title and prompt are the
  * whole question, yes/no and approval answer in one tap, and so does Accept
  * (every recommended option); Choose… and Reply… open the sheet. An ask with
- * a body, attachments or links has one prominent Review… instead. The text
+ * a body, attachments or links has one bordered Review… instead. The text
  * opens the sheet too. Once it stops waiting, the row keeps its exact size:
  * the meta line and the buttons stay laid out, invisible and inert, and
  * what happened is drawn over their space.
@@ -59,6 +60,7 @@ export const AskRow = memo(function AskRow({
   onOpen,
 }: AskRowProps) {
   const stacked = useStackedRows();
+  const breakable = useBreakable();
   const measure = useTextMeasure();
   const wide = measure !== null;
   const scale = useFontScale();
@@ -76,8 +78,12 @@ export const AskRow = memo(function AskRow({
   const where = ask.context?.repo ?? projectName;
   const attachments = ask.attachments.length;
   const attachmentWords =
-    attachments > 0 ? `${attachments} ${attachments === 1 ? "Attachment" : "Attachments"}` : null;
-  const timing = `${PRIORITY_WORDS[ask.priority]} · ${formatTimeLeft(item.expiresAt, now)}`;
+    attachments > 0 ? `${attachments} ${attachments === 1 ? "attachment" : "attachments"}` : null;
+  // The classic rows' grammar (AV-05): clock "24 hr left", then "Time
+  // Sensitive" for a "now" ask; "soon" and "later" say nothing.
+  const timeLeft = formatTimeLeft(item.expiresAt, now);
+  const priorityWords = PRIORITY_WORDS[ask.priority];
+  const timing = priorityWords ? `${timeLeft} · ${priorityWords}` : timeLeft;
   const recommendation = recommended.length > 0 ? `Recommended: ${recommended.join(", ")}` : null;
   const settled = outcome !== null;
   const inactive = busy || settled;
@@ -85,12 +91,13 @@ export const AskRow = memo(function AskRow({
 
   const open = (reply: boolean) => onOpen(item, reply);
   const accept = () => onAnswer(item, { action: "choose", options: recommended });
-  // The button that opens the sheet: Review… (prominent, the row's one
-  // action), Choose…, Reply…, or Edit Draft… with a draft.
+  // The button that opens the sheet: Review…, Choose…, Reply…, or Edit
+  // Draft… with a draft. All bordered: filled accent is for buttons that
+  // answer (AV-09); these only open the sheet.
   const sheetButton = review
     ? {
         title: draft ? "Edit Draft…" : "Review…",
-        symbol: draft ? ("pencil" as const) : undefined,
+        symbol: draft ? ("pencil" as const) : ("doc.text.magnifyingglass" as const),
         hint: draft ? "Opens your saved answer" : "Opens the request to read it and answer",
         reply: false,
       }
@@ -141,13 +148,13 @@ export const AskRow = memo(function AskRow({
     else if (name === "reply") open(true);
   };
   const source = where ? `${item.sourceName}, ${where}` : item.sourceName;
+  // No bidi or zero-width tricks in what the row shows or speaks (AR1-15).
+  const prompt = readableText(item.prompt, { lines: true });
   const label = spoken(
     item.title,
-    item.prompt,
+    prompt,
     source,
-    result
-      ? result.text
-      : spokenTime(`${PRIORITY_WORDS[ask.priority]}, ${formatTimeLeft(item.expiresAt, now)}`),
+    result ? result.text : spokenTime(priorityWords ? `${timeLeft}, ${priorityWords}` : timeLeft),
     result ? result.note : recommendation,
     result ? null : attachmentWords,
   );
@@ -157,14 +164,20 @@ export const AskRow = memo(function AskRow({
       {formatAgo(item.createdAt, now)}
     </Text>
   );
-  // "Now · 13 min left · 📎 2 Attachments". It keeps its line in every state;
-  // settled, it is invisible and the note is drawn over it.
+  // "🕘 13 min left · Time Sensitive · 📎 2 attachments". It keeps its line in
+  // every state; settled, it is invisible and the note is drawn over it.
   const metaLine = (
     <View
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       style={[styles.meta, settled && styles.spent]}
     >
+      <SymbolView
+        name="clock"
+        size={Math.round(12 * scale)}
+        style={styles.clock}
+        tintColor={colors.tertiaryLabel}
+      />
       <Text color="tertiaryLabel" tabular variant="footnote">
         {attachmentWords ? `${timing} · ` : timing}
       </Text>
@@ -231,11 +244,19 @@ export const AskRow = memo(function AskRow({
         {item.title}
       </Text>
       <Text color="secondaryLabel" numberOfLines={stacked ? undefined : 3} variant="subheadline">
-        {item.prompt}
+        {prompt}
       </Text>
       {recommendation ? (
-        <Text numberOfLines={stacked ? undefined : 2} variant="subheadline">
-          {recommendation}
+        // Dims with the title once settled, so it never outranks it (AV-10).
+        <Text
+          color={settled ? "secondaryLabel" : "label"}
+          numberOfLines={stacked ? undefined : 2}
+          variant="subheadline"
+        >
+          {/* At accessibility sizes a word wider than the line breaks between
+              syllables ("Recom-mended:", never "Recommended / : Filled");
+              below that a label's own hyphen holds ("eu-west-1" moves whole). */}
+          {stacked ? breakable(recommendation) : holdHyphens(recommendation)}
         </Text>
       ) : null}
       {wide ? meta : null}
@@ -285,7 +306,7 @@ export const AskRow = memo(function AskRow({
               // alone, as SPEC 6.1 has it; full width it leads with its symbol.
               symbol={accepts ? undefined : sheetButton.symbol}
               title={sheetButton.title}
-              variant={review ? "prominent" : "bordered"}
+              variant="bordered"
             />
             {accepts ? (
               <Button
@@ -401,6 +422,11 @@ function OutcomeLine({
   );
 }
 
+/** Hyphens inside a label ("eu-west-1", "v2-beta") as non-breaking hyphens, so a line breaks between labels. */
+function holdHyphens(text: string): string {
+  return text.replace(/([\p{L}\p{N}])-(?=[\p{L}\p{N}])/gu, "$1\u2011");
+}
+
 const styles = StyleSheet.create({
   row: {
     flexDirection: "column",
@@ -450,6 +476,9 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
     alignItems: "center",
     marginTop: space.xxs,
+  },
+  clock: {
+    marginRight: space.xxs,
   },
   attachments: {
     flexDirection: "row",

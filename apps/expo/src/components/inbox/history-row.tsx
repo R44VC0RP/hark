@@ -19,8 +19,10 @@ export const HISTORY_AVATAR = 30;
  * Notifications open their detail screen and answered asks their sheet,
  * read-only (chevron, SPEC 6.7); Live Activities and other responses with
  * a detail expand and collapse on tap; the others are not pressable. At accessibility text sizes titles and meta wrap and the result
- * stacks under the text (3.6, 3.10). On wide windows the text keeps the
- * measure and the result stays on the trailing edge (3.6).
+ * stacks under the text (3.6, 3.10). Otherwise the result shares the
+ * title's line only, as Mail's date does, at most 40 % of it, so an ask's
+ * long answer never squeezes the detail and meta lines (AV-07). On wide
+ * windows the text keeps the measure (3.6).
  */
 export const HistoryRow = memo(function HistoryRow({
   item,
@@ -63,12 +65,24 @@ export const HistoryRow = memo(function HistoryRow({
       <Text
         color={mark?.accent ? "accent" : "secondaryLabel"}
         numberOfLines={stacked ? undefined : 1}
+        style={styles.resultText}
         variant="footnote"
       >
         {item.result}
       </Text>
     </View>
   ) : null;
+  const title = (
+    <Text
+      // Two lines from xxxLarge (R-02: titles beside the result were cut).
+      numberOfLines={expanded || stacked ? undefined : largeText ? 2 : 1}
+      style={styles.title}
+      variant="subheadline"
+      weight="600"
+    >
+      {item.title}
+    </Text>
+  );
   return (
     <Cell
       accessibilityHint={
@@ -101,14 +115,14 @@ export const HistoryRow = memo(function HistoryRow({
     >
       <SourceAvatar name={item.sourceName} size={HISTORY_AVATAR} url={item.sourceImageUrl} />
       <View style={[styles.copy, measure]}>
-        <Text
-          // Two lines from xxxLarge (R-02: titles beside the result were cut).
-          numberOfLines={expanded || stacked ? undefined : largeText ? 2 : 1}
-          variant="subheadline"
-          weight="600"
-        >
-          {item.title}
-        </Text>
+        {stacked || !result ? (
+          title
+        ) : (
+          <View style={styles.titleLine}>
+            {title}
+            <View style={styles.resultBeside}>{result}</View>
+          </View>
+        )}
         {item.detail ? (
           <Text
             color="secondaryLabel"
@@ -118,30 +132,18 @@ export const HistoryRow = memo(function HistoryRow({
             {item.detail}
           </Text>
         ) : null}
-        {stacked || largeText ? (
-          <Text color="tertiaryLabel" variant="footnote">
-            {meta}
-          </Text>
-        ) : (
-          // One line: the source and kind give way, the time never does
-          // (on a 375-pt iPhone a trailing result cut it to "11:2…", V2-07).
-          <View style={styles.metaLine}>
-            <Text
-              color="tertiaryLabel"
-              numberOfLines={1}
-              style={styles.metaSource}
-              variant="footnote"
-            >
-              {source}
-            </Text>
-            <Text color="tertiaryLabel" numberOfLines={1} tabular variant="footnote">
-              {` · ${time}`}
-            </Text>
-          </View>
-        )}
+        {/* One text: cut in the middle, the time never goes (V2-07), and no
+            separator is left on its own (AV-07). */}
+        <Text
+          color="tertiaryLabel"
+          ellipsizeMode="middle"
+          numberOfLines={stacked || largeText ? undefined : 1}
+          variant="footnote"
+        >
+          {meta}
+        </Text>
         {stacked ? result : null}
       </View>
-      {stacked ? null : result}
       {opens ? (
         <View style={styles.chevron}>
           <Chevron />
@@ -160,12 +162,20 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 2,
   },
-  metaLine: {
+  titleLine: {
     flexDirection: "row",
-    minWidth: 0,
+    alignItems: "flex-start",
+    gap: space.xs,
   },
-  metaSource: {
+  title: {
     minWidth: 0,
+    flexShrink: 1,
+    flexGrow: 1,
+  },
+  resultBeside: {
+    maxWidth: "40%",
+  },
+  resultText: {
     flexShrink: 1,
   },
   result: {

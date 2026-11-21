@@ -4,19 +4,42 @@ import { Alert, Linking, StyleSheet, View } from "react-native";
 import { openCodeUrl, sessionDetails } from "../../lib/asks";
 import { deviceNoun } from "../../lib/layout";
 import { spoken } from "../../ui/a11y";
-import { Cell, useBreakable, useLeadingAbove, useRowSymbol, useTextMeasure } from "../../ui/list";
+import {
+  Cell,
+  useBreakable,
+  useLeadingAbove,
+  useRowSymbol,
+  useStackedRows,
+  useTextMeasure,
+} from "../../ui/list";
 import { Text } from "../../ui/text";
 import { colors, metrics, space } from "../../ui/tokens";
+
+/**
+ * Opens the session in OpenCode: the link is the one the server builds from
+ * a checked session id (`openCodeUrl`), so a crafted value can't open
+ * anything else. A rejected open means OpenCode isn't installed (SPEC 7).
+ */
+export function openSession(context: AskContextDto): void {
+  const url = openCodeUrl(context);
+  if (!url) return;
+  void Linking.openURL(url).catch(() => {
+    Alert.alert(
+      "OpenCode Isn’t Installed",
+      `Install OpenCode on this ${deviceNoun} to open the session.`,
+    );
+  });
+}
 
 /**
  * The session that asked (SPEC 6.2 item 5, review S-identity). Who asks is
  * the token's name (`sourceName`), the one thing Hark verified, so it leads
  * in ink. What the agent reported about its session (title, repo · branch ·
  * model · machine, directory) follows as quieter, unverified detail: plain
- * text, cut to a few lines, never drawn like Hark's own chrome. With a
- * session link the row opens it in OpenCode; the link is the one the server
- * builds from a checked session id (`openCodeUrl`), so a crafted value
- * can't open anything else.
+ * text, cut to a few lines (whole at accessibility sizes, where a cut line
+ * left a hole, AV-15), never drawn like Hark's own chrome. The row is
+ * information only: opening the session is the "Open in OpenCode" row under
+ * it (AV-17).
  */
 export function SessionRow({
   context,
@@ -28,40 +51,19 @@ export function SessionRow({
   const above = useLeadingAbove();
   const measure = useTextMeasure();
   const breakable = useBreakable();
+  const stacked = useStackedRows();
   const symbol = useRowSymbol();
-  const url = openCodeUrl(context);
   const details = sessionDetails(context).join(" · ");
-  const open = url
-    ? () => {
-        void Linking.openURL(url).catch(() => {
-          Alert.alert(
-            "OpenCode Isn’t Installed",
-            `Install OpenCode on this ${deviceNoun} to open the session.`,
-          );
-        });
-      }
-    : undefined;
   const leading = (
     <View style={above ? styles.leadingAbove : [styles.leading, { width: symbol.column }]}>
-      <SymbolView
-        name="terminal"
-        size={symbol.size}
-        tintColor={open ? colors.accent : colors.secondaryLabel}
-      />
+      <SymbolView name="terminal" size={symbol.size} tintColor={colors.secondaryLabel} />
     </View>
   );
   return (
     <Cell
-      accessibilityHint={open ? "Opens the session in the OpenCode app" : undefined}
-      accessibilityLabel={spoken(
-        open ? `Open session in OpenCode, from ${sourceName}` : sourceName,
-        context.sessionTitle,
-        details,
-        context.directory,
-      )}
+      accessibilityLabel={spoken(sourceName, context.sessionTitle, details, context.directory)}
       accessible
       minHeight={metrics.rowMinHeightSubtitle}
-      onPress={open}
       separatorInset={
         metrics.rowPaddingHorizontal + (above ? 0 : symbol.column + metrics.rowAccessoryGap)
       }
@@ -73,13 +75,21 @@ export function SessionRow({
           {breakable(sourceName)}
         </Text>
         {context.sessionTitle ? (
-          <Text color="secondaryLabel" numberOfLines={2} variant="subheadline">
-            {context.sessionTitle}
+          <Text
+            color="secondaryLabel"
+            numberOfLines={stacked ? undefined : 2}
+            variant="subheadline"
+          >
+            {breakable(context.sessionTitle)}
           </Text>
         ) : null}
         {details ? (
-          <Text color="secondaryLabel" numberOfLines={3} variant="subheadline">
-            {details}
+          <Text
+            color="secondaryLabel"
+            numberOfLines={stacked ? undefined : 3}
+            variant="subheadline"
+          >
+            {breakable(details)}
           </Text>
         ) : null}
         {context.directory ? (
@@ -88,9 +98,6 @@ export function SessionRow({
           </Text>
         ) : null}
       </View>
-      {open ? (
-        <SymbolView name="arrow.up.forward.app" size={17} tintColor={colors.placeholder} />
-      ) : null}
     </Cell>
   );
 }

@@ -24,7 +24,7 @@ import { LiveActivityRow } from "../../../src/components/inbox/live-activity-row
 import { ProjectRow } from "../../../src/components/inbox/project-row";
 import { type RequestAction, RequestRow } from "../../../src/components/inbox/request-row";
 import { ApiError, api } from "../../../src/lib/api";
-import { publishInboxCounts } from "../../../src/lib/app-directory";
+import { publishInboxCounts, waitingCount } from "../../../src/lib/app-directory";
 import {
   type AskInteraction,
   answerText,
@@ -77,6 +77,8 @@ const DOCS_URL = "https://hark.fyi/docs";
  * began to fade in.)
  */
 const ARRIVAL_GUARD_MS = 1_000;
+/** The list's animated change (`animateListChange`): a moved row's second starts once it is in place. */
+const LIST_CHANGE_MS = 300;
 /** The notification actions that answer a request, as the Inbox words them. */
 const PUSH_ANSWERS: Record<string, RequestAnswer> = {
   [HARK_APPROVE_ACTION_ID]: "approve",
@@ -117,6 +119,36 @@ function requestEntries(
       .map((item) => ({ item, outcome: null })),
     ...[...settled.values()].map(({ interaction, outcome }) => ({ item: interaction, outcome })),
   ].sort((a, b) => compareRequests(a.item, b.item));
+}
+
+/**
+ * The request rows as shown: rest order, or the order pinned while the
+ * Inbox is in sight, then split into Needs You and Later.
+ */
+function shownRequests(
+  pending: readonly InboxInteractionDto[],
+  settled: ReadonlyMap<string, SettledRequest>,
+  handled: ReadonlySet<string>,
+  order: readonly string[] | null,
+): RequestEntry[] {
+  const entries = requestEntries(pending, settled, handled);
+  if (!order) return entries;
+  const byId = new Map(entries.map((entry) => [entry.item.id, entry]));
+  // One row per id, whatever the pinned order holds: two rows with one
+  // key could let React reuse the wrong row's buttons.
+  const pinned = new Set(order);
+  return [
+    ...[...pinned].flatMap((id) => byId.get(id) ?? []),
+    ...entries.filter((entry) => !pinned.has(entry.item.id)),
+  ];
+}
+
+/** Row ids top to bottom: Needs You, then Later. */
+function shownIds(entries: readonly RequestEntry[]): string[] {
+  return [
+    ...entries.filter((entry) => !isLater(entry.item)),
+    ...entries.filter((entry) => isLater(entry.item)),
+  ].map((entry) => entry.item.id);
 }
 
 /** A section's count: how many still wait, in words once settled rows share it (V2-02). */
@@ -237,7 +269,7 @@ export default function InboxScreen() {
     // asks don't count: the badges count Needs You (SPEC 6.1).
     publishInboxCounts({
       unread: totalUnread,
-      waiting: next.pending.filter((item) => !isLater(item)).length,
+      waiting: waitingCount(next.pending),
     });
     setLoadFailure(null);
     const visible = !covered.current && AppState.currentState === "active";
@@ -248,11 +280,35 @@ export default function InboxScreen() {
     if (json === summaryJson.current) return;
     const before = shown.current;
     if (visible && atRest) {
+      // Where each row was on screen, before rest order lets them move.
+      const was = before.summary
+        ? shownIds(
+            shownRequests(
+              before.summary.pending,
+              currentSettledRequests(),
+              currentHandledIds(),
+              before.order,
+            ),
+          )
+        : null;
       // Settled rows fade out and arrivals fade in at their place by age in
       // the same animated change as the new data, not in two commits that
       // swapped rows in one frame (R3V-06).
       animateListChange();
       restOrder();
+      if (was) {
+        // Every row that moved or appeared ignores taps for a second once it
+        // is in place, at any text size: on return to the app an ask that
+        // arrived while away took the place of the row under the finger
+        // (AR1-03, orchestrator ruling 3).
+        const arrived = Date.now() + LIST_CHANGE_MS;
+        const placed = shownIds(
+          shownRequests(next.pending, currentSettledRequests(), currentHandledIds(), null),
+        );
+        for (const [index, id] of placed.entries()) {
+          if (was[index] !== id) arrivedAt.current.set(id, arrived);
+        }
+      }
     } else if (before.summary && visible) {
       // In sight, a request that left the open list (answered on another
       // device, expired, withdrawn) stays where it is and says so, like one
@@ -280,7 +336,7 @@ export default function InboxScreen() {
             currentSettledRequests(),
             currentHandledIds(),
           ).map((entry) => entry.item.id);
-        const arrived = Date.now();
+        const arrived = Date.now() + LIST_CHANGE_MS;
         for (const item of arrivals) arrivedAt.current.set(item.id, arrived);
         // An arrival in Needs You pushes Later down: its rows ignore taps
         // as an arrival does, so a tap aimed at one of their buttons can't
@@ -456,6 +512,8 @@ export default function InboxScreen() {
           // No list animation: the row stays and shows the answer where its
           // buttons were, so nothing moves under the finger that tapped.
           markInteractionHandled(item, action, text);
+          // A second tap on the settled row is ignored for a moment (AR1-02).
+          arrivedAt.current.set(item.id, Date.now());
           AccessibilityInfo.announceForAccessibility(words);
         } else if (sent === "offline" || sent === "slow") {
           // No response (no connection) or none in time (a hung
@@ -464,6 +522,7 @@ export default function InboxScreen() {
           // really happened.
           haptic.warning();
           markInteractionQueued(item, action, sent, text);
+          arrivedAt.current.set(item.id, Date.now());
           AccessibilityInfo.announceForAccessibility(
             `${words}, ${sent === "offline" ? "will send when you’re back online" : "will send when the connection responds"}`,
           );
@@ -530,8 +589,11 @@ export default function InboxScreen() {
   /** Opens an ask's sheet (Choose…, Reply…, the row's text); `replyField` focuses its reply field. */
   const openAsk = useCallback(
     (item: AskInteraction, replyField: boolean) => {
-      if (arrivedJustNow(item.id)) return;
-      rememberInteraction(item, null);
+      if (sending.current.has(item.id) || arrivedJustNow(item.id)) return;
+      // A settled row's copy is the open request it was: its sheet loads
+      // what the server has now and shows it closed (AR1-02).
+      const settledHere = currentHandledIds().has(item.id) || currentSettledRequests().has(item.id);
+      if (!settledHere) rememberInteraction(item, null);
       router.push({
         pathname: "/asks/[id]",
         params: replyField ? { id: item.id, focus: "reply" } : { id: item.id },
@@ -544,18 +606,10 @@ export default function InboxScreen() {
   const active = summary?.active ?? [];
   // Open requests plus the settled ones, each in its own place: newest
   // first at rest, in the pinned order while the Inbox is in sight.
-  const requests = useMemo(() => {
-    const entries = requestEntries(summary?.pending ?? [], settled, handled);
-    if (!order) return entries;
-    const byId = new Map(entries.map((entry) => [entry.item.id, entry]));
-    // One row per id, whatever the pinned order holds: two rows with one
-    // key could let React reuse the wrong row's buttons.
-    const pinned = new Set(order);
-    return [
-      ...[...pinned].flatMap((id) => byId.get(id) ?? []),
-      ...entries.filter((entry) => !pinned.has(entry.item.id)),
-    ];
-  }, [handled, order, settled, summary]);
+  const requests = useMemo(
+    () => shownRequests(summary?.pending ?? [], settled, handled, order),
+    [handled, order, settled, summary],
+  );
   // Needs You holds classic prompts and `now` and `soon` asks; Later the
   // `later` asks, with the same rows (SPEC 6.1). Each keeps the pinned order.
   const needsYou = requests.filter((request) => !isLater(request.item));

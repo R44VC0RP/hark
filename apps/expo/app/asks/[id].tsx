@@ -14,6 +14,7 @@ import {
   usePreventRemove,
   useRoute,
 } from "expo-router/react-navigation";
+import * as SecureStore from "expo-secure-store";
 import { SymbolView } from "expo-symbols";
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -26,11 +27,10 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { AttachmentsSection } from "../../src/components/asks/attachments";
 import { Markdown } from "../../src/components/asks/markdown";
 import { OptionRow } from "../../src/components/asks/option-row";
-import { SessionRow } from "../../src/components/asks/session-row";
+import { openSession, SessionRow } from "../../src/components/asks/session-row";
 import { ApiError, api } from "../../src/lib/api";
 import {
   type AskInteraction,
@@ -43,9 +43,13 @@ import {
   hasSession,
   isAsk,
   onAskClosed,
+  openCodeUrl,
   PRIORITY_WORDS,
   previewAskById,
-  recommendedLabels,
+  readableText,
+  selectedLabels,
+  selectionForLabels,
+  sendWords,
 } from "../../src/lib/asks";
 import { useSession } from "../../src/lib/auth";
 import { formatAgo, formatDateTime, formatTimeLeft, spokenTime } from "../../src/lib/dates";
@@ -66,7 +70,8 @@ import {
   sendAnswer,
   settleRequests,
 } from "../../src/lib/inbox-cache";
-import type { InteractionAnswer } from "../../src/lib/interactions";
+import { DEVICE_ID_KEY, type InteractionAnswer } from "../../src/lib/interactions";
+import { deviceNoun } from "../../src/lib/layout";
 import { closeSheetsFrom, setLeaveGuard } from "../../src/lib/navigation";
 import { spoken } from "../../src/ui/a11y";
 import { SourceAvatar } from "../../src/ui/avatar";
@@ -86,14 +91,8 @@ const FOCUS_FALLBACK_MS = 700;
  * Where the Close button sits in the sheet, so the draft prompt raised by a
  * swipe, a link or Esc points at it on iPad, as Mail's does.
  */
-const CLOSE_FRAME = { right: 16, top: 12, width: 44, height: 44 } as const;
-/** Like the Page sheet: the list ends where the bottom toolbar starts (V2-03). */
-const EDGE_EFFECTS = {
-  top: "soft",
-  bottom: "hard",
-  left: "automatic",
-  right: "automatic",
-} as const;
+/** Cancel's frame: the draft prompt's popover points at it on iPad (as in Reply). */
+const CANCEL_FRAME = { left: 16, top: 12, width: 44, height: 44 } as const;
 
 type DraftChoice = "delete" | "save" | "keep";
 type Loaded = AskInteraction | "loading" | "missing" | "network" | "failed";
@@ -101,6 +100,7 @@ type Sending = "send" | "more_context" | "dismiss" | null;
 
 /** The toolbar's one item once the request closed while open (SPEC 6.2). */
 const CLOSED_WORDS: Record<Exclude<ClosedReason, "replaced">, string> = {
+  answeredHere: "Answer Sent",
   answeredElsewhere: "Answered Elsewhere",
   withdrawn: "Withdrawn",
   expired: "Expired",
@@ -108,6 +108,7 @@ const CLOSED_WORDS: Record<Exclude<ClosedReason, "replaced">, string> = {
 
 /** What VoiceOver says when the request closes while the sheet is open. */
 const CLOSED_ANNOUNCEMENTS: Record<ClosedReason, string> = {
+  answeredHere: "Answer sent",
   answeredElsewhere: "Answered on another device",
   withdrawn: "Withdrawn by the agent",
   expired: "Expired",
@@ -116,10 +117,20 @@ const CLOSED_ANNOUNCEMENTS: Record<ClosedReason, string> = {
 
 /** Why an answer wasn't sent (SPEC 6.2 "taken"). */
 const NOT_SENT: Record<ClosedReason, string> = {
+  answeredHere: `It was already answered on this ${deviceNoun}.`,
   answeredElsewhere: "It was already answered on another device.",
   expired: "It expired before your answer arrived.",
   withdrawn: "The agent withdrew it before your answer arrived.",
   replaced: "The agent replaced it with a newer version.",
+};
+
+/** The header's first words once the request closed while the sheet was open (AV-04). */
+const CLOSED_LINES: Record<ClosedReason, string> = {
+  answeredHere: `Answered on this ${deviceNoun}`,
+  answeredElsewhere: "Answered on another device",
+  withdrawn: "Withdrawn by the agent",
+  expired: "Expired",
+  replaced: "Updated by the agent",
 };
 
 /** The closed sheet's "Status" words (SPEC 6.2 "Opened closed"). */
@@ -137,18 +148,30 @@ const STATUS_WORDS: Partial<Record<AskInteraction["status"], string>> = {
  * of the request (`Show New Version`) remounts the content for its id.
  */
 export default function AskSheet() {
-  const params = useLocalSearchParams<{ id: string; focus?: string }>();
+  const params = useLocalSearchParams<{ id: string; focus?: string; from?: string }>();
   const id = String(params.id);
-  return <AskContent focusReply={params.focus === "reply"} id={id} key={id} />;
+  return (
+    <AskContent
+      focusReply={params.focus === "reply"}
+      id={id}
+      key={id}
+      renewed={params.from === "replaced"}
+    />
+  );
 }
 
-/** A draft's choices, else the recommendation (one, or every one of several). */
+/** How long a new version's answer controls ignore taps once it shows (orchestrator ruling). */
+const RENEWED_GUARD_MS = 1_000;
+
+/**
+ * Nothing is preselected, ever (orchestrator ruling, round 1): the person
+ * chooses. A saved draft brings back its own choices; a draft carried over
+ * from a replaced version selects only the options with the same labels.
+ */
 function initialSelection(draft: AskDraft | null, item: AskInteraction | null): string[] {
-  if (draft) return draft.selected;
-  const ask = item?.ask;
-  if (!ask || item.kind !== "choice") return [];
-  const recommended = recommendedLabels(ask);
-  return ask.multiple || recommended.length === 1 ? recommended : [];
+  if (!draft) return [];
+  if (!draft.labels) return draft.selected;
+  return item ? selectionForLabels(item, draft.labels) : [];
 }
 
 function initialLoaded(id: string): Loaded {
@@ -158,7 +181,16 @@ function initialLoaded(id: string): Loaded {
   return "loading";
 }
 
-function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
+function AskContent({
+  id,
+  focusReply,
+  renewed,
+}: {
+  id: string;
+  focusReply: boolean;
+  /** Reached through "Show New Version": the answer controls wait a second. */
+  renewed: boolean;
+}) {
   const { data: session, isPending } = useSession();
   const router = useRouter();
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
@@ -175,25 +207,33 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
   useEffect(() => {
     if (item && openedOpen === null) setOpenedOpen(item.status === "pending");
   }, [item, openedOpen]);
-  const closed = item ? closedReason(item) : null;
+  const deviceId = useDeviceId();
+  const closed = item ? closedReason(item, deviceId) : null;
   const open = openedOpen === true && closed === null;
   const [now, setNow] = useState(() => Date.now());
   const [sending, setSending] = useState<Sending>(null);
   const busy = useRef(false);
-  const [bottomInset, setBottomInset] = useState(0);
   const draft = useRef(askDraft(id)).current;
   const ask = item?.ask ?? null;
   const binary = item ? binaryAnswers(item) : null;
   // Selection keys: an option's label, or the yes/no action (labels may repeat).
   const [selected, setSelected] = useState<string[]>(() => initialSelection(draft, item));
-  // A sheet opened from a link or a push loads the request after its first
-  // render: its recommendation is selected once, when it arrives.
+  // A carried-over draft matches its labels once the new version arrives.
   const selectionSeeded = useRef(item !== null);
   useEffect(() => {
     if (selectionSeeded.current || !item) return;
     selectionSeeded.current = true;
     setSelected(initialSelection(draft, item));
   }, [draft, item]);
+  // A new version's controls ignore taps for a second after it shows, so a
+  // tap aimed at "Show New Version" can't answer it (AR1-01).
+  const [guarded, setGuarded] = useState(renewed);
+  const shown = item !== null;
+  useEffect(() => {
+    if (!guarded || !shown) return;
+    const timer = setTimeout(() => setGuarded(false), RENEWED_GUARD_MS);
+    return () => clearTimeout(timer);
+  }, [guarded, shown]);
   const [note, setNote] = useState(() => draft?.note ?? "");
   const noteText = note.trim();
   const json = useRef(item ? JSON.stringify(item) : "");
@@ -260,14 +300,27 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
     return () => clearInterval(timer);
   }, []);
 
+  // The person's note, and their choices by label, move to the version that
+  // replaces this one: nothing typed is lost (AR1-05).
+  const carryDraft = useCallback(
+    (next: string) => {
+      const labels = item ? selectedLabels(item, selected) : [];
+      saveAskDraft(next, { note, selected: [], labels });
+      saveAskDraft(id, { note: "", selected: [] });
+    },
+    [id, item, note, selected],
+  );
+
   // Closed while open: nothing moves; the toolbar's item says what happened
   // and VoiceOver hears it once.
   useEffect(() => {
     if (!openedOpen || !closed || announcedClose.current) return;
     announcedClose.current = true;
-    saveAskDraft(id, { note: "", selected: [] });
+    const next = closed === "replaced" ? item?.ask.replacedById : null;
+    if (next) carryDraft(next);
+    else saveAskDraft(id, { note: "", selected: [] });
     AccessibilityInfo.announceForAccessibility(CLOSED_ANNOUNCEMENTS[closed]);
-  }, [closed, id, openedOpen]);
+  }, [carryDraft, closed, id, item, openedOpen]);
 
   // --- Drafts ---------------------------------------------------------------
 
@@ -378,7 +431,7 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
   // --- Answers ----------------------------------------------------------------
 
   const choose = (key: string) => {
-    if (!open || !ask) return;
+    if (!open || !ask || guarded) return;
     if (item?.kind === "choice" && ask.multiple) {
       setSelected((current) =>
         current.includes(key) ? current.filter((value) => value !== key) : [...current, key],
@@ -411,6 +464,9 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
     return { input: { action, ...withNote }, action, text: answerText(item, { action }) };
   };
   const ready = answer() !== null;
+  // Send names what it sends whenever something is chosen, wherever the
+  // sheet is scrolled (orchestrator ruling, round 1).
+  const words = item ? sendWords(item, selected, noteText) : null;
 
   const submit = async (
     kind: Exclude<Sending, null>,
@@ -466,11 +522,13 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
   };
 
   const send = () => {
+    if (guarded) return;
     const given = answer();
     if (given) void submit("send", given);
   };
 
   const askForMoreContext = () => {
+    if (guarded) return;
     void submit("more_context", {
       input: { action: "more_context", ...(noteText ? { note: noteText } : {}) },
       action: "more_context",
@@ -479,6 +537,7 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
 
   const dismissRow = useRef<View>(null);
   const dismiss = () => {
+    if (guarded) return;
     ActionSheetIOS.showActionSheetWithOptions(
       {
         title: "Dismiss This Request?",
@@ -497,7 +556,9 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
 
   const showNewVersion = () => {
     const next = item?.ask.replacedById;
-    if (next) router.setParams({ id: next });
+    if (!next || busy.current) return;
+    carryDraft(next);
+    router.setParams({ id: next, from: "replaced" });
   };
 
   const openAttachment = (attachment: AskAttachmentDto) => {
@@ -509,31 +570,70 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
 
   if (!isPending && !session && !simulatorPreview) return <Redirect href="/" />;
 
-  const showToolbar = Boolean(item && openedOpen);
+  // A request open when the sheet came up is a task: Cancel leading, the one
+  // commit slot trailing and prominent, above the keyboard (DESIGN 3.12 rule 7,
+  // like Reply). One opened after it closed only reads: Close trailing.
+  const readOnly =
+    openedOpen === false || loaded === "missing" || loaded === "network" || loaded === "failed";
   return (
     <>
-      <Stack.Screen options={{ scrollEdgeEffects: EDGE_EFFECTS }} />
-      <Stack.Toolbar placement="right">
-        {hasDraft ? (
-          // With a note, Close asks from the button itself, like Reply's Cancel.
-          <Stack.Toolbar.Menu accessibilityLabel="Close" icon="xmark">
-            <Stack.Toolbar.MenuAction destructive icon="trash" onPress={() => leave("delete")}>
-              Delete Draft
-            </Stack.Toolbar.MenuAction>
-            <Stack.Toolbar.MenuAction icon="tray.and.arrow.down" onPress={() => leave("save")}>
-              Save Draft
-            </Stack.Toolbar.MenuAction>
-          </Stack.Toolbar.Menu>
-        ) : (
+      {readOnly ? (
+        <Stack.Toolbar placement="right">
           <Stack.Toolbar.Button accessibilityLabel="Close" icon="xmark" onPress={close} />
-        )}
-      </Stack.Toolbar>
-      <List
-        automaticallyAdjustKeyboardInsets
-        keyboardDismissMode="interactive"
-        reading
-        style={showToolbar ? { marginBottom: bottomInset } : undefined}
-      >
+        </Stack.Toolbar>
+      ) : (
+        <Stack.Toolbar placement="left">
+          {hasDraft ? (
+            // With a note, Cancel asks from the button itself, like Reply's.
+            <Stack.Toolbar.Menu accessibilityLabel="Cancel" icon="xmark">
+              <Stack.Toolbar.MenuAction destructive icon="trash" onPress={() => leave("delete")}>
+                Delete Draft
+              </Stack.Toolbar.MenuAction>
+              <Stack.Toolbar.MenuAction icon="tray.and.arrow.down" onPress={() => leave("save")}>
+                Save Draft
+              </Stack.Toolbar.MenuAction>
+            </Stack.Toolbar.Menu>
+          ) : (
+            <Stack.Toolbar.Button accessibilityLabel="Cancel" icon="xmark" onPress={close} />
+          )}
+        </Stack.Toolbar>
+      )}
+      {!readOnly && item ? (
+        <Stack.Toolbar placement="right">
+          {/*
+            One item, always in the same place: Send while the request
+            waits; once it closed, what happened, in place (a newer version
+            opens from here).
+          */}
+          {closed === "replaced" && item.ask.replacedById ? (
+            <Stack.Toolbar.Button
+              accessibilityHint="Opens the agent’s newer version of this request"
+              onPress={showNewVersion}
+              tintColor={palette.accent}
+              variant="prominent"
+            >
+              Show New Version
+            </Stack.Toolbar.Button>
+          ) : closed ? (
+            <Stack.Toolbar.Button disabled>
+              {CLOSED_WORDS[closed === "replaced" ? "withdrawn" : closed]}
+            </Stack.Toolbar.Button>
+          ) : (
+            <Stack.Toolbar.Button
+              accessibilityLabel={
+                sending === "send" ? "Sending Answer" : (words?.spoken ?? "Send Answer")
+              }
+              disabled={!ready || sending !== null || guarded}
+              onPress={send}
+              tintColor={palette.accent}
+              variant="prominent"
+            >
+              {sending === "send" ? "Sending…" : (words?.title ?? "Send")}
+            </Stack.Toolbar.Button>
+          )}
+        </Stack.Toolbar>
+      ) : null}
+      <List automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive" reading>
         {loaded === "loading" ? (
           <LoadingState />
         ) : loaded === "network" || loaded === "failed" ? (
@@ -550,7 +650,13 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
           />
         ) : (
           <>
-            <Header item={item} now={now} openedOpen={openedOpen !== false} stacked={stacked} />
+            <Header
+              closed={openedOpen === true ? closed : null}
+              item={item}
+              now={now}
+              openedOpen={openedOpen !== false}
+              stacked={stacked}
+            />
             <AttachmentsSection attachments={ask.attachments} onOpen={openAttachment} />
             {ask.links.length > 0 ? (
               <Section title="Links">
@@ -561,6 +667,9 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
                     onPress={() => void openExternalLink(link.url)}
                     subtitle={linkDestinationLabel(link.url) ?? undefined}
                     subtitleLines={1}
+                    // A host breaks only at its dots: at 2× its longest part
+                    // still fits a 375-pt line, never "appstoreconnec/t" (AV-15).
+                    subtitleMaxScale={2}
                     symbol="link"
                     title={link.title}
                     trailing={
@@ -573,6 +682,16 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
             {ask.context && hasSession(ask.context) ? (
               <Section title="Session">
                 <SessionRow context={ask.context} sourceName={item.sourceName} />
+                {openCodeUrl(ask.context) ? (
+                  <ActionRow
+                    accessibilityHint="Opens the session in the OpenCode app"
+                    onPress={() => {
+                      if (ask.context) openSession(ask.context);
+                    }}
+                    symbol="arrow.up.forward.app"
+                    title="Open in OpenCode"
+                  />
+                ) : null}
               </Section>
             ) : null}
             {openedOpen ? (
@@ -580,6 +699,7 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
                 binary={binary}
                 choose={choose}
                 closed={closed !== null}
+                footer={closed ? closedFooter(item, closed) : undefined}
                 input={input}
                 item={item}
                 note={note}
@@ -599,67 +719,38 @@ function AskContent({ id, focusReply }: { id: string; focusReply: boolean }) {
                   symbol="questionmark.bubble"
                   title="Ask for More Context"
                 />
-                <Row
-                  accessibilityHint="Asks first"
-                  disabled={!open || sending !== null}
-                  onPress={dismiss}
-                  ref={dismissRow}
-                  style={!open || sending !== null ? styles.disabled : undefined}
-                  symbol="xmark.circle"
-                  symbolColor="label"
-                  title="Dismiss"
-                  titleColor="label"
-                />
+                <View collapsable={false} ref={dismissRow}>
+                  <ActionRow
+                    accessibilityHint="Asks first"
+                    disabled={!open || sending !== null}
+                    onPress={dismiss}
+                    symbol="xmark.circle"
+                    title="Dismiss"
+                  />
+                </View>
               </Section>
             ) : null}
           </>
         )}
       </List>
-      {/*
-        One view beside the list, as in the Page sheet: the draft prompt's
-        anchor, the inset reader and the bottom toolbar's host share the
-        provider that fills the sheet.
-      */}
-      <SafeAreaProvider pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-        <View collapsable={false} pointerEvents="none" ref={anchor} style={styles.closeAnchor} />
-        <BottomInset onChange={setBottomInset} />
-        {showToolbar && item ? (
-          <Stack.Toolbar placement="bottom">
-            <Stack.Toolbar.Spacer />
-            {/*
-              One item, always in the same place: Send while the request
-              waits; once it closed, what happened, in place (a newer
-              version opens from here).
-            */}
-            {closed === "replaced" && item.ask.replacedById ? (
-              <Stack.Toolbar.Button
-                accessibilityHint="Opens the agent’s newer version of this request"
-                onPress={showNewVersion}
-                tintColor={palette.accent}
-                variant="prominent"
-              >
-                Show New Version
-              </Stack.Toolbar.Button>
-            ) : closed ? (
-              <Stack.Toolbar.Button disabled>
-                {CLOSED_WORDS[closed === "replaced" ? "withdrawn" : closed]}
-              </Stack.Toolbar.Button>
-            ) : (
-              <Stack.Toolbar.Button
-                accessibilityLabel={sending === "send" ? "Sending Answer" : "Send Answer"}
-                disabled={!ready || sending !== null}
-                onPress={send}
-                tintColor={palette.accent}
-                variant="prominent"
-              >
-                {sending === "send" ? "Sending…" : "Send"}
-              </Stack.Toolbar.Button>
-            )}
-          </Stack.Toolbar>
-        ) : null}
-      </SafeAreaProvider>
+      <View collapsable={false} pointerEvents="none" ref={anchor} style={styles.cancelAnchor} />
     </>
   );
+}
+
+/** This device's registration id, to tell its own answers from another device's (AR1-02). */
+function useDeviceId(): string | null {
+  const [deviceId, setDeviceId] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void SecureStore.getItemAsync(DEVICE_ID_KEY).then((value) => {
+      if (live) setDeviceId(value);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  return deviceId;
 }
 
 /** Why a request that refused an answer had closed, as the sheet words it. */
@@ -682,18 +773,30 @@ function Header({
   now,
   openedOpen,
   stacked,
+  closed,
 }: {
   item: AskInteraction;
   now: number;
   openedOpen: boolean;
   stacked: boolean;
+  /** Closed while the sheet was open: the header says so first (AV-04). */
+  closed: ClosedReason | null;
 }) {
   const repo = item.ask.context?.repo ?? null;
   const ago = formatAgo(item.createdAt, now);
   const asked = `Asked ${ago === "now" ? "just now" : ago === "Yesterday" ? "yesterday" : ago}`;
-  const meta =
-    openedOpen && item.status === "pending"
-      ? [PRIORITY_WORDS[item.ask.priority], asked, formatTimeLeft(item.expiresAt, now)].join(" · ")
+  const meta = closed
+    ? `${CLOSED_LINES[closed]} · Asked ${formatDateTime(item.createdAt, now)}`
+    : openedOpen && item.status === "pending"
+      ? [
+          // A new version says so (orchestrator ruling, round 1).
+          item.ask.replacesId ? "Updated by the agent" : null,
+          PRIORITY_WORDS[item.ask.priority],
+          asked,
+          formatTimeLeft(item.expiresAt, now),
+        ]
+          .filter(Boolean)
+          .join(" · ")
       : `Asked ${formatDateTime(item.createdAt, now)}`;
   return (
     <View style={styles.header}>
@@ -716,7 +819,7 @@ function Header({
             {repo ? ` · ${repo}` : ""}
           </Text>
         </View>
-        <Text color="tertiaryLabel" tabular variant="footnote">
+        <Text color={closed ? "secondaryLabel" : "tertiaryLabel"} tabular variant="footnote">
           {meta}
         </Text>
       </View>
@@ -724,7 +827,7 @@ function Header({
         {item.title}
       </Text>
       <Text selectable variant="body">
-        {item.prompt}
+        {readableText(item.prompt, { lines: true })}
       </Text>
       {item.ask.body ? (
         <View style={styles.body}>
@@ -733,6 +836,30 @@ function Header({
       ) : null}
     </View>
   );
+}
+
+/** The Your Answer footer once the request closed while the sheet was open (AV-04). */
+function closedFooter(item: AskInteraction, closed: ClosedReason): string {
+  switch (closed) {
+    case "withdrawn":
+      return item.ask.withdrawReason ?? "The agent no longer needs an answer.";
+    case "expired":
+      return "It expired before an answer was sent.";
+    case "replaced":
+      return "The agent sent a newer version. Your note goes with you to it.";
+    default: {
+      const answer = item.ask.answer;
+      const words =
+        answer?.type === "options"
+          ? answeredOptions(answer).join(", ")
+          : answer?.type === "text"
+            ? "Replied"
+            : answer && "label" in answer
+              ? answer.label
+              : null;
+      return words ? `Answer: ${words}` : "It already has an answer.";
+    }
+  }
 }
 
 /** "Your Answer" (options and a note) or "Your Reply", while the request was open (SPEC 6.2 item 6). */
@@ -744,10 +871,13 @@ function AnswerSection({
   note,
   onNote,
   closed,
+  footer,
   sending,
   input,
 }: {
   item: AskInteraction;
+  /** Once closed: why, in the footer's place (AV-04). */
+  footer?: string;
   binary: ReturnType<typeof binaryAnswers>;
   selected: readonly string[];
   choose: (key: string) => void;
@@ -777,7 +907,13 @@ function AnswerSection({
       />
     </Cell>
   );
-  if (reply) return <Section title="Your Reply">{field}</Section>;
+  if (reply) {
+    return (
+      <Section footer={footer} title="Your Reply">
+        {field}
+      </Section>
+    );
+  }
   const options =
     item.kind === "choice"
       ? item.ask.options.map((option) => ({
@@ -803,10 +939,10 @@ function AnswerSection({
           ]
         : [];
   return (
-    <Section footer="The agent sees your note with your answer." title="Your Answer">
+    <Section footer={footer ?? "The agent sees your note with your answer."} title="Your Answer">
       {options.map((option) => (
         <OptionRow
-          detail={option.detail}
+          detail={option.detail ? readableText(option.detail) : null}
           disabled={closed}
           key={option.key}
           label={option.label}
@@ -837,7 +973,7 @@ function ClosedAnswer({ item, now }: { item: AskInteraction; now: number }) {
   const closedAt = ask.closedAt ?? item.respondedAt ?? item.canceledAt;
   if (status) {
     return (
-      <Section title="Answer">
+      <Section title="Result">
         <LabeledRow label="Status" value={status} />
         {note ? <TextRow label="Note" text={note} /> : null}
         {item.status === "canceled" && ask.withdrawReason ? (
@@ -856,7 +992,7 @@ function ClosedAnswer({ item, now }: { item: AskInteraction; now: number }) {
           ? answer.label
           : (item.response ?? "Answered");
   return (
-    <Section title="Answer">
+    <Section title="Result">
       <TextRow label="Answer" text={words} />
       {answer?.type === "text" ? <TextRow label="Reply" text={answer.text} /> : null}
       {note ? <TextRow label="Note" text={note} /> : null}
@@ -881,20 +1017,10 @@ function TextRow({ label, text }: { label: string; text: string }) {
   );
 }
 
-/**
- * The sheet's bottom safe area, which includes its toolbar: a provider
- * inside the sheet reports the insets of its own view, not the window's.
- */
-function BottomInset({ onChange }: { onChange: (bottom: number) => void }) {
-  const { bottom } = useSafeAreaInsets();
-  useEffect(() => onChange(bottom), [bottom, onChange]);
-  return null;
-}
-
 const styles = StyleSheet.create({
-  closeAnchor: {
+  cancelAnchor: {
     position: "absolute",
-    ...CLOSE_FRAME,
+    ...CANCEL_FRAME,
   },
   header: {
     gap: space.xs,

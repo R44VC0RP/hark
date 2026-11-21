@@ -7,6 +7,7 @@ import {
   type InboxActivityDto,
   type InboxInteractionDto,
   type InteractionStatus,
+  sanitizeDisplayText,
   sanitizeUploadName,
 } from "@hark/contracts";
 import { ANSWER_LABELS } from "../components/inbox/format";
@@ -19,6 +20,37 @@ import type { RequestAnswer } from "./inbox-cache";
  * none. Pure (no React Native imports): the notification task and the tests
  * load it.
  */
+
+/** Bidi controls, zero-width characters and other controls: the server's set for one-line fields. */
+function invisible(code: number): boolean {
+  return (
+    code <= 0x1f ||
+    (code >= 0x7f && code <= 0x9f) ||
+    (code >= 0x200b && code <= 0x200f) ||
+    (code >= 0x202a && code <= 0x202e) ||
+    (code >= 0x2066 && code <= 0x2069) ||
+    code === 0xfeff
+  );
+}
+
+/**
+ * Text an agent wrote, as the person should read it (AR1-15): without bidi
+ * controls, zero-width characters or other controls, so "Pay [U+202E]00.0001$"
+ * can't read as "Pay $1000.00". `lines` keeps the prompt's line breaks;
+ * anything else is one line, as `sanitizeDisplayText` makes the server's
+ * one-line fields.
+ */
+export function readableText(text: string, { lines = false }: { lines?: boolean } = {}): string {
+  if (!lines) return sanitizeDisplayText(text);
+  let result = "";
+  for (const character of text) {
+    const code = character.codePointAt(0) as number;
+    if (code === 0x0a) result += "\n";
+    else if ((code >= 0x09 && code <= 0x0d) || code === 0x85) result += " ";
+    else if (!invisible(code)) result += character;
+  }
+  return result;
+}
 
 export type AskInteraction = InboxInteractionDto & { ask: AskDetailsDto };
 
@@ -45,10 +77,15 @@ export function compareRequests(a: InboxInteractionDto, b: InboxInteractionDto):
   return requestRank(a) - requestRank(b) || Date.parse(b.createdAt) - Date.parse(a.createdAt);
 }
 
-export const PRIORITY_WORDS: Record<AskPriority, string> = {
-  now: "Now",
-  soon: "Soon",
-  later: "Later",
+/**
+ * A priority's words on rows and in the sheet (orchestrator ruling, AV-05):
+ * "now" asks arrive as time-sensitive pushes and say so in iOS's own words;
+ * "soon" and "later" say nothing (the Later section groups later asks).
+ */
+export const PRIORITY_WORDS: Record<AskPriority, string | null> = {
+  now: "Time Sensitive",
+  soon: null,
+  later: null,
 };
 
 /** The recommended options' labels, in the ask's order. */
@@ -87,9 +124,90 @@ export function binaryAnswers(item: InboxInteractionDto): {
   return null;
 }
 
+/** The selection keys of `labels` in this ask: option labels, or the yes/no actions whose labels match. */
+export function selectionForLabels(item: InboxInteractionDto, labels: readonly string[]): string[] {
+  if (item.kind === "choice") {
+    return (item.ask?.options ?? [])
+      .map((option) => option.label)
+      .filter((l) => labels.includes(l));
+  }
+  const binary = binaryAnswers(item);
+  if (!binary) return [];
+  return [binary.primary, binary.secondary]
+    .filter((option) => labels.includes(option.label))
+    .map((option) => option.action);
+}
+
+/** The labels of the selected keys, in the ask's order. */
+export function selectedLabels(item: InboxInteractionDto, keys: readonly string[]): string[] {
+  if (item.kind === "choice") {
+    return (item.ask?.options ?? []).map((option) => option.label).filter((l) => keys.includes(l));
+  }
+  const binary = binaryAnswers(item);
+  if (!binary) return [];
+  return [binary.primary, binary.secondary]
+    .filter((option) => keys.includes(option.action))
+    .map((option) => option.label);
+}
+
+/** How much of a label Send shows before it shortens it. */
+const SEND_LABEL_MAX = 24;
+
 /**
- * What an ask's row says once it was answered (SPEC 6.1): the chosen label
- * or "2 Chosen", a custom yes/no label, else History's word ("Approved",
+ * A label short enough for the Send button: whole when it fits, else its
+ * first words up to where no other option starts the same way, then "…",
+ * so a shortened label never reads as a different option.
+ */
+export function sendLabel(label: string, others: readonly string[]): string {
+  if (label.length <= SEND_LABEL_MAX) return label;
+  const words = label.split(/\s+/);
+  const rivals = others.filter((other) => other !== label);
+  for (let count = 1; count < words.length; count++) {
+    const prefix = words.slice(0, count).join(" ");
+    if (prefix.length > SEND_LABEL_MAX) break;
+    if (rivals.every((other) => !other.startsWith(prefix))) return `${prefix}…`;
+  }
+  // Options that start the same way: the shortest prefix that tells them
+  // apart, even past the cap, else the whole label.
+  for (let length = SEND_LABEL_MAX; length < label.length; length++) {
+    const prefix = label.slice(0, length);
+    if (rivals.every((other) => !other.startsWith(prefix))) return `${prefix.trimEnd()}…`;
+  }
+  return label;
+}
+
+/**
+ * What the sheet's Send says it sends (orchestrator ruling, round 1): the
+ * chosen option or answer ("Send “Route 53”", "Send iOS, Android", "Send 3
+ * Choices"), "Send Reply" for a typed reply; null while nothing is chosen.
+ */
+export function sendWords(
+  item: InboxInteractionDto,
+  keys: readonly string[],
+  replyText: string,
+): { title: string; spoken: string } | null {
+  if (item.kind === "reply") {
+    return replyText.trim() ? { title: "Send Reply", spoken: "Send Reply" } : null;
+  }
+  const labels = selectedLabels(item, keys);
+  if (labels.length === 0) return null;
+  const all =
+    item.kind === "choice"
+      ? (item.ask?.options ?? []).map((option) => option.label)
+      : selectedLabels(item, ["approve", "deny", "yes", "no"]);
+  const spoken = `Send ${labels.join(", ")}`;
+  if (labels.length === 1) return { title: `Send “${sendLabel(labels[0] ?? "", all)}”`, spoken };
+  const joined = labels.join(", ");
+  return {
+    title: joined.length <= SEND_LABEL_MAX + 2 ? `Send ${joined}` : `Send ${labels.length} Choices`,
+    spoken,
+  };
+}
+
+/**
+ * What an ask's row says once it was answered (SPEC 6.1): the chosen labels
+ * ("iOS, Android", as History says them, AV-10), a custom yes/no label, else
+ * History's word ("Approved",
  * "Replied"). Undefined for classic prompts, whose rows keep History's words.
  */
 export function answerText(
@@ -101,7 +219,7 @@ export function answerText(
     case "choose": {
       const options = answer.options ?? [];
       if (options.length === 0) return ANSWER_LABELS.choose;
-      return options.length === 1 ? options[0] : `${options.length} Chosen`;
+      return options.join(", ");
     }
     case "approve":
     case "yes":
@@ -146,9 +264,17 @@ export function answerNote(answer: AskAnswer | null): string | null {
  * Why a request stopped waiting, as the ask sheet says it in its toolbar
  * and to VoiceOver (SPEC 6.2).
  */
-export type ClosedReason = "answeredElsewhere" | "withdrawn" | "expired" | "replaced";
+export type ClosedReason =
+  | "answeredHere"
+  | "answeredElsewhere"
+  | "withdrawn"
+  | "expired"
+  | "replaced";
 
-export function closedReason(item: InboxInteractionDto): ClosedReason | null {
+export function closedReason(
+  item: InboxInteractionDto,
+  deviceId: string | null = null,
+): ClosedReason | null {
   switch (item.status) {
     case "pending":
       return null;
@@ -157,7 +283,10 @@ export function closedReason(item: InboxInteractionDto): ClosedReason | null {
     case "canceled":
       return item.ask?.cancelReason === "replaced" ? "replaced" : "withdrawn";
     default:
-      return "answeredElsewhere";
+      // This device's own answer is never "elsewhere" (AR1-02).
+      return deviceId !== null && item.respondingDeviceId === deviceId
+        ? "answeredHere"
+        : "answeredElsewhere";
   }
 }
 

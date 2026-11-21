@@ -1,10 +1,11 @@
-import type { AppDto, TeamDto } from "@hark/contracts";
+import type { AppDto, InboxInteractionDto, TeamDto } from "@hark/contracts";
 import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
 import { usePathname } from "expo-router";
 import { useEffect, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 import { api, type OncallMeDto } from "./api";
+import { isLater } from "./asks";
 import {
   previewApps,
   previewOncallMe,
@@ -99,6 +100,15 @@ export function publishDirectory(directory: Directory): void {
  * Inbox tab badge and the app icon badge current between directory loads.
  * The one place besides directory loads that sets the app icon badge.
  */
+/**
+ * What the Inbox tab badge and the app icon badge count as waiting: Needs
+ * You, never Later asks (they arrive quietly and can wait). The one place
+ * both the Inbox and the directory count it, so every screen agrees (AV-08).
+ */
+export function waitingCount(pending: readonly InboxInteractionDto[]): number {
+  return pending.filter((item) => !isLater(item)).length;
+}
+
 export function publishInboxCounts(counts: { unread: number; waiting: number }): void {
   if (!current) return;
   // The Inbox may have loaded before a read-state change reached the server:
@@ -168,7 +178,7 @@ async function loadDirectory(
         teams: [...previewTeams],
         oncall: previewOncallMe,
         unread: previewProjects.totalUnread,
-        waiting: previewPending.length,
+        waiting: waitingCount(previewPending),
       },
       countsLoaded: false,
     };
@@ -188,7 +198,7 @@ async function loadDirectory(
       teams: teamResult?.teams ?? null,
       oncall: oncallResult,
       unread: projectResult?.totalUnread ?? 0,
-      waiting: pendingResult?.interactions.length ?? 0,
+      waiting: waitingCount(pendingResult?.interactions ?? []),
     },
     countsLoaded: pendingResult !== null && projectResult !== null,
   };
