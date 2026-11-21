@@ -881,7 +881,10 @@ describe("ask attachments and history", () => {
       );
     }
     // An account at its own cap is told so, and ends no one else's download.
-    expect(acquireDownloadSlot("user_flood_1", null)).toMatchObject({ ok: false, scope: "account" });
+    expect(acquireDownloadSlot("user_flood_1", null)).toMatchObject({
+      ok: false,
+      scope: "account",
+    });
     expect(evicted).toEqual([]);
     // A person opens an ask with ten attachments: all ten are served at once,
     // each ending the newest download of an account holding more.
