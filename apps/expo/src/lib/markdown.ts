@@ -93,11 +93,17 @@ function decodeEntities(text: string): string {
 /** Schemes that re-enter Hark or its dev launcher: never a link (like `openExternalLink`). */
 const SELF_SCHEMES = new Set(["hark:", "ceo.ryan.hark:", "exp+hark:", "exp:", "exps:"]);
 
-/** Whether the app would open `href` at all; anything else stays plain text. */
+/**
+ * Whether the app would open `href` at all; anything else stays plain text.
+ * A link with user info ("https://github.com@evil.example") names one host
+ * and opens another, so it is never a link (AR1-11), as ask links aren't.
+ */
 function openable(href: string): boolean {
   if (!tapDestinationUrlSchema.safeParse(href).success) return false;
   try {
     const url = new URL(href);
+    // React Native's URL reads user info with a lower-case-only pattern: check the authority too.
+    if (url.username || url.password || /^[a-z][a-z\d+.-]*:\/\/[^/?#]*@/i.test(href)) return false;
     return (
       !SELF_SCHEMES.has(url.protocol.toLowerCase()) &&
       url.hostname.toLowerCase() !== "expo-development-client"

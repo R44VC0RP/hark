@@ -1,7 +1,8 @@
 import { type SFSymbol, SymbolView } from "expo-symbols";
-import { Fragment, memo, useMemo } from "react";
+import { Fragment, memo, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
+  type LayoutChangeEvent,
   ScrollView,
   StyleSheet,
   type TextStyle,
@@ -54,13 +55,26 @@ export const Markdown = memo(function Markdown({ source }: { source: string }) {
   return <Blocks blocks={blocks} tone="label" />;
 });
 
+/**
+ * The space above a block (AV-11): a heading sits 20 pt under what comes
+ * before it and 8 pt over what it introduces; other blocks are 12 pt apart.
+ */
+function blockSpacing(block: Block, previous: Block | undefined): number {
+  if (!previous) return 0;
+  if (block.type === "heading") return space.l;
+  if (previous.type === "heading") return space.xs;
+  return space.s;
+}
+
 function Blocks({ blocks, tone }: { blocks: readonly Block[]; tone: Tone }) {
   return (
-    <View style={styles.blocks}>
+    <View>
       {blocks.map((block, index) => (
         // Blocks never reorder: their place is their identity.
         // biome-ignore lint/suspicious/noArrayIndexKey: a body's blocks are fixed.
-        <BlockView block={block} key={index} tone={tone} />
+        <View key={index} style={{ marginTop: blockSpacing(block, blocks[index - 1]) }}>
+          <BlockView block={block} tone={tone} />
+        </View>
       ))}
     </View>
   );
@@ -78,7 +92,12 @@ function BlockView({ block, tone }: { block: Block; tone: Tone }) {
           variant={heading.variant}
           weight={heading.weight}
         >
-          <Spans spans={block.spans} tone={tone} variant={heading.variant} />
+          <Spans
+            spans={block.spans}
+            tone={tone}
+            variant={heading.variant}
+            weight={heading.weight}
+          />
         </Text>
       );
     }
@@ -108,17 +127,20 @@ function BlockView({ block, tone }: { block: Block; tone: Tone }) {
 
 /**
  * Inline runs inside their paragraph's `Text`. Nested spans repeat the
- * paragraph's variant and colour (the `Text` primitive sets size, Dynamic
- * Type and a colour of its own).
+ * paragraph's variant, weight and colour: the `Text` primitive sets size,
+ * Dynamic Type, weight and a colour of its own, so a heading's or a table
+ * header's 600 has to reach every run or the ramp's 400 wins (AV-06).
  */
 function Spans({
   spans,
   variant,
   tone,
+  weight,
 }: {
   spans: readonly Span[];
   variant: TextVariant;
   tone: Tone;
+  weight?: "600";
 }) {
   return (
     <>
@@ -135,8 +157,9 @@ function Spans({
                 ? () => void openExternalLink(link.href, undefined, { confirmHttp: link.confirm })
                 : undefined
             }
-            style={spanStyle(span, variant)}
+            style={spanStyle(span, variant, weight)}
             variant={variant}
+            weight={weight}
           >
             {span.text}
           </Text>
@@ -146,10 +169,11 @@ function Spans({
   );
 }
 
-function spanStyle(span: Span, variant: TextVariant): TextStyle | null {
+function spanStyle(span: Span, variant: TextVariant, weight?: "600"): TextStyle | null {
   const style: TextStyle = {};
   const ramp: TypeRamp = typography[variant];
-  if (span.strong) style.fontWeight = ramp.fontWeight === "400" ? "600" : "700";
+  // Bold inside a heading or a header cell goes one step heavier.
+  if (span.strong) style.fontWeight = (weight ?? ramp.fontWeight) === "400" ? "600" : "700";
   if (span.em) style.fontStyle = "italic";
   if (span.code) {
     style.fontFamily = MONOSPACE;
@@ -248,6 +272,7 @@ function itemText(item: ListItem): string {
 }
 
 function CodeBlock({ code, lang }: { code: string; lang: string | null }) {
+  const flash = useFlashWhenWider();
   const copy = clipboard
     ? () => {
         clipboard.setString(code);
@@ -275,7 +300,9 @@ function CodeBlock({ code, lang }: { code: string; lang: string | null }) {
       <ScrollView
         contentContainerStyle={styles.codeContent}
         horizontal
-        showsHorizontalScrollIndicator={false}
+        onContentSizeChange={flash.onContentSizeChange}
+        onLayout={flash.onLayout}
+        ref={flash.ref}
       >
         <Text selectable style={styles.codeText} variant="callout">
           {code}
@@ -285,25 +312,100 @@ function CodeBlock({ code, lang }: { code: string; lang: string | null }) {
   );
 }
 
+/**
+ * A wide table or code line scrolls sideways (AV-12, AR1-12): its scroll
+ * indicator shows, and flashes once when it first lays out wider than its
+ * column, so the hidden columns announce themselves. No fades (DESIGN 1.2).
+ */
+function useFlashWhenWider() {
+  const ref = useRef<ScrollView>(null);
+  const sizes = useRef({ content: 0, view: 0, flashed: false });
+  const check = () => {
+    const current = sizes.current;
+    if (current.flashed || current.view === 0 || current.content <= current.view + 1) return;
+    current.flashed = true;
+    ref.current?.flashScrollIndicators();
+  };
+  return {
+    ref,
+    onLayout: (event: LayoutChangeEvent) => {
+      sizes.current.view = event.nativeEvent.layout.width;
+      check();
+    },
+    onContentSizeChange: (width: number) => {
+      sizes.current.content = width;
+      check();
+    },
+  };
+}
+
 /** Column widths from their longest cell, so short columns stay narrow and long ones wrap. */
 const CELL_LETTER = 8.5;
+/** A cell's longest word, on the wide side (semibold headers), so a fitted column never splits it. */
+const WORD_LETTER = 9.5;
 const CELL_MIN = 56;
 const CELL_MAX = 240;
 
-function TableView({ table, tone }: { table: Extract<Block, { type: "table" }>; tone: Tone }) {
-  const scale = useFontScale();
-  const widths = table.header.map((header, column) => {
-    const longest = Math.max(
-      spanText(header).length,
-      ...table.rows.map((row) => spanText(row[column] ?? []).length),
-    );
-    return Math.round(
+/**
+ * Each column at its natural width (longest cell); when that is wider than
+ * the body but the columns fit with their text wrapped (never narrower than
+ * their longest word), they shrink in proportion so the whole table shows
+ * (AR1-12). Otherwise the table keeps its widths and scrolls.
+ */
+export function columnWidths(
+  cells: readonly (readonly string[])[],
+  available: number,
+  scale: number,
+): number[] {
+  const columns = cells[0]?.length ?? 0;
+  const natural: number[] = [];
+  const floors: number[] = [];
+  for (let column = 0; column < columns; column += 1) {
+    const texts = cells.map((row) => row[column] ?? "");
+    const longest = Math.max(...texts.map((text) => text.length));
+    const word = Math.max(...texts.flatMap((text) => text.split(/\s+/).map((part) => part.length)));
+    const width = Math.round(
       Math.min(CELL_MAX * scale, Math.max(CELL_MIN * scale, (longest * CELL_LETTER + 24) * scale)),
     );
+    natural.push(width);
+    floors.push(
+      Math.min(width, Math.round(Math.max(CELL_MIN * scale, (word * WORD_LETTER + 12) * scale))),
+    );
+  }
+  const total = natural.reduce((sum, width) => sum + width, 0);
+  const least = floors.reduce((sum, width) => sum + width, 0);
+  if (available <= 0 || total <= available || least > available || total === least) return natural;
+  const share = (available - least) / (total - least);
+  return natural.map((width, column) => {
+    const floor = floors[column] ?? width;
+    return Math.floor(floor + (width - floor) * share);
   });
+}
+
+function TableView({ table, tone }: { table: Extract<Block, { type: "table" }>; tone: Tone }) {
+  const scale = useFontScale();
+  const flash = useFlashWhenWider();
+  const [available, setAvailable] = useState(0);
+  const cells = useMemo(
+    () => [
+      table.header.map((cell) => spanText(cell)),
+      ...table.rows.map((row) => table.header.map((_, column) => spanText(row[column] ?? []))),
+    ],
+    [table],
+  );
+  const widths = columnWidths(cells, available, scale);
   const align = (column: number): "left" | "center" | "right" => table.align[column] ?? "left";
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.table}>
+    <ScrollView
+      horizontal
+      onContentSizeChange={flash.onContentSizeChange}
+      onLayout={(event) => {
+        setAvailable(Math.floor(event.nativeEvent.layout.width));
+        flash.onLayout(event);
+      }}
+      ref={flash.ref}
+      style={styles.table}
+    >
       <View>
         <View style={styles.tableRow}>
           {table.header.map((cell, column) => (
@@ -319,7 +421,7 @@ function TableView({ table, tone }: { table: Extract<Block, { type: "table" }>; 
                 variant="subheadline"
                 weight="600"
               >
-                <Spans spans={cell} tone={tone} variant="subheadline" />
+                <Spans spans={cell} tone={tone} variant="subheadline" weight="600" />
               </Text>
             </View>
           ))}
@@ -349,9 +451,6 @@ function TableView({ table, tone }: { table: Extract<Block, { type: "table" }>; 
 }
 
 const styles = StyleSheet.create({
-  blocks: {
-    gap: space.s,
-  },
   quote: {
     paddingLeft: space.m,
   },
