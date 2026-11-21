@@ -1217,7 +1217,15 @@ describe("MCP asks and the ask.closed event", () => {
     });
     const max = asksLib.ASK_QUOTAS.streamsPerServer;
     const serverCount = () => asksLib.countAskStreams({ tokenId: "-", userId: "-" }).server;
-    const fill = (count: number, userId: string, evictable = true) => {
+    /** Fake streams, opened `ageMs` ago (only those a minute old can be evicted, N4). */
+    const fill = (
+      count: number,
+      userId: string,
+      evictable = true,
+      ageMs = asksLib.STREAM_EVICTION_MIN_AGE_MS + 1_000,
+    ) => {
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() - ageMs);
+      onTestFinished(() => clock.mockRestore());
       for (let i = 0; i < count; i += 1) {
         const id = `${userId}-${i}`;
         const unregister = asksLib.registerAskStream(
@@ -1232,6 +1240,7 @@ describe("MCP asks and the ask.closed event", () => {
         );
         held.push(unregister);
       }
+      clock.mockRestore();
     };
 
     // One flooding account fills the pool: a newcomer ends the flood's oldest stream.
@@ -1259,10 +1268,18 @@ describe("MCP asks and the ask.closed event", () => {
     // An evicted watch ends for good, with the fallback in its message.
     const victim = await openStream(EVENTS, { arguments: {}, cursor: null });
     await until(() => victim.messages.length > 0);
-    fill(3, "user_a");
-    expect(asksLib.evictForFairness({ tokenId: "tok_newcomer", userId: "user_newcomer" })).toBe(
-      true,
-    );
+    fill(3, "user_a", true, 0);
+    // A minute later, so the victim (the oldest of user_a's four) may be evicted.
+    const later = vi
+      .spyOn(Date, "now")
+      .mockReturnValue(Date.now() + asksLib.STREAM_EVICTION_MIN_AGE_MS + 1_000);
+    try {
+      expect(asksLib.evictForFairness({ tokenId: "tok_newcomer", userId: "user_newcomer" })).toBe(
+        true,
+      );
+    } finally {
+      later.mockRestore();
+    }
     await until(() => victim.messages.some((m) => m.method === "notifications/events/terminated"));
     const terminated = victim.messages.find((m) => m.method === "notifications/events/terminated");
     expect(terminated?.params.error).toMatchObject({
@@ -1277,6 +1294,113 @@ describe("MCP asks and the ask.closed event", () => {
     await victim.client.close();
     // An account holding no more than the newcomer's is never evicted for it.
     expect(asksLib.evictForFairness({ tokenId: "tok_a", userId: "user_a" })).toBe(false);
+  });
+
+  it("never evicts a stream younger than a minute, so a saturated pool doesn't churn (security review N4)", async () => {
+    const held: Array<() => void> = [];
+    const evicted: string[] = [];
+    onTestFinished(() => {
+      for (const release of held) release();
+    });
+    const room =
+      asksLib.ASK_QUOTAS.streamsPerServer -
+      asksLib.countAskStreams({ tokenId: "-", userId: "-" }).server;
+    for (let i = 0; i < room; i += 1) {
+      const id = `flood-${i}`;
+      const unregister = asksLib.registerAskStream(
+        () => undefined,
+        { tokenId: "tok_flood", userId: "user_flood" },
+        () => {
+          evicted.push(id);
+          unregister();
+        },
+      );
+      held.push(unregister);
+    }
+    // The flood just reconnected: its streams are too young to end, so the
+    // newcomer is refused with the fallback instead of starting a round of evictions.
+    const full = await connect(EVENTS);
+    const refused = full.request(
+      { method: "events/stream", params: { name: "ask.closed", arguments: {} } },
+      z.looseObject({}),
+    );
+    await expect(refused).rejects.toMatchObject({ code: -32025, data: { scope: "server" } });
+    await expect(refused).rejects.toThrow(/asks_wait/);
+    expect(evicted).toEqual([]);
+    await full.close();
+    // A minute on, the same flood gives way.
+    const later = vi
+      .spyOn(Date, "now")
+      .mockReturnValue(Date.now() + asksLib.STREAM_EVICTION_MIN_AGE_MS + 1_000);
+    try {
+      expect(asksLib.evictForFairness({ tokenId: "tok_new", userId: "user_new" })).toBe(true);
+    } finally {
+      later.mockRestore();
+    }
+    expect(evicted).toEqual(["flood-0"]);
+  });
+
+  it('refuses a grant at its own cap as "grant" and evicts no one for it, even with the pool full (security review N5)', async () => {
+    const grant = await grantOf("opencode");
+    const held: Array<() => void> = [];
+    const evicted: string[] = [];
+    onTestFinished(() => {
+      for (const release of held) release();
+    });
+    for (let i = 0; i < asksLib.ASK_QUOTAS.streamsPerGrant; i += 1) {
+      held.push(asksLib.registerAskStream(() => undefined, { tokenId: grant, userId: "user_a" }));
+    }
+    const fillPool = (evictable: boolean) => {
+      const clock = vi
+        .spyOn(Date, "now")
+        .mockReturnValue(Date.now() - asksLib.STREAM_EVICTION_MIN_AGE_MS - 1_000);
+      try {
+        const room =
+          asksLib.ASK_QUOTAS.streamsPerServer -
+          asksLib.countAskStreams({ tokenId: "-", userId: "-" }).server;
+        for (let i = 0; i < room; i += 1) {
+          const id = `flood-${i}`;
+          const unregister = asksLib.registerAskStream(
+            () => undefined,
+            { tokenId: "tok_flood", userId: "user_flood" },
+            evictable
+              ? () => {
+                  evicted.push(id);
+                  unregister();
+                }
+              : undefined,
+          );
+          held.push(unregister);
+        }
+      } finally {
+        clock.mockRestore();
+      }
+    };
+    const refusal = async () => {
+      const client = await connect(EVENTS);
+      const request = client.request(
+        { method: "events/stream", params: { name: "ask.closed", arguments: {} } },
+        z.looseObject({}),
+      );
+      await request.then(
+        () => undefined,
+        () => undefined,
+      );
+      await client.close();
+      return request;
+    };
+    const expected = {
+      code: -32025,
+      data: { limit: "streams", scope: "grant", max: asksLib.ASK_QUOTAS.streamsPerGrant },
+    };
+    // Nothing evictable: the answer names the caller's own limit, not the pool's.
+    fillPool(false);
+    await expect(refusal()).rejects.toMatchObject(expected);
+    for (const release of held.splice(asksLib.ASK_QUOTAS.streamsPerGrant)) release();
+    // A bigger, evictable holder: still refused, and its streams are left alone.
+    fillPool(true);
+    await expect(refusal()).rejects.toMatchObject(expected);
+    expect(evicted).toEqual([]);
   });
 
   it("ends a watch in its post-close grace period before anyone else's stream when the pool is full", async () => {

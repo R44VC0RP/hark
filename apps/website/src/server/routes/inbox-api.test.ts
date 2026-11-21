@@ -8,7 +8,7 @@ import type {
   InboxNotificationPageDto,
   InboxProjectsDto,
 } from "@hark/contracts";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
 process.env.NODE_ENV = "test";
 process.env.DATABASE_URL = ":memory:";
@@ -808,6 +808,153 @@ describe("ask attachments and history", () => {
     );
     expect(again.every((slot) => slot.ok)).toBe(true);
     for (const slot of again) if (slot.ok) slot.release();
+  });
+
+  it("keeps the download pool fair: a few accounts can't take every slot (security review N1)", async () => {
+    const { acquireDownloadSlot, DOWNLOAD_LIMITS } = await import("../lib/asks");
+    const { blobStore } = await import("../lib/blob-store");
+    // 1 MiB, so a download stays open until it is read.
+    const big = Buffer.alloc(1024 * 1024, 7);
+    const sha = createHash("sha256").update(big).digest("hex");
+    await blobStore()?.put("asks/user_a/upl_blob_fair", Readable.from([big]), {
+      size: big.length,
+      sha256: sha,
+    });
+    const now = new Date(BASE);
+    await db.insert(schema.askUpload).values({
+      id: "upl_blob_fair",
+      userId: "user_a",
+      tokenId: "tok_a",
+      name: "fair.bin",
+      size: big.length,
+      sha256: sha,
+      contentType: "application/octet-stream",
+      kind: "file",
+      blobKey: "asks/user_a/upl_blob_fair",
+      status: "ready",
+      createdAt: now,
+    });
+    await db.insert(schema.interaction).values({
+      id: "int_blob_fair",
+      userId: "user_a",
+      requesterTokenId: "tok_a",
+      title: "Ten files",
+      prompt: "P",
+      kind: "reply",
+      choices: ["reply"],
+      actionDigest: "d",
+      format: "ask",
+      expiresAt: new Date(Date.now() + 86_400_000),
+      createdAt: now,
+    });
+    await db.insert(schema.askAttachment).values({
+      id: "att_blob_fair",
+      interactionId: "int_blob_fair",
+      uploadId: "upl_blob_fair",
+      position: 0,
+      name: "fair.bin",
+    });
+    const path = "/api/asks/int_blob_fair/attachments/att_blob_fair";
+    const max = DOWNLOAD_LIMITS.concurrentPerServer;
+    const perAccount = DOWNLOAD_LIMITS.concurrentPerAccount;
+    const held: Array<() => void> = [];
+    const evicted: string[] = [];
+    const fake = (userId: string, id: string) => {
+      const slot = acquireDownloadSlot(userId, null, () => evicted.push(id));
+      expect(slot.ok).toBe(true);
+      if (slot.ok) held.push(slot.release);
+    };
+    const releaseAll = () => {
+      for (const release of held.splice(0)) release();
+    };
+    const warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => {
+      releaseAll();
+      warnings.mockRestore();
+    });
+
+    // The reviewer's attack on the real pool: accounts at 12 each hold every slot.
+    for (let n = 0; n < max; n += 1) {
+      fake(
+        `user_flood_${Math.floor(n / perAccount)}`,
+        `flood_${Math.floor(n / perAccount)}-${n % perAccount}`,
+      );
+    }
+    // An account at its own cap is told so, and ends no one else's download.
+    expect(acquireDownloadSlot("user_flood_1", null)).toMatchObject({
+      ok: false,
+      scope: "account",
+    });
+    expect(evicted).toEqual([]);
+    // A person opens an ask with ten attachments: all ten are served at once,
+    // each ending the newest download of an account holding more.
+    const mine: Response[] = [];
+    for (let i = 0; i < 10; i += 1) {
+      const response = await get(path);
+      expect(response.status).toBe(200);
+      mine.push(response);
+    }
+    expect(evicted).toEqual(Array.from({ length: 10 }, (_, i) => `flood_${i}-${perAccount - 1}`));
+    expect(warnings.mock.calls.flat().join("\n")).toMatch(
+      /\[limits\] Download slots: .*ended the newest/,
+    );
+
+    // Now user_a holds the most: a newcomer holding none cuts user_a's newest download.
+    releaseAll();
+    evicted.length = 0;
+    for (let n = mine.length; n < max; n += 1) fake(`user_one_${n}`, `one_${n}`);
+    fake("user_newcomer", "newcomer");
+    expect(evicted).toEqual([]);
+    const sizes = await Promise.all(
+      mine.map((response) =>
+        response.arrayBuffer().then(
+          (body) => body.byteLength,
+          () => -1,
+        ),
+      ),
+    );
+    expect(sizes.slice(0, 9)).toEqual(Array(9).fill(big.length));
+    expect(sizes[9]).not.toBe(big.length);
+
+    // Only an account holding as many as every other holder is refused.
+    releaseAll();
+    for (let n = 0; n < max; n += 1) fake(`user_one_${n}`, `one_${n}`);
+    evicted.length = 0;
+    expect(acquireDownloadSlot("user_one_0", null)).toMatchObject({ ok: false, scope: "server" });
+    const last = await get(path);
+    expect(last.status).toBe(200);
+    expect(evicted).toEqual(["one_0"]);
+    expect((await last.arrayBuffer()).byteLength).toBe(big.length);
+  });
+
+  it("answers HEAD from the row without reading storage (security review N6)", async () => {
+    const path = await seedAsk("int_blob_head", {
+      id: "upl_blob_head",
+      kind: "file",
+      contentType: "application/octet-stream",
+      name: "head.bin",
+    });
+    const { blobStore } = await import("../lib/blob-store");
+    const store = blobStore();
+    if (!store) throw new Error("no store");
+    const read = vi.spyOn(store, "get");
+    try {
+      const head = await app.request(path, { method: "HEAD" });
+      expect(head.status).toBe(200);
+      expect(head.headers.get("content-length")).toBe(String(BYTES.length));
+      expect(head.headers.get("etag")).toBe(`"${SHA}"`);
+      expect(head.headers.get("content-type")).toBe("application/octet-stream");
+      const partial = await app.request(path, { method: "HEAD", headers: { range: "bytes=0-3" } });
+      expect(partial.status).toBe(206);
+      expect(partial.headers.get("content-range")).toBe(`bytes 0-3/${BYTES.length}`);
+      expect(partial.headers.get("content-length")).toBe("4");
+      expect(read).not.toHaveBeenCalled();
+      // GET still reads.
+      expect(Buffer.from(await (await get(path)).arrayBuffer())).toEqual(BYTES);
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      read.mockRestore();
+    }
   });
 
   it("stops an account's downloads at its daily egress budget, counting bytes sent", async () => {

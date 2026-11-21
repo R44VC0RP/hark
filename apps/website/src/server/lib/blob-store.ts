@@ -193,8 +193,10 @@ function isAccessDenied(error: unknown): boolean {
  * The S3 client's keep-alive pool and timeouts (security review H1). The
  * SDK's default pool is 50 sockets with no timeout, so a few slow readers
  * could hold every socket and everyone else's reads would queue forever.
- * 128 sockets leave room beyond the 64 server-wide download slots
- * (DOWNLOAD_LIMITS) for deletes. Three bounds (@smithy/node-http-handler):
+ * 512 sockets: one for each of the 256 server-wide downloads
+ * (DOWNLOAD_LIMITS, security review N1) and the 8 uploads, the rest for
+ * deletes, so no request waits for a socket; lib/asks.ts checks it is at
+ * least twice the download pool. Three bounds (@smithy/node-http-handler):
  * - socketIdleMs: a socket that sends or receives nothing for 45 s fails, in
  *   both directions. Longer than UPLOAD_PACE.idleMs and DOWNLOAD_PACE.idleMs
  *   (30 s, checked every 5 s), so a stalled phone or agent is cut by its own
@@ -209,7 +211,7 @@ function isAccessDenied(error: unknown): boolean {
  * Read when a store is created; mutable for tests only.
  */
 export const S3_HTTP = {
-  maxSockets: 128,
+  maxSockets: 512,
   connectionTimeoutMs: 5_000,
   socketIdleMs: 45_000,
   headersTimeoutMs: 30_000,
