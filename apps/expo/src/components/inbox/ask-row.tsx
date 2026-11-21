@@ -14,7 +14,7 @@ import type { InteractionAnswer } from "../../lib/interactions";
 import { spoken } from "../../ui/a11y";
 import { SourceAvatar } from "../../ui/avatar";
 import { Button } from "../../ui/button";
-import { Cell, useStackedRows, useTextMeasure } from "../../ui/list";
+import { Cell, useBreakable, useStackedRows, useTextMeasure } from "../../ui/list";
 import { Text, useFontScale } from "../../ui/text";
 import { colors, metrics, space } from "../../ui/tokens";
 import { outcomeLine } from "./format";
@@ -60,6 +60,7 @@ export const AskRow = memo(function AskRow({
   onOpen,
 }: AskRowProps) {
   const stacked = useStackedRows();
+  const breakable = useBreakable();
   const measure = useTextMeasure();
   const wide = measure !== null;
   const scale = useFontScale();
@@ -252,7 +253,10 @@ export const AskRow = memo(function AskRow({
           numberOfLines={stacked ? undefined : 2}
           variant="subheadline"
         >
-          {recommendation}
+          {/* At accessibility sizes a word wider than the line breaks between
+              syllables ("Recom-mended:", never "Recommended / : Filled");
+              below that a label's own hyphen holds ("eu-west-1" moves whole). */}
+          {stacked ? breakable(recommendation) : holdHyphens(recommendation)}
         </Text>
       ) : null}
       {wide ? meta : null}
@@ -416,6 +420,11 @@ function OutcomeLine({
       </Text>
     </View>
   );
+}
+
+/** Hyphens inside a label ("eu-west-1", "v2-beta") as non-breaking hyphens, so a line breaks between labels. */
+function holdHyphens(text: string): string {
+  return text.replace(/([\p{L}\p{N}])-(?=[\p{L}\p{N}])/gu, "$1\u2011");
 }
 
 const styles = StyleSheet.create({
