@@ -30,8 +30,10 @@ import {
   Cell,
   Chevron,
   Section,
+  useBreakable,
   useLeadingAbove,
   useRowSymbol,
+  useStackedRows,
   useTextMeasure,
 } from "../../ui/list";
 import { Text, useFontScale } from "../../ui/text";
@@ -307,6 +309,8 @@ export async function shareAttachment(
 const TILE = 96;
 /** Regular widths: a phone screenshot is readable at this size (AV-16). */
 const TILE_REGULAR = 160;
+/** A media row's thumbnail at accessibility sizes. */
+const THUMBNAIL = 72;
 const TILE_RADIUS = radius.inner(space.m);
 
 const FILE_SYMBOLS: Record<AskAttachmentDto["kind"], SFSymbol> = {
@@ -339,10 +343,18 @@ export function AttachmentsSection({
     },
     [ids],
   );
+  // At accessibility sizes a 96-pt tile can't hold its caption (AV-15):
+  // media become rows with a thumbnail, like the file rows.
+  const stacked = useStackedRows();
   if (attachments.length === 0) return null;
   return (
     <Section title="Attachments">
-      {media.length > 0 ? <MediaStrip media={media} onOpen={onOpen} /> : null}
+      {stacked
+        ? media.map((attachment) => (
+            <MediaRow attachment={attachment} key={attachment.id} onOpen={onOpen} />
+          ))
+        : null}
+      {media.length > 0 && !stacked ? <MediaStrip media={media} onOpen={onOpen} /> : null}
       {files.map((attachment) => (
         <FileRow attachment={attachment} key={attachment.id} onOpen={onOpen} />
       ))}
@@ -505,6 +517,69 @@ function MediaPicture({
   );
 }
 
+/** A media attachment at accessibility sizes: a thumbnail, then its whole title (AV-15). */
+function MediaRow({
+  attachment,
+  onOpen,
+}: {
+  attachment: AskAttachmentDto;
+  onOpen: (attachment: AskAttachmentDto) => void;
+}) {
+  const above = useLeadingAbove();
+  const measure = useTextMeasure();
+  const breakable = useBreakable();
+  const { image, gone, failed, source, onError } = useMediaPicture(attachment);
+  const kindWord = attachment.kind === "video" ? "Video" : "Image";
+  const title = readableText(attachment.caption ?? attachment.name);
+  const size = formatFileSize(attachment.size);
+  const subtitle = gone ? "No Longer Available" : `${size} · ${kindWord}`;
+  const thumbnail = (
+    <View
+      style={[
+        styles.tile,
+        { width: THUMBNAIL, height: THUMBNAIL },
+        above ? styles.leadingAbove : null,
+      ]}
+    >
+      <MediaPicture
+        failed={gone || failed}
+        image={image}
+        onError={onError}
+        size={THUMBNAIL}
+        source={source}
+        symbolSize={28}
+      />
+    </View>
+  );
+  return (
+    <Cell
+      accessibilityHint={gone ? undefined : "Opens full screen"}
+      accessibilityLabel={spoken(
+        `${kindWord}, ${title}, ${size}`,
+        gone ? "No Longer Available" : failed ? "Couldn’t show it" : null,
+      )}
+      accessibilityState={{ disabled: gone }}
+      accessible
+      disabled={gone}
+      minHeight={metrics.rowMinHeightSubtitle}
+      onPress={gone ? undefined : () => onOpen(attachment)}
+      separatorInset={
+        metrics.rowPaddingHorizontal + (above ? 0 : THUMBNAIL + metrics.rowAccessoryGap)
+      }
+    >
+      {above ? null : thumbnail}
+      <View style={[styles.copy, measure]}>
+        {above ? thumbnail : null}
+        <Text variant="body">{breakable(title)}</Text>
+        <Text color="secondaryLabel" tabular variant="subheadline">
+          {subtitle}
+        </Text>
+      </View>
+      {gone ? null : <Chevron />}
+    </Cell>
+  );
+}
+
 function FileRow({
   attachment,
   onOpen,
@@ -515,6 +590,7 @@ function FileRow({
   const above = useLeadingAbove();
   const measure = useTextMeasure();
   const symbol = useRowSymbol();
+  const breakable = useBreakable();
   const download = useAttachmentDownload(attachment);
   const anchor = useRef<View>(null);
   const gone =
@@ -567,9 +643,8 @@ function FileRow({
       {above ? null : leading}
       <View style={[styles.copy, measure]}>
         {above ? leading : null}
-        <Text numberOfLines={2} variant="body">
-          {title}
-        </Text>
+        {/* The whole title: no truncated titles (DESIGN 3.10, AV-15). */}
+        <Text variant="body">{breakable(title)}</Text>
         <Text color="secondaryLabel" numberOfLines={1} tabular variant="subheadline">
           {subtitle}
         </Text>

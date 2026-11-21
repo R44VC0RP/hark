@@ -426,6 +426,8 @@ export interface RowProps extends Omit<CellProps, "children"> {
   subtitle?: string;
   /** Lines before the subtitle truncates (default 2). */
   subtitleLines?: number;
+  /** Caps the subtitle's Dynamic Type, for text with no break points (a link's host, AV-15). */
+  subtitleMaxScale?: number;
   titleVariant?: "body" | "headline";
   titleColor?: ColorName;
   /** A leading SF Symbol in the 32-pt column; accent when the row navigates. */
@@ -454,6 +456,7 @@ export function Row({
   title,
   subtitle,
   subtitleLines = 2,
+  subtitleMaxScale,
   titleVariant = "body",
   titleColor = "label",
   symbol,
@@ -505,6 +508,7 @@ export function Row({
         {subtitle ? (
           <Text
             color="secondaryLabel"
+            maxFontSizeMultiplier={subtitleMaxScale}
             numberOfLines={stacked ? undefined : subtitleLines}
             variant="subheadline"
           >
