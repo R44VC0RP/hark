@@ -555,17 +555,9 @@ async function streamAskEvents(
   }
   const owner = { tokenId: token.id, userId: token.userId };
   // Checked here and registered below in the same synchronous step (no await between).
+  // askStreamLimitHit answers the caller's own caps before the server's, so a
+  // caller over its own cap is never told "server" and never evicts anyone (N5).
   let limit = askStreamLimitHit(owner);
-  if (limit === "server") {
-    // A full pool admits a newcomer fairly (security review M1): a watch in its
-    // post-close grace period ends first, else the oldest stream of the
-    // account holding the most, when it holds more than this one's account.
-    reportLimit(`Event streams: the server-wide pool (${ASK_QUOTAS.streamsPerServer}) is full`);
-    const idle = [...lingeringWatches][0];
-    if (idle) idle.yieldSlot();
-    else evictForFairness(owner);
-    limit = askStreamLimitHit(owner);
-  }
   if (limit === "grant" || limit === "account") {
     const scope = limit;
     const idle = [...lingeringWatches].find((watch) =>
@@ -575,6 +567,17 @@ async function streamAskEvents(
       idle.yieldSlot();
       limit = askStreamLimitHit(owner);
     }
+  }
+  if (limit === "server") {
+    // A full pool admits a newcomer fairly (security review M1): a watch in its
+    // post-close grace period ends first, else the oldest stream (at least a
+    // minute old, N4) of the account holding the most, when it holds more than
+    // this one's account.
+    reportLimit(`Event streams: the server-wide pool (${ASK_QUOTAS.streamsPerServer}) is full`);
+    const idle = [...lingeringWatches][0];
+    if (idle) idle.yieldSlot();
+    else evictForFairness(owner);
+    limit = askStreamLimitHit(owner);
   }
   if (limit) {
     const max = {

@@ -71,8 +71,11 @@ export const ASK_QUOTAS = {
    * accounts are needed to fill the pool, and a full pool still admits every
    * account holding fewer streams than the biggest holder: it ends a watch
    * in its post-close grace period first, else that holder's oldest stream
-   * (security review M1).
+   * opened at least STREAM_EVICTION_MIN_AGE_MS ago (security review M1, N4).
    */
+  streamsPerGrant: 12,
+  streamsPerAccount: 16,
+  streamsPerServer: 400,
   /**
    * Asks a day that reached no device (security review M2). A delivered ask
    * counts against the monthly notification allowance; one no phone accepted
@@ -82,9 +85,6 @@ export const ASK_QUOTAS = {
    * shrunk to the small columns 30 days after they close.
    */
   undeliveredAsksPerDay: 50,
-  streamsPerGrant: 12,
-  streamsPerAccount: 16,
-  streamsPerServer: 400,
 } as const;
 
 /**
@@ -112,26 +112,44 @@ export const UPLOAD_PACE: UploadPace = {
   checkEveryMs: 5_000,
 };
 
-/** How long things are kept (SPEC 2.4). */
 /**
- * Attachment downloads (security review H1). The real reader is the Hark app:
- * a strip of up to 10 image thumbnails at once, then a video or PDF, with
- * retries and Range resumes. So: 12 at once per account (10 thumbnails and a
- * file), 24 per client IP (two accounts behind one carrier NAT), 64 per
- * server; the S3 client's pool holds 128 sockets, so downloads can never take
- * all of it (S3_HTTP in blob-store.ts) and no account can hold more than 12. A download is cut when the
- * phone takes nothing for 30 s, gets under 32 KiB/s (about 0.26 Mbit/s) over
- * any minute after its first, or runs past 30 minutes: a 50 MiB video still
- * finishes at that rate, in 27 minutes. Each account may download 8 GiB a day
- * (four times its stored quota), counted by bytes actually sent.
+ * Attachment downloads (security review H1, N1). The real reader is the Hark
+ * app: a strip of up to 10 image thumbnails at once, then a video or PDF,
+ * each downloaded whole (no Range resume) and retried by the person. So:
+ * - 12 at once per account (10 thumbnails and a file), 24 per client IP (two
+ *   accounts behind one carrier NAT).
+ * - 256 per server. A download costs a socket and a few hundred KB of
+ *   buffers, not a process: 256 are about 64 MB, and 256 at the minimum
+ *   rate are 8 MiB/s (67 Mbit/s), about half the t4g.small's 128 Mbit/s
+ *   baseline, so a full pool can still be served at the rate the pace check
+ *   demands. The S3 client holds twice as many sockets (S3_HTTP, checked
+ *   below), so no S3 request waits for one.
+ * - When the pool is full, a download from an account holding fewer than the
+ *   biggest holder ends that holder's newest download (the least progress
+ *   lost) instead of being refused. Only an account holding as many as every
+ *   other holder is refused (503). 21 accounts at 12 fill the pool; to hold a
+ *   person to fewer than 10 at once takes 26 accounts each holding 10 and
+ *   reading at least 32 KiB/s per download.
+ * A download is cut when the phone takes nothing for 30 s, gets under
+ * 32 KiB/s (about 0.26 Mbit/s) over any minute after its first, or runs past
+ * 30 minutes: a 50 MiB video still finishes at that rate, in 27 minutes. Each
+ * account may download 8 GiB a day (four times its stored quota), counted by
+ * bytes actually sent.
  */
 export const DOWNLOAD_LIMITS = {
   concurrentPerAccount: 12,
   concurrentPerClientIp: 24,
-  concurrentPerServer: 64,
+  concurrentPerServer: 256,
   dailyEgressBytes: 8 * 1024 ** 3,
   retryAfterSeconds: 5,
 } as const;
+
+// Every download and upload holds one S3 socket while it streams; twice the
+// download pool leaves the rest for uploads and deletes, so none queues for a
+// socket behind the 30-s headers bound.
+if (S3_HTTP.maxSockets < 2 * DOWNLOAD_LIMITS.concurrentPerServer) {
+  throw new Error("The S3 socket pool must be at least twice the download pool");
+}
 
 // A PUT to S3 must be allowed to last as long as the slowest allowed upload,
 // and a quiet S3 socket must outlast the pace checks (see S3_HTTP).
@@ -150,6 +168,7 @@ export const DOWNLOAD_PACE: UploadPace = {
   checkEveryMs: 5_000,
 };
 
+/** How long things are kept (SPEC 2.4). */
 export const ASK_RETENTION = {
   /** Uploads whose bytes never arrived. */
   pendingUploadMs: HOUR,
@@ -822,10 +841,18 @@ export function registerAskStream(
 }
 
 /**
+ * A stream younger than this is never evicted (security review N4): at a
+ * saturated pool an evicted agent reconnects within seconds, and without it
+ * each reconnect would evict the next account's watch, round and round.
+ */
+export const STREAM_EVICTION_MIN_AGE_MS = 60_000;
+
+/**
  * The server-wide pool is full and `owner` wants a stream: end the oldest
- * evictable stream of the account holding the most streams, if it holds more
- * than `owner`'s account does (so a few accounts can never keep everyone
- * else out). True when a slot was freed.
+ * evictable stream, opened at least STREAM_EVICTION_MIN_AGE_MS ago, of the
+ * account holding the most streams, if it holds more than `owner`'s account
+ * does (so a few accounts can never keep everyone else out). True when a slot
+ * was freed; false means refuse the newcomer.
  */
 export function evictForFairness(owner: { tokenId: string; userId: string }): boolean {
   const byAccount = new Map<string, AskStream[]>();
@@ -836,10 +863,13 @@ export function evictForFairness(owner: { tokenId: string; userId: string }): bo
     byAccount.set(stream.owner.userId, list);
   }
   const own = byAccount.get(owner.userId)?.length ?? 0;
+  const openedBefore = Date.now() - STREAM_EVICTION_MIN_AGE_MS;
   let victim: AskStream | undefined;
   let most = own;
   for (const list of byAccount.values()) {
-    const evictable = list.filter((stream) => stream.evict).sort((a, b) => a.openedAt - b.openedAt);
+    const evictable = list
+      .filter((stream) => stream.evict && stream.openedAt <= openedBefore)
+      .sort((a, b) => a.openedAt - b.openedAt);
     if (list.length > most && evictable[0]) {
       most = list.length;
       victim = evictable[0];
@@ -879,9 +909,11 @@ export function askStreamLimitHit(owner: {
   userId: string;
 }): "grant" | "account" | "server" | null {
   const open = countAskStreams(owner);
-  if (open.server >= ASK_QUOTAS.streamsPerServer) return "server";
-  if (open.account >= ASK_QUOTAS.streamsPerAccount) return "account";
+  // The caller's own caps first: "server" only when the caller is within its
+  // own, so eviction is tried only for callers that deserve the slot (N5).
   if (open.grant >= ASK_QUOTAS.streamsPerGrant) return "grant";
+  if (open.account >= ASK_QUOTAS.streamsPerAccount) return "account";
+  if (open.server >= ASK_QUOTAS.streamsPerServer) return "server";
   return null;
 }
 
@@ -1241,7 +1273,21 @@ function bump(map: Map<string, number>, key: string, delta: number): void {
   else map.delete(key);
 }
 
-/** In-flight request slots: per account, per client IP (when the edge supplies a trusted one) and per server. */
+interface HeldSlot {
+  userId: string;
+  release: () => void;
+  /** Ends the request holding it (the route's cut); the pool has already freed the slot. */
+  evict?: () => void;
+}
+
+/**
+ * In-flight request slots: per account, per client IP (when the edge supplies
+ * a trusted one) and per server. The caller's own caps are checked before the
+ * server's, so a caller over its own cap never ends anyone else's request.
+ * With `fair` (downloads, security review N1), a full pool admits an account
+ * holding fewer slots than the biggest holder by ending that holder's newest
+ * evictable request.
+ */
 function slotPool(
   name: string,
   limits: {
@@ -1249,43 +1295,87 @@ function slotPool(
     concurrentPerClientIp: number;
     concurrentPerServer: number;
   },
+  fair = false,
 ) {
   const byAccount = new Map<string, number>();
   const byClient = new Map<string, number>();
+  /** Held slots in admission order, per account (only when fair). */
+  const held = new Map<string, HeldSlot[]>();
   let total = 0;
-  return (userId: string, clientIp: string | null): UploadSlot => {
-    if (total >= limits.concurrentPerServer) {
-      reportLimit(`${name} slots: the server-wide limit (${limits.concurrentPerServer}) is full`);
-      return { ok: false, scope: "server" };
+
+  const evictFor = (userId: string): boolean => {
+    let most = byAccount.get(userId) ?? 0;
+    let victim: HeldSlot | undefined;
+    for (const [account, slots] of held) {
+      const count = byAccount.get(account) ?? 0;
+      if (count <= most) continue;
+      let newest: HeldSlot | undefined;
+      for (let i = slots.length - 1; i >= 0 && !newest; i -= 1) {
+        if (slots[i]?.evict) newest = slots[i];
+      }
+      if (!newest) continue;
+      most = count;
+      victim = newest;
     }
+    if (!victim) return false;
+    victim.release();
+    victim.evict?.();
+    return true;
+  };
+
+  return (userId: string, clientIp: string | null, evict?: () => void): UploadSlot => {
     if ((byAccount.get(userId) ?? 0) >= limits.concurrentPerAccount) {
       return { ok: false, scope: "account" };
     }
     if (clientIp && (byClient.get(clientIp) ?? 0) >= limits.concurrentPerClientIp) {
       return { ok: false, scope: "client" };
     }
+    if (total >= limits.concurrentPerServer) {
+      if (!fair || !evictFor(userId)) {
+        reportLimit(`${name} slots: the server-wide limit (${limits.concurrentPerServer}) is full`);
+        return { ok: false, scope: "server" };
+      }
+      reportLimit(
+        `${name} slots: the server-wide limit (${limits.concurrentPerServer}) is full; ended the newest one of the account holding the most`,
+      );
+    }
     total += 1;
     bump(byAccount, userId, 1);
     if (clientIp) bump(byClient, clientIp, 1);
     let released = false;
-    return {
-      ok: true,
+    const slot: HeldSlot = {
+      userId,
       release: () => {
         if (released) return;
         released = true;
         total -= 1;
         bump(byAccount, userId, -1);
         if (clientIp) bump(byClient, clientIp, -1);
+        const list = held.get(userId);
+        if (!list) return;
+        const index = list.indexOf(slot);
+        if (index >= 0) list.splice(index, 1);
+        if (list.length === 0) held.delete(userId);
       },
+      ...(evict ? { evict } : {}),
     };
+    if (fair) {
+      const list = held.get(userId) ?? [];
+      list.push(slot);
+      held.set(userId, list);
+    }
+    return { ok: true, release: slot.release };
   };
 }
 
 /** Holds an in-flight content upload slot: at most 3 per account, 3 per client IP and 8 per server. */
 export const acquireUploadSlot = slotPool("Upload", ASK_QUOTAS);
 
-/** Holds an attachment download slot (DOWNLOAD_LIMITS). */
-export const acquireDownloadSlot = slotPool("Download", DOWNLOAD_LIMITS);
+/**
+ * Holds an attachment download slot (DOWNLOAD_LIMITS). `evict` cuts the
+ * download when a fairer newcomer takes its slot.
+ */
+export const acquireDownloadSlot = slotPool("Download", DOWNLOAD_LIMITS, true);
 
 const LIMIT_LOG_MS = 60_000;
 const limitReports = new Map<string, { at: number; missed: number }>();

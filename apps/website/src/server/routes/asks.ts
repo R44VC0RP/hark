@@ -1044,14 +1044,40 @@ export const asksSessionRoute = new Hono<AuthedEnv>()
         429,
       );
     }
-    // One of the account's (and the server's) download slots, held until the
-    // response body ends, fails or is abandoned.
-    const slot = acquireDownloadSlot(user.id, requestKey(c));
-    if (!slot.ok) {
+    if (range) {
+      headers.set("Content-Range", `bytes ${range.start}-${range.end}/${upload.size}`);
+      headers.set("Content-Length", String(range.end - range.start + 1));
+    } else {
+      headers.set("Content-Length", String(upload.size));
+    }
+    // HEAD is answered from the row: no storage read, no slot (security review N6).
+    if (c.req.method === "HEAD") {
+      return new Response(null, { status: range ? 206 : 200, headers });
+    }
+    const busy = () => {
       c.header("Retry-After", String(DOWNLOAD_LIMITS.retryAfterSeconds));
       return c.json(
         { error: "Too many downloads at once. Try again shortly.", code: "downloads_busy" },
-        slot.scope === "server" ? 503 : 429,
+        503,
+      );
+    };
+    // One of the account's (and the server's) download slots, held until the
+    // response body ends, fails or is abandoned. A fairer newcomer may take it
+    // (security review N1): then the download is cut, or refused if it hasn't
+    // started yet.
+    const outgoing = nodeOutgoing(c);
+    let evicted = false;
+    let cut: (() => void) | undefined;
+    const slot = acquireDownloadSlot(user.id, requestKey(c), () => {
+      evicted = true;
+      cut?.();
+    });
+    if (!slot.ok) {
+      if (slot.scope === "server") return busy();
+      c.header("Retry-After", String(DOWNLOAD_LIMITS.retryAfterSeconds));
+      return c.json(
+        { error: "Too many downloads at once. Try again shortly.", code: "downloads_busy" },
+        429,
       );
     }
     let blob: Awaited<ReturnType<typeof store.get>>;
@@ -1070,16 +1096,9 @@ export const asksSessionRoute = new Hono<AuthedEnv>()
       slot.release();
       return c.json({ error: "Attachment not found", code: "not_found" }, 404);
     }
-    if (range) {
-      headers.set("Content-Range", `bytes ${range.start}-${range.end}/${upload.size}`);
-      headers.set("Content-Length", String(range.end - range.start + 1));
-    } else {
-      headers.set("Content-Length", String(upload.size));
-    }
-    if (c.req.method === "HEAD") {
-      slot.release();
+    if (evicted) {
       blob.body.destroy();
-      return new Response(null, { status: range ? 206 : 200, headers });
+      return busy();
     }
     // Cut a reader that takes nothing for 30 s or trickles (DOWNLOAD_PACE), and
     // count what was actually sent toward the account's egress budget.
@@ -1087,7 +1106,10 @@ export const asksSessionRoute = new Hono<AuthedEnv>()
     meter.once("close", () => slot.release());
     // A reader that stopped reading leaves the adapter waiting for "drain", so
     // it would never see the stream fail: close the connection directly.
-    const outgoing = nodeOutgoing(c);
+    cut = () => {
+      meter.destroy();
+      outgoing?.destroy();
+    };
     meter.once("error", (error) => {
       if (!(error instanceof UploadPaceError)) return;
       reportLimit(`Downloads: cut a reader that stopped or slowed (${error.reason})`);
