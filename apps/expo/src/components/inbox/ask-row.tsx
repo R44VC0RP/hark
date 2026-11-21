@@ -5,6 +5,7 @@ import {
   type AskInteraction,
   binaryAnswers,
   PRIORITY_WORDS,
+  readableText,
   recommendedLabels,
 } from "../../lib/asks";
 import { formatAgo, formatTimeLeft, spokenTime } from "../../lib/dates";
@@ -146,9 +147,11 @@ export const AskRow = memo(function AskRow({
     else if (name === "reply") open(true);
   };
   const source = where ? `${item.sourceName}, ${where}` : item.sourceName;
+  // No bidi or zero-width tricks in what the row shows or speaks (AR1-15).
+  const prompt = readableText(item.prompt, { lines: true });
   const label = spoken(
     item.title,
-    item.prompt,
+    prompt,
     source,
     result ? result.text : spokenTime(priorityWords ? `${timeLeft}, ${priorityWords}` : timeLeft),
     result ? result.note : recommendation,
@@ -240,7 +243,7 @@ export const AskRow = memo(function AskRow({
         {item.title}
       </Text>
       <Text color="secondaryLabel" numberOfLines={stacked ? undefined : 3} variant="subheadline">
-        {item.prompt}
+        {prompt}
       </Text>
       {recommendation ? (
         // Dims with the title once settled, so it never outranks it (AV-10).

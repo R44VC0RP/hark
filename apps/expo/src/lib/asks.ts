@@ -7,6 +7,7 @@ import {
   type InboxActivityDto,
   type InboxInteractionDto,
   type InteractionStatus,
+  sanitizeDisplayText,
   sanitizeUploadName,
 } from "@hark/contracts";
 import { ANSWER_LABELS } from "../components/inbox/format";
@@ -19,6 +20,37 @@ import type { RequestAnswer } from "./inbox-cache";
  * none. Pure (no React Native imports): the notification task and the tests
  * load it.
  */
+
+/** Bidi controls, zero-width characters and other controls: the server's set for one-line fields. */
+function invisible(code: number): boolean {
+  return (
+    code <= 0x1f ||
+    (code >= 0x7f && code <= 0x9f) ||
+    (code >= 0x200b && code <= 0x200f) ||
+    (code >= 0x202a && code <= 0x202e) ||
+    (code >= 0x2066 && code <= 0x2069) ||
+    code === 0xfeff
+  );
+}
+
+/**
+ * Text an agent wrote, as the person should read it (AR1-15): without bidi
+ * controls, zero-width characters or other controls, so "Pay [U+202E]00.0001$"
+ * can't read as "Pay $1000.00". `lines` keeps the prompt's line breaks;
+ * anything else is one line, as `sanitizeDisplayText` makes the server's
+ * one-line fields.
+ */
+export function readableText(text: string, { lines = false }: { lines?: boolean } = {}): string {
+  if (!lines) return sanitizeDisplayText(text);
+  let result = "";
+  for (const character of text) {
+    const code = character.codePointAt(0) as number;
+    if (code === 0x0a) result += "\n";
+    else if ((code >= 0x09 && code <= 0x0d) || code === 0x85) result += " ";
+    else if (!invisible(code)) result += character;
+  }
+  return result;
+}
 
 export type AskInteraction = InboxInteractionDto & { ask: AskDetailsDto };
 

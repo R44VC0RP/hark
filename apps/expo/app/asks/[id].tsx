@@ -45,6 +45,7 @@ import {
   onAskClosed,
   PRIORITY_WORDS,
   previewAskById,
+  readableText,
   selectedLabels,
   selectionForLabels,
   sendWords,
@@ -812,7 +813,7 @@ function Header({
         {item.title}
       </Text>
       <Text selectable variant="body">
-        {item.prompt}
+        {readableText(item.prompt, { lines: true })}
       </Text>
       {item.ask.body ? (
         <View style={styles.body}>
@@ -927,7 +928,7 @@ function AnswerSection({
     <Section footer={footer ?? "The agent sees your note with your answer."} title="Your Answer">
       {options.map((option) => (
         <OptionRow
-          detail={option.detail}
+          detail={option.detail ? readableText(option.detail) : null}
           disabled={closed}
           key={option.key}
           label={option.label}
