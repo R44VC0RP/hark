@@ -9,6 +9,10 @@ snapshot:
 retention:
   enabled: false
 
+# Check L0 retention every 10 min, not every 15 s: each check lists every L0
+# and L1 file in S3, which cost ~$11/day in ListBucket requests (Nov 2026).
+l0-retention-check-interval: 10m
+
 dbs:
   - path: /data/hark.sqlite
     replica:
