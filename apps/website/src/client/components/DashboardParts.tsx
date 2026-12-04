@@ -1,5 +1,5 @@
 import type { DeviceDto, EventDto } from "@hark/contracts";
-import { CopyField } from "./CopyField";
+import { CopyField, type Tone, StatusDot as UiStatusDot } from "../ui";
 
 /** Pieces shared by the dashboard's Overview and its other tabs. */
 
@@ -10,33 +10,21 @@ export function curlExample(webhookUrl: string): string {
     `curl -X POST ${webhookUrl} \\`,
     `  -H 'Content-Type: application/json' \\`,
     `  -H 'Idempotency-Key: unique-event-id' \\`,
-    `  -d '{ "body": "Deploy finished ✅" }'`,
+    `  -d '{ "body": "Deploy finished" }'`,
   ].join("\n");
 }
 
-/** A one-line command or URL on a dark code panel with a copy button. */
+/** A one-line command or URL in a sunk field with a copy button. */
 export function CopyLine({ value, label }: { value: string; label: string }) {
-  return (
-    <div className="rounded-2xl bg-code py-0.5 pr-0.5 pl-4 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.08)]">
-      <CopyField label={label} value={value} />
-    </div>
-  );
+  return <CopyField copyLabel="Copy" label={label} value={value} />;
 }
 
-function StatusDot({ status }: { status: string }) {
-  const color =
-    status === "accepted" || status === "delivered"
-      ? "bg-mint"
-      : status === "withdrawn"
-        ? "bg-info"
-        : status === "failed"
-          ? "bg-danger-strong"
-          : status === "partial" || status === "withdraw_partial"
-            ? "bg-warn"
-            : status === "processing"
-              ? "bg-info"
-              : "bg-idle";
-  return <span className={`${color} size-2 rounded-full`} aria-hidden="true" />;
+function deliveryTone(status: string): Tone {
+  if (status === "accepted" || status === "delivered") return "ok";
+  if (status === "withdrawn" || status === "processing") return "info";
+  if (status === "failed") return "critical";
+  if (status === "partial" || status === "withdraw_partial") return "warning";
+  return "neutral";
 }
 
 function ActivityAvatar({ activityEvent }: { activityEvent: EventDto }) {
@@ -45,16 +33,18 @@ function ActivityAvatar({ activityEvent }: { activityEvent: EventDto }) {
       {activityEvent.imageUrl ? (
         <img
           alt=""
-          className="size-9 rounded-full object-cover ring-1 ring-white/15"
+          className="size-9 rounded-full border border-edge-strong object-cover"
+          height={36}
           src={activityEvent.imageUrl}
+          width={36}
         />
       ) : (
-        <span className="grid size-9 place-items-center rounded-full bg-white/12 text-sm font-medium text-white">
+        <span className="grid size-9 place-items-center rounded-full border border-edge-strong bg-control text-small font-medium text-fg-muted">
           {activityEvent.serviceTitle.slice(0, 1).toUpperCase()}
         </span>
       )}
-      <span className="absolute -right-0.5 -bottom-0.5 grid size-3.5 place-items-center rounded-full bg-paper">
-        <StatusDot status={activityEvent.status} />
+      <span className="absolute -right-0.5 -bottom-0.5 grid size-3.5 place-items-center rounded-full bg-well">
+        <UiStatusDot tone={deliveryTone(activityEvent.status)} />
       </span>
     </span>
   );
@@ -68,12 +58,6 @@ export function phoneSince(devices: DeviceDto[] | null): number | null {
   return times.length > 0 ? Math.min(...times) : null;
 }
 
-/**
- * What went wrong with a delivery, if anything. A request that arrived with
- * no iPhone signed in only counts as a problem when there was a phone to
- * reach: one from before the first iPhone signed in is `before_phone`, which
- * is how every account's first test request looks.
- */
 export type DeliveryIssue = "failed" | "no_phone" | "before_phone" | null;
 
 export function deliveryIssue(activityEvent: EventDto, since: number | null): DeliveryIssue {
@@ -84,7 +68,6 @@ export function deliveryIssue(activityEvent: EventDto, since: number | null): De
     : "no_phone";
 }
 
-/** A delivery that should have reached an iPhone and didn't. */
 export function isFailedEvent(activityEvent: EventDto, since: number | null): boolean {
   const issue = deliveryIssue(activityEvent, since);
   return issue === "failed" || issue === "no_phone";
@@ -114,7 +97,6 @@ export function ActivityItem({
   since,
 }: {
   activityEvent: EventDto;
-  /** From `phoneSince`: tells a missed delivery from one sent before there was an iPhone. */
   since: number | null;
 }) {
   const issue = deliveryIssue(activityEvent, since);
@@ -123,11 +105,11 @@ export function ActivityItem({
       <ActivityAvatar activityEvent={activityEvent} />
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-4">
-          <p className="truncate leading-5 font-medium text-white">
+          <p className="truncate text-table font-medium text-fg">
             {activityEvent.serviceTitle} · {activityEvent.title}
           </p>
           <time
-            className="shrink-0 text-[13px] text-ink-faint"
+            className="shrink-0 text-small text-fg-muted tabular-nums"
             dateTime={activityEvent.createdAt}
             title={new Date(activityEvent.createdAt).toLocaleString()}
           >
@@ -137,14 +119,14 @@ export function ActivityItem({
             })}
           </time>
         </div>
-        <p className="mt-0.5 truncate text-sm leading-5 text-ink-muted">{activityEvent.body}</p>
+        <p className="mt-0.5 truncate text-small text-fg-muted">{activityEvent.body}</p>
         <p
-          className={`mt-0.5 text-[13px] leading-5 ${
+          className={`mt-0.5 text-micro ${
             issue === "failed"
-              ? "text-danger"
+              ? "text-critical-fg"
               : issue === "no_phone"
-                ? "text-warn"
-                : "text-ink-faint"
+                ? "text-warning"
+                : "text-fg-muted"
           }`}
         >
           {activityLabel(activityEvent, since)}

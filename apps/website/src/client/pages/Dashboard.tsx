@@ -24,8 +24,7 @@ import {
   SectionTitle,
 } from "../components/DashboardKit";
 import { ActivityItem, CopyLine, curlExample, phoneSince } from "../components/DashboardParts";
-import { DashboardShell } from "../components/DashboardShell";
-import { AppFrame, usesAppFrame } from "../components/dashboard/AppFrame";
+import { AppFrame } from "../components/dashboard/AppFrame";
 import { PhoneStrip } from "../components/dashboard/GetTheApp";
 import { UseAsSourceModal } from "../components/dashboard/UseAsSource";
 import { McpClientsSection } from "../components/McpClientsSection";
@@ -126,7 +125,7 @@ function agentPrompt(webhookUrl: string, devices: DeviceDto[]): string {
 export function DashboardLayout() {
   const { data: session, isPending } = useSession();
   const navigate = useNavigate();
-  const framed = usesAppFrame(useLocation().pathname);
+  const isPagesRoute = /^\/dashboard\/teams\/[^/]+\/pages\/?$/.test(useLocation().pathname);
 
   const [services, setServices] = useState<ServiceDto[] | null>(null);
   const [events, setEvents] = useState<EventDto[] | null>(null);
@@ -332,37 +331,13 @@ export function DashboardLayout() {
     ],
   );
 
-  // Converted screens render in the new frame from the first frame, before the account has loaded.
-  if (framed) {
-    return (
-      <DashboardContext.Provider value={context}>
-        <AppFrame current="Pages" data={context}>
-          {context ? <Outlet /> : <TeamPagesPlaceholder />}
-        </AppFrame>
-      </DashboardContext.Provider>
-    );
-  }
-
-  if (isPending || !context) {
-    return (
-      <div className="grid min-h-dvh place-items-center px-6">
-        <p className="text-ink-faint" role="status">
-          Loading your dashboard…
-        </p>
-      </div>
-    );
-  }
-
   return (
     <DashboardContext.Provider value={context}>
-      <DashboardShell>
+      <AppFrame data={context}>
         {error ? (
-          <div
-            className="mb-6 rounded-2xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-danger"
-            role="alert"
-          >
+          <p className="mb-4 text-small text-critical-fg" role="alert">
             {error}
-          </div>
+          </p>
         ) : null}
 
         {reveal ? (
@@ -373,8 +348,20 @@ export function DashboardLayout() {
           />
         ) : null}
 
-        <Outlet />
-      </DashboardShell>
+        {isPending || !context ? (
+          isPagesRoute ? (
+            <TeamPagesPlaceholder />
+          ) : (
+            <div className="space-y-4 pt-2" role="status">
+              <div className="h-7 w-40 rounded-inner bg-track shimmer" />
+              <div className="h-4 w-72 rounded-inner bg-track shimmer" />
+              <div className="mt-6 h-48 w-full rounded-card border border-edge bg-band/40 shimmer" />
+            </div>
+          )
+        ) : (
+          <Outlet />
+        )}
+      </AppFrame>
 
       {creating ? (
         <ServiceModal

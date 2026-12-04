@@ -2,7 +2,6 @@ import type { OncallGroupDto, OncallPageDto, TeamDto, TeamMemberDto } from "@har
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, Outlet, useLocation, useParams } from "react-router";
 import { errorMessage, PageHeader } from "../../components/DashboardKit";
-import { usesAppFrame } from "../../components/dashboard/AppFrame";
 import { sortOpenPages } from "../../components/dashboard/pages";
 import { primaryButton } from "../../components/ui";
 import { ApiRequestError, api } from "../../lib/api";
@@ -32,7 +31,7 @@ function TeamWorkspace({ teamId }: { teamId: string }) {
   const [openPages, setOpenPages] = useState<OncallPageDto[] | null>(null);
   const [recentPages, setRecentPages] = useState<OncallPageDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const framed = usesAppFrame(useLocation().pathname);
+  const isPagesRoute = /^\/dashboard\/teams\/[^/]+\/pages\/?$/.test(useLocation().pathname);
 
   const loadTeam = useCallback(async () => {
     try {
@@ -181,12 +180,13 @@ function TeamWorkspace({ teamId }: { teamId: string }) {
   );
 
   if (state.kind === "loading") {
-    // A converted screen stands in for itself while the team loads, so nothing moves when it arrives.
-    if (framed) return <TeamPagesPlaceholder />;
+    if (isPagesRoute) return <TeamPagesPlaceholder />;
     return (
-      <p className="text-ink-faint" role="status">
-        Loading team…
-      </p>
+      <div className="space-y-4 pt-2" role="status">
+        <div className="h-7 w-40 rounded-inner bg-track shimmer" />
+        <div className="h-4 w-72 rounded-inner bg-track shimmer" />
+        <div className="mt-6 h-48 w-full rounded-card border border-edge bg-band/40 shimmer" />
+      </div>
     );
   }
 
@@ -206,15 +206,12 @@ function TeamWorkspace({ teamId }: { teamId: string }) {
 
   if (state.kind === "error" || !value) {
     return (
-      <div
-        className="rounded-2xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-danger"
-        role="alert"
-      >
+      <p className="py-4 text-small text-critical-fg" role="alert">
         {state.kind === "error" ? state.message : "Could not load this team"}{" "}
-        <button className="underline" onClick={() => void loadTeam()} type="button">
+        <button className="link" onClick={() => void loadTeam()} type="button">
           Try again
         </button>
-      </div>
+      </p>
     );
   }
 

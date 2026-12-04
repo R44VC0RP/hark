@@ -37,8 +37,12 @@ import {
   sidebarLinkStyles,
 } from "../../ui";
 import {
+  AgentsIcon,
   AppsIcon,
+  DevicesIcon,
   DocsIcon,
+  HomeIcon,
+  NotificationsIcon,
   NowIcon,
   OncallIcon,
   PagesIcon,
@@ -48,17 +52,13 @@ import {
   SourcesIcon,
 } from "./icons";
 
-/**
- * Screens that have moved to the new interface. Everything else under
- * `/dashboard` still renders in the old shell until it is converted.
- */
+/** Every dashboard screen now renders inside Hark UI's AppFrame. */
 export function usesAppFrame(pathname: string): boolean {
-  return /^\/dashboard\/teams\/[^/]+\/pages\/?$/.test(pathname);
+  return pathname === "/dashboard" || pathname.startsWith("/dashboard/");
 }
 
 const TEAM_NAME_KEY = "hark.ui.team-names";
 
-/** Team names seen in this browser, so a screen can name its team before the team has loaded. */
 function knownTeamName(teamId: string): string | null {
   try {
     const names = JSON.parse(window.localStorage.getItem(TEAM_NAME_KEY) ?? "{}") as Record<
@@ -77,35 +77,93 @@ function rememberTeamNames(teams: TeamDto[]): void {
       TEAM_NAME_KEY,
       JSON.stringify(Object.fromEntries(teams.map((team) => [team.id, team.name]))),
     );
-  } catch {
-    // Without storage the name shows once the team has loaded.
+  } catch {}
+}
+
+function teamBreadcrumbs(pathname: string, base: string, teamName: string | null): ReactNode[] {
+  const root = teamName ? (
+    <Link key="team" to={base}>
+      {teamName}
+    </Link>
+  ) : (
+    <Skeleton className="h-4 w-32" key="team" />
+  );
+  const rest = pathname.replace(/\/+$/, "").slice(base.length).replace(/^\/+/, "");
+  if (!rest) return [root, "Now"];
+  const [section, detail] = rest.split("/");
+  const labels: Record<string, string> = {
+    pages: "Pages",
+    oncall: "On call",
+    sources: "Sources",
+    people: "People",
+    apps: "Apps",
+    settings: "Settings",
+  };
+  const label = (section && labels[section]) ?? "Overview";
+  if (detail && section && labels[section]) {
+    return [
+      root,
+      <Link key={section} to={`${base}/${section}`}>
+        {label}
+      </Link>,
+      section === "pages" ? "Page" : section === "oncall" ? "Group" : "Source",
+    ];
   }
+  return [root, label];
+}
+
+function personalBreadcrumbs(pathname: string): ReactNode[] {
+  const path = pathname.replace(/\/+$/, "");
+  const root = (
+    <Link key="personal" to="/dashboard">
+      Personal
+    </Link>
+  );
+  if (path === "/dashboard") return [root, "Home"];
+  const rest = path.slice("/dashboard/".length);
+  const [section, sub] = rest.split("/");
+  if (section === "setup") {
+    const setupLabels: Record<string, string> = {
+      webhook: "Webhook",
+      agent: "Agent",
+      app: "App",
+      oncall: "On-call paging",
+    };
+    if (sub && setupLabels[sub]) {
+      return [
+        root,
+        <Link key="setup" to="/dashboard/setup">
+          Set up
+        </Link>,
+        setupLabels[sub],
+      ];
+    }
+    return [root, "Set up"];
+  }
+  const labels: Record<string, string> = {
+    notifications: "Notifications",
+    agents: "Agents",
+    apps: "Apps",
+    devices: "Devices",
+  };
+  return [root, (section && labels[section]) ?? "Dashboard"];
 }
 
 /**
- * The app's frame for a team's screens, built from the UI system's shell:
- * the team switcher, the team's screens, and the account. `data` is `null`
- * while the account loads; the frame already has its final shape then, so
- * nothing moves when the data arrives.
+ * The unified dashboard frame (sidebar shell + inset content well) for both
+ * team workspaces and the personal workspace. `data` may be `null` while the
+ * session loads so the frame lays out immediately with zero shift.
  */
-export function AppFrame({
-  data,
-  current,
-  children,
-}: {
-  data: DashboardData | null;
-  /** The screen's own name, the last breadcrumb. */
-  current: string;
-  children: ReactNode;
-}) {
+export function AppFrame({ data, children }: { data: DashboardData | null; children: ReactNode }) {
   const { pathname } = useLocation();
-  const teamId = teamIdFromPath(pathname) ?? "";
+  const teamId = teamIdFromPath(pathname);
+  const isTeam = Boolean(teamId);
   const teams = data && Array.isArray(data.teams) ? data.teams : [];
   if (teams.length > 0) rememberTeamNames(teams);
-  const team = teams.find((item) => item.id === teamId) ?? null;
-  const teamName = team?.name ?? knownTeamName(teamId);
-  const base = `/dashboard/teams/${encodeURIComponent(teamId)}`;
-  const count = data ? teamOpenCount(data, teamId) : { open: 0, triggered: 0 };
+  const team = teamId ? (teams.find((item) => item.id === teamId) ?? null) : null;
+  const teamName = teamId ? (team?.name ?? knownTeamName(teamId)) : null;
+  const base = teamId ? `/dashboard/teams/${encodeURIComponent(teamId)}` : "/dashboard";
+  const count = data && teamId ? teamOpenCount(data, teamId) : { open: 0, triggered: 0 };
   const noPhone = data?.devices != null && !data.devices.some((device) => device.active);
   const path = pathname.replace(/\/+$/, "");
 
@@ -127,37 +185,58 @@ export function AppFrame({
 
   const sidebar = (
     <>
-      <TeamSwitcher data={data} team={team} teamName={teamName} teams={teams} />
+      <WorkspaceSwitcher
+        data={data}
+        isTeam={isTeam}
+        team={team}
+        teamName={teamName}
+        teams={teams}
+      />
       <div className="h-5" />
-      <SidebarNav label={teamName ? `${teamName} screens` : "Team screens"}>
-        {item(base, "Now", <NowIcon />, undefined, true)}
-        {item(
-          `${base}/pages`,
-          "Pages",
-          <PagesIcon />,
-          count.open > 0 ? (
-            <span className="flex items-center gap-2">
-              {count.triggered > 0 ? <StatusDot tone="critical" /> : null}
-              <Count value={count.open} />
-              <span className="sr-only">
-                {count.triggered > 0
-                  ? `${count.triggered} not acknowledged, ${count.open} open`
-                  : `${count.open} open, all acknowledged`}
+      {isTeam ? (
+        <SidebarNav label={teamName ? `${teamName} screens` : "Team screens"}>
+          {item(base, "Now", <NowIcon />, undefined, true)}
+          {item(
+            `${base}/pages`,
+            "Pages",
+            <PagesIcon />,
+            count.open > 0 ? (
+              <span className="flex items-center gap-2">
+                {count.triggered > 0 ? <StatusDot tone="critical" /> : null}
+                <Count value={count.open} />
+                <span className="sr-only">
+                  {count.triggered > 0
+                    ? `${count.triggered} not acknowledged, ${count.open} open`
+                    : `${count.open} open, all acknowledged`}
+                </span>
               </span>
-            </span>
-          ) : undefined,
-        )}
-        {item(`${base}/oncall`, "On call", <OncallIcon />)}
-        <SidebarDivider />
-        {item(`${base}/sources`, "Sources", <SourcesIcon />)}
-        {item(`${base}/people`, "People", <PeopleIcon />)}
-        {item(`${base}/apps`, "Apps", <AppsIcon />)}
-      </SidebarNav>
+            ) : undefined,
+          )}
+          {item(`${base}/oncall`, "On call", <OncallIcon />)}
+          <SidebarDivider />
+          {item(`${base}/sources`, "Sources", <SourcesIcon />)}
+          {item(`${base}/people`, "People", <PeopleIcon />)}
+          {item(`${base}/apps`, "Apps", <AppsIcon />)}
+        </SidebarNav>
+      ) : (
+        <SidebarNav label="Personal screens">
+          {item("/dashboard", "Home", <HomeIcon />, undefined, true)}
+          {item("/dashboard/notifications", "Notifications", <NotificationsIcon />)}
+          {item("/dashboard/agents", "Agents", <AgentsIcon />)}
+          <SidebarDivider />
+          {item("/dashboard/apps", "Apps", <AppsIcon />)}
+          {item("/dashboard/devices", "Devices", <DevicesIcon />)}
+        </SidebarNav>
+      )}
       <SidebarSpacer />
       {noPhone ? (
         <Card className="mb-3">
           <CardTitle>Get Hark on your iPhone</CardTitle>
-          <CardText>Pages ring your iPhone. None is signed in yet.</CardText>
+          <CardText>
+            {isTeam
+              ? "Pages ring your iPhone. None is signed in yet."
+              : "Notifications arrive on your iPhone. None is signed in yet."}
+          </CardText>
           <Link className={buttonStyles({ size: "sm" }, "mt-3")} to="/dashboard/setup">
             Get the app
           </Link>
@@ -165,30 +244,27 @@ export function AppFrame({
       ) : null}
       <SidebarNav label="More">
         {item("/dashboard/setup", "Set up", <PlusIcon />)}
-        {item(`${base}/settings`, "Settings", <SettingsIcon />)}
+        {isTeam ? item(`${base}/settings`, "Settings", <SettingsIcon />) : null}
         <SidebarItem>
           <a className={sidebarLinkStyles} href="/docs">
             <SidebarLabel icon={<DocsIcon />}>Docs</SidebarLabel>
           </a>
         </SidebarItem>
       </SidebarNav>
+      <div className="mt-3 flex items-center gap-2 border-t border-edge px-2.5 pt-3 text-micro text-fg-muted">
+        <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-brand" />
+        <a className="font-medium text-fg-muted t-quick hover:text-fg" href="/">
+          Hark
+        </a>
+      </div>
     </>
   );
 
+  const crumbs = isTeam ? teamBreadcrumbs(pathname, base, teamName) : personalBreadcrumbs(pathname);
+
   const bar = (
     <>
-      <Breadcrumbs
-        items={[
-          teamName ? (
-            <Link key="team" to={base}>
-              {teamName}
-            </Link>
-          ) : (
-            <Skeleton className="h-4 w-32" key="team" />
-          ),
-          current,
-        ]}
-      />
+      <Breadcrumbs items={crumbs} />
       <BarSpacer />
       <AccountMenu data={data} />
     </>
@@ -201,20 +277,24 @@ export function AppFrame({
   );
 }
 
-/** The team on screen, and the way to another workspace. Rows are links, so they open in a new tab too. */
-function TeamSwitcher({
+function WorkspaceSwitcher({
   data,
+  isTeam,
   team,
   teamName,
   teams,
 }: {
   data: DashboardData | null;
+  isTeam: boolean;
   team: TeamDto | null;
   teamName: string | null;
   teams: TeamDto[];
 }) {
   const user = data?.user ?? null;
   const userLabel = user ? user.name || user.email : "";
+  const title = isTeam ? teamName : user ? "Personal" : null;
+  const subtitle = isTeam ? (team ? ROLE_LABELS[team.role] : null) : user ? user.email : null;
+
   return (
     <DropdownMenu
       label="Workspaces"
@@ -222,27 +302,31 @@ function TeamSwitcher({
       trigger={(props) => (
         <button
           {...props}
-          aria-label={`Workspace: ${teamName ?? "team"}. Switch workspace`}
+          aria-label={`Workspace: ${title ?? "loading"}. Switch workspace`}
           className="flex h-14 w-full cursor-pointer items-center gap-3 rounded-control px-2 text-left t-quick hover:bg-control"
           type="button"
         >
-          {teamName ? (
-            <Avatar name={teamName} shape="square" size="md" />
+          {isTeam ? (
+            teamName ? (
+              <Avatar name={teamName} shape="square" size="md" />
+            ) : (
+              <Skeleton className="size-9 rounded-control" />
+            )
+          ) : user ? (
+            <Avatar image={user.image ?? null} name={userLabel} shape="square" size="md" />
           ) : (
             <Skeleton className="size-9 rounded-control" />
           )}
           <span className="min-w-0 flex-1">
-            {teamName ? (
-              <span className="block truncate text-body font-medium text-fg">{teamName}</span>
+            {title ? (
+              <span className="block truncate text-body font-medium text-fg">{title}</span>
             ) : (
               <Skeleton className="my-1 h-3.5 w-28" />
             )}
-            {team ? (
-              <span className="block truncate text-small text-fg-muted">
-                {ROLE_LABELS[team.role]}
-              </span>
+            {subtitle ? (
+              <span className="block truncate text-small text-fg-muted">{subtitle}</span>
             ) : (
-              <Skeleton className="mt-1.5 h-3 w-14" />
+              <Skeleton className="mt-1.5 h-3 w-20" />
             )}
           </span>
           <ChevronUpDownIcon className="shrink-0 text-fg-muted" />
@@ -252,6 +336,7 @@ function TeamSwitcher({
       {(close) => (
         <>
           <Link
+            aria-current={!isTeam ? "true" : undefined}
             className={menuItemStyles}
             onClick={() => {
               writeWorkspace(PERSONAL_WORKSPACE);
@@ -260,8 +345,9 @@ function TeamSwitcher({
             role="menuitem"
             to="/dashboard"
           >
-            <Avatar image={user?.image ?? null} name={userLabel} />
+            <Avatar image={user?.image ?? null} name={userLabel || "P"} />
             <span className="min-w-0 flex-1 truncate">Personal</span>
+            {!isTeam ? <CheckIcon className="shrink-0 text-fg-muted" /> : null}
           </Link>
           {teams.map((item) => {
             const open = data ? teamOpenCount(data, item.id) : { open: 0, triggered: 0 };

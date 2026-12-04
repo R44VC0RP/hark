@@ -1,11 +1,12 @@
-// Screens built with Hark's new interface paint its shell colour, and ask for
-// its font, before anything else loads, so the old green theme never flashes
-// and text is set once. The list of screens grows as they are converted; it
-// matches `usesAppFrame` in the client.
+// Dashboard and invite screens use Hark's dark UI system: paint the shell
+// colour and preload Inter before the first frame so the marketing green never
+// flashes and text lays out once.
 (() => {
   try {
     const path = window.location.pathname;
-    if (!/^\/dashboard\/teams\/[^/]+\/pages\/?$/.test(path) && path !== "/dev/ui") return;
+    const isDashboard = path === "/dashboard" || path.startsWith("/dashboard/");
+    const isJoin = path === "/join" || path.startsWith("/join/");
+    if (!isDashboard && !isJoin && path !== "/dev/ui") return;
     document.documentElement.dataset.ui = "dark";
     const font = document.createElement("link");
     font.rel = "preload";
