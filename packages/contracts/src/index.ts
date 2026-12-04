@@ -948,7 +948,7 @@ export const API_TOKEN_SCOPE_DESCRIPTIONS: Record<
   },
   "inbox:read": { label: "Read your inbox", description: "Read notifications in your inbox." },
   "inbox:write": { label: "Mark inbox read", description: "Mark notifications read or unread." },
-  "billing:read": { label: "Read your plan", description: "See your plan, limits, and usage." },
+  "billing:read": { label: "Read your limits", description: "See your rate limits." },
   "tokens:manage": {
     label: "Manage API tokens",
     description: "List and revoke your API tokens and connected clients. It can never create one.",
@@ -1498,7 +1498,7 @@ export interface AppPassClaims {
 export const API_ERROR_CODE_CONSENT_REQUIRED = "consent_required" as const;
 
 // ---------------------------------------------------------------------------
-// Teams (shared apps, seats and on-call groups)
+// Teams (shared apps and on-call groups)
 // ---------------------------------------------------------------------------
 
 export const TEAM_ROLES = ["owner", "admin", "member"] as const;
@@ -1552,17 +1552,17 @@ export interface TeamDto extends TeamSummaryDto {
   memberCount: number;
   appCount: number;
   oncallGroupCount: number;
+  /**
+   * Hark is free: `used` is the member count, `available` is always null
+   * (no limit) and `billable` always 0. Kept for shipped clients, which show
+   * a seat-limit notice whenever `available` is a number.
+   */
   seats: {
     used: number;
-    /**
-     * Seats the team may fill: TEAM_FREE_SEATS (0) without the Team plan, so
-     * no one can be added; null when unlimited (Team plan, comped, or billing
-     * not configured).
-     */
     available: number | null;
-    /** Seats billed at TEAM_SEAT_PRICE_MONTHLY. */
     billable: number;
   };
+  /** Always `free`. Kept for shipped clients. */
   plan: "free" | "team";
   createdAt: string;
 }
@@ -1624,7 +1624,10 @@ export interface TeamJoinResponse {
   joined: boolean;
 }
 
-/** `code` returned when a team has no free seat and no paid team plan. */
+/**
+ * @deprecated Hark is free and teams have no seat limit, so the server no
+ * longer returns this code. Kept for shipped clients that still check it.
+ */
 export const API_ERROR_CODE_SEAT_LIMIT = "seat_limit" as const;
 
 // ---------------------------------------------------------------------------
@@ -2026,6 +2029,14 @@ export type InboxMarkAllReadInput = z.infer<typeof inboxMarkAllReadSchema>;
 // Billing
 // ---------------------------------------------------------------------------
 
+/**
+ * Hark is free, so this is the same for everyone: `plan: "free"`,
+ * `configured: false`, `priceMonthly: 0`, device routing on, no device
+ * limit (`devices: null`) and no monthly quota (`notificationsPerMonth: 0`,
+ * `notificationsRemaining: null`). Only the per-minute rate limits apply.
+ * Kept for shipped clients (`GET /api/billing`, the agent route, MCP
+ * `billing_get`, `harkctl billing`).
+ */
 export interface BillingDto {
   configured: boolean;
   plan: "free" | "pro";
@@ -2044,11 +2055,12 @@ export interface BillingDto {
   };
 }
 
+/** @deprecated Checkout and the billing portal are gone; nothing returns this. */
 export interface BillingRedirectResponse {
   url: string;
 }
 
-/** One purchasable plan, as shown on the public pricing page. */
+/** @deprecated The pricing page and `/api/billing/plans` are gone; nothing returns this. */
 export interface PricingPlanDto {
   id: string;
   name: string;
@@ -2064,6 +2076,7 @@ export interface PricingPlanDto {
   accountPerMinute: number;
 }
 
+/** @deprecated The pricing page and `/api/billing/plans` are gone; nothing returns this. */
 export interface PricingPlansDto {
   /** Whether the plans were loaded live from the billing provider. */
   source: "autumn" | "static";

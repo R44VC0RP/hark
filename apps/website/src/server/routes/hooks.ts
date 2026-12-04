@@ -15,7 +15,7 @@ import {
 import { env } from "../env";
 import { failureBucket, track } from "../lib/analytics";
 import { resolveNotificationApp } from "../lib/apps";
-import { checkNotificationAllowance, getBilling, trackNotification } from "../lib/billing";
+import { getBilling } from "../lib/billing";
 import { newId } from "../lib/id";
 import { idempotentPageConflict } from "../lib/oncall";
 import { resolveProjectForDelivery } from "../lib/projects";
@@ -157,7 +157,6 @@ export const hooksRoute = new Hono()
       return c.json<WebhookResponse>({ ok: false, error: "Unknown webhook" }, 404);
     }
     const svc = match.service;
-    const owner = match.owner;
 
     const json = await c.req.json().catch(() => null);
     const parsed = webhookRequestSchema.safeParse(json);
@@ -277,16 +276,13 @@ export const hooksRoute = new Hono()
       }
     }
 
-    const billing = await getBilling(owner, true);
+    const billing = getBilling();
     track({
       name: "webhook_received",
       userId: svc.userId,
       serviceId: svc.id,
       plan: billing.plan,
     });
-    if (parsed.data.deviceIds && !billing.features.deviceRouting) {
-      return c.json<WebhookResponse>({ ok: false, error: "Device routing requires Hark Pro" }, 402);
-    }
 
     let targetedDevices: (typeof device.$inferSelect)[] | undefined;
     if (parsed.data.deviceIds) {
@@ -299,19 +295,6 @@ export const hooksRoute = new Hono()
       }
       targetedDevices = selected.filter(
         (registeredDevice) => registeredDevice.active && registeredDevice.platform === "ios",
-      );
-    }
-
-    if (!(await checkNotificationAllowance(svc.userId))) {
-      track({
-        name: "webhook_quota_exceeded",
-        userId: svc.userId,
-        serviceId: svc.id,
-        plan: billing.plan,
-      });
-      return c.json<WebhookResponse>(
-        { ok: false, error: "Monthly notification limit reached" },
-        429,
       );
     }
 
@@ -404,17 +387,13 @@ export const hooksRoute = new Hono()
     if (targetedDevices) {
       devices = targetedDevices;
     } else {
-      const activeDevices = await db
+      devices = await db
         .select()
         .from(device)
         .where(
           and(eq(device.userId, svc.userId), eq(device.active, true), eq(device.platform, "ios")),
         )
         .orderBy(desc(device.lastSeenAt));
-      devices =
-        billing.limits.devices === null
-          ? activeDevices
-          : activeDevices.slice(0, billing.limits.devices);
     }
 
     let interactionId: string | undefined;
@@ -582,8 +561,6 @@ export const hooksRoute = new Hono()
       outcome: "webhook",
       value: result.accepted,
     });
-
-    await trackNotification(svc.userId, eventId);
 
     return c.json<WebhookResponse>({
       ok: true,

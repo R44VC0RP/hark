@@ -22,28 +22,6 @@ vi.mock("../auth", () => ({
   },
 }));
 
-vi.mock("../lib/billing", () => ({
-  getBilling: async () => ({
-    configured: true,
-    plan: "pro",
-    priceMonthly: 8,
-    features: { deviceRouting: true },
-    limits: {
-      devices: null,
-      notificationsPerMonth: 100_000,
-      servicePerMinute: 300,
-      accountPerMinute: 1500,
-    },
-    usage: { notificationsRemaining: 100_000 },
-  }),
-  checkNotificationAllowance: async () => true,
-  trackNotification: async () => undefined,
-  hasAutumn: () => false,
-  clearBillingCache: () => undefined,
-  createCheckout: async () => "https://example.com/checkout",
-  createBillingPortal: async () => "https://example.com/portal",
-}));
-
 vi.mock("expo-server-sdk", () => {
   class Expo {
     // biome-ignore lint/complexity/noUselessConstructor: mock parity with the SDK

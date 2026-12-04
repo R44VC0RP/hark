@@ -299,7 +299,7 @@ export const MCP_TOOLS: McpToolSpec[] = [
       page: { name: "page", schema: z.number().int().min(0).optional() },
     },
   },
-  { name: "billing_get", title: "Plan and usage", operation: "GET /billing", kind: "read" },
+  { name: "billing_get", title: "Limits and features", operation: "GET /billing", kind: "read" },
   {
     name: "feedback_submit",
     title: "Report an issue to the Hark team",
@@ -648,7 +648,6 @@ export const HUMAN_ONLY_ACTIONS = [
   "approving web app sign-in, changing app sharing, or issuing Hark passes",
   "creating API tokens or approving new connections",
   "registering devices",
-  "starting checkout or opening the billing portal",
 ] as const;
 
 export function splitOperation(key: OperationKey): { method: AgentMethod; path: string } {

@@ -5,31 +5,22 @@ process.env.DATABASE_URL = ":memory:";
 
 const sent: Array<Record<string, unknown>> = [];
 const billingTestState = vi.hoisted(() => ({
-  pro: false,
   accountPerMinute: null as number | null,
 }));
 
-vi.mock("../lib/billing", () => ({
-  getBilling: async () => ({
-    configured: true,
-    plan: billingTestState.pro ? "pro" : "free",
-    priceMonthly: 8,
-    features: { deviceRouting: billingTestState.pro },
-    limits: {
-      devices: billingTestState.pro ? null : 1,
-      notificationsPerMonth: billingTestState.pro ? 100_000 : 10_000,
-      servicePerMinute: billingTestState.pro ? 300 : 60,
-      accountPerMinute: billingTestState.accountPerMinute ?? (billingTestState.pro ? 1500 : 300),
+// The real limits, except that a test can lower the account limit.
+vi.mock("../lib/billing", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/billing")>();
+  return {
+    getBilling: () => {
+      const billing = actual.getBilling();
+      if (billingTestState.accountPerMinute !== null) {
+        billing.limits.accountPerMinute = billingTestState.accountPerMinute;
+      }
+      return billing;
     },
-    usage: { notificationsRemaining: 10_000 },
-  }),
-  checkNotificationAllowance: async () => true,
-  trackNotification: async () => undefined,
-  hasAutumn: () => false,
-  clearBillingCache: () => undefined,
-  createCheckout: async () => "https://example.com/checkout",
-  createBillingPortal: async () => "https://example.com/portal",
-}));
+  };
+});
 
 vi.mock("expo-server-sdk", () => {
   class Expo {
@@ -162,7 +153,7 @@ describe("POST /hooks/:token", () => {
     expect(JSON.stringify(sent[0])).not.toContain("user_1");
   });
 
-  it("delivers to all active devices by default on Pro", async () => {
+  it("delivers to all active devices by default", async () => {
     const now = new Date();
     await db.insert(schema.device).values({
       id: "dev_2",
@@ -175,10 +166,8 @@ describe("POST /hooks/:token", () => {
       lastSeenAt: now,
     });
 
-    billingTestState.pro = true;
     sent.length = 0;
     const res = await post(TOKEN, { body: "Everyone" });
-    billingTestState.pro = false;
 
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ ok: true, delivered: 2 });
@@ -188,11 +177,9 @@ describe("POST /hooks/:token", () => {
     ]);
   });
 
-  it("routes a Pro notification only to selected devices", async () => {
-    billingTestState.pro = true;
+  it("routes a notification only to selected devices", async () => {
     sent.length = 0;
     const res = await post(TOKEN, { body: "Only A", deviceIds: ["dev_1"] });
-    billingTestState.pro = false;
 
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ ok: true, delivered: 1 });
@@ -200,8 +187,7 @@ describe("POST /hooks/:token", () => {
     expect(sent[0]?.to).toBe("ExponentPushToken[a]");
   });
 
-  it("creates and resolves a Pro approval through the webhook event", async () => {
-    billingTestState.pro = true;
+  it("creates and resolves an approval through the webhook event", async () => {
     sent.length = 0;
     const created = await post(TOKEN, {
       body: "Deploy production?",
@@ -218,7 +204,6 @@ describe("POST /hooks/:token", () => {
         },
       },
     });
-    billingTestState.pro = false;
     expect(created.status).toBe(200);
     const createdBody = (await created.json()) as { eventId: string };
     expect(createdBody).toMatchObject({
@@ -284,7 +269,7 @@ describe("POST /hooks/:token", () => {
     });
   });
 
-  it("allows webhook responses on the free plan", async () => {
+  it("allows webhook responses without deviceIds", async () => {
     const response = await post(TOKEN, {
       body: "Deploy?",
       response: { type: "approval" },
@@ -294,14 +279,12 @@ describe("POST /hooks/:token", () => {
   });
 
   it("records credential text responses as replied", async () => {
-    billingTestState.pro = true;
     sent.length = 0;
     const created = await post(TOKEN, {
       body: "Reply?",
       deviceIds: ["dev_1"],
       response: { type: "text" },
     });
-    billingTestState.pro = false;
     const createdBody = (await created.json()) as { eventId: string };
     const data = sent[0]?.data as { interactionId: string; responseToken: string };
     // The token belongs to dev_1's push; naming another device does not work.
@@ -336,15 +319,6 @@ describe("POST /hooks/:token", () => {
     });
   });
 
-  it("requires Pro for targeted device routing", async () => {
-    const res = await post(TOKEN, { body: "Only A", deviceIds: ["dev_1"] });
-    expect(res.status).toBe(402);
-    expect(await res.json()).toMatchObject({
-      ok: false,
-      error: "Device routing requires Hark Pro",
-    });
-  });
-
   it("rejects device IDs owned by another account", async () => {
     const now = new Date();
     await db.insert(schema.user).values({
@@ -365,10 +339,8 @@ describe("POST /hooks/:token", () => {
       lastSeenAt: now,
     });
 
-    billingTestState.pro = true;
     sent.length = 0;
     const res = await post(TOKEN, { body: "No leak", deviceIds: ["dev_foreign"] });
-    billingTestState.pro = false;
 
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ ok: false, error: "Invalid device selection" });
@@ -376,11 +348,9 @@ describe("POST /hooks/:token", () => {
   });
 
   it("treats reordered device IDs as the same idempotent request", async () => {
-    billingTestState.pro = true;
     sent.length = 0;
     const first = await post(TOKEN, { body: "Both", deviceIds: ["dev_1", "dev_2"] }, "targeted-1");
     const second = await post(TOKEN, { body: "Both", deviceIds: ["dev_2", "dev_1"] }, "targeted-1");
-    billingTestState.pro = false;
 
     expect(first.status).toBe(200);
     expect(second.status).toBe(200);
@@ -403,7 +373,8 @@ describe("POST /hooks/:token", () => {
     expect(second.status).toBe(200);
     expect(secondJson.eventId).toBe(firstJson.eventId);
     expect(secondJson.idempotent).toBe(true);
-    expect(sent).toHaveLength(1);
+    // Both active devices, once.
+    expect(sent).toHaveLength(2);
   });
 
   it("rejects an idempotency key reused with a different payload", async () => {
@@ -427,9 +398,7 @@ describe("POST /hooks/:token", () => {
       lastSeenAt: now,
     });
 
-    billingTestState.pro = true;
     const res = await post(TOKEN, { body: "ping" });
-    billingTestState.pro = false;
     expect(res.status).toBe(200);
 
     const { eq } = await import("drizzle-orm");
@@ -496,7 +465,7 @@ describe("POST /hooks/:token", () => {
       updatedAt: now,
     });
     await db.insert(schema.event).values(
-      Array.from({ length: 60 }, (_, index) => ({
+      Array.from({ length: 300 }, (_, index) => ({
         id: `evt_limit_${index}`,
         serviceId: "svc_limit",
         title: "Limited",
@@ -889,7 +858,7 @@ describe("webhook project, summary, and body capacity", () => {
       .where(eq(schema.event.id, json.eventId));
     expect(row?.body).toBe(body);
 
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(2);
     expect(Buffer.byteLength(JSON.stringify(sent[0]), "utf8")).toBeLessThanOrEqual(4_096);
     expect(String(sent[0]?.body).endsWith("…")).toBe(true);
   });

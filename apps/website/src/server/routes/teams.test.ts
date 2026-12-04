@@ -15,7 +15,6 @@ process.env.NODE_ENV = "test";
 process.env.DATABASE_URL = ":memory:";
 
 const authState = vi.hoisted(() => ({ userId: "user_a" as string | null }));
-const seatState = vi.hoisted(() => ({ paid: true }));
 const sent = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 
 const NAMES: Record<string, string> = {
@@ -44,21 +43,6 @@ vi.mock("../auth", () => ({
           : null,
     },
   },
-}));
-
-// Seats are unlimited without Autumn; this mock stands in for a configured
-// Autumn account so the Team plan requirement can be exercised.
-vi.mock("../lib/team-billing", () => ({
-  teamBillingConfigured: () => true,
-  teamSeats: async (_team: unknown, used: number) =>
-    seatState.paid
-      ? { plan: "team", seats: { used, available: null, billable: used } }
-      : { plan: "free", seats: { used, available: 0, billable: 0 } },
-  teamCanSeat: async () => seatState.paid,
-  teamIsActive: async () => seatState.paid,
-  syncTeamSeats: async () => undefined,
-  createTeamCheckout: async (team: { id: string }) => `https://billing.example.com/${team.id}`,
-  createTeamBillingPortal: async () => "https://billing.example.com/portal",
 }));
 
 vi.mock("expo-server-sdk", () => {
@@ -106,7 +90,6 @@ function claimsOf(token: string): AppPassClaims {
 
 afterEach(() => {
   sent.length = 0;
-  seatState.paid = true;
   as("user_a");
 });
 
@@ -181,7 +164,7 @@ async function join(userId: string, code: string): Promise<TeamJoinResponse> {
 describe("teams and invites", () => {
   it("creates a team owned by its creator and lets an invitee join through the link", async () => {
     const team = await createTeam("Acme");
-    expect(team).toMatchObject({ name: "Acme", role: "owner", memberCount: 1, plan: "team" });
+    expect(team).toMatchObject({ name: "Acme", role: "owner", memberCount: 1, plan: "free" });
     expect(team.id).toMatch(/^team_/);
 
     const created = await invite(team.id);
@@ -212,32 +195,25 @@ describe("teams and invites", () => {
     expect(listed.teams.map((entry) => [entry.name, entry.role])).toEqual([["Acme", "member"]]);
   });
 
-  it("requires the Team plan for every seat and every team feature", async () => {
-    seatState.paid = false;
+  it("lets any team add people and use team features, with no seat limit", async () => {
     const team = await createTeam("Solo");
-    expect(team).toMatchObject({ plan: "free", seats: { used: 1, available: 0, billable: 0 } });
-    const response = await call("POST", `/api/teams/${team.id}/invites`, {});
-    expect(response.status).toBe(402);
-    expect(await response.json()).toMatchObject({ code: "seat_limit" });
+    expect(team).toMatchObject({ plan: "free", seats: { used: 1, available: null, billable: 0 } });
     const group = await call("POST", `/api/teams/${team.id}/oncall`, {
       name: "Primary",
-      memberIds: ["user_a"],
+      rotation: {
+        memberIds: ["user_a"],
+        period: "daily",
+        handoffAt: "09:00",
+        timezone: "America/New_York",
+      },
     });
-    expect(group.status).toBe(402);
-    expect(await group.json()).toMatchObject({ code: "seat_limit" });
-
-    // An invite created while paid still cannot be redeemed after downgrading.
-    seatState.paid = true;
-    const created = await invite(team.id);
-    seatState.paid = false;
-    as("user_b");
-    const accept = await call("POST", `/api/team-invites/${created.code}/accept`);
-    expect(accept.status).toBe(402);
-    expect(await accept.json()).toMatchObject({ code: "seat_limit" });
-
-    as("user_a");
-    const checkout = await call("POST", `/api/teams/${team.id}/billing/checkout`);
-    expect(await checkout.json()).toEqual({ url: `https://billing.example.com/${team.id}` });
+    expect(group.status).toBe(201);
+    const joined = await join("user_b", (await invite(team.id)).code);
+    expect(joined.team).toMatchObject({
+      memberCount: 2,
+      plan: "free",
+      seats: { used: 2, available: null, billable: 0 },
+    });
   });
 
   it("pushes an invite to an existing user with that email and files it in their inbox", async () => {
@@ -342,14 +318,12 @@ describe("invite abuse and membership changes", () => {
     expect((await call("GET", `/api/team-invites/${bodies.at(-1)?.code}`)).status).toBe(200);
   });
 
-  it("stops a removed or demoted admin's invites and keeps billing owner-only", async () => {
+  it("stops a removed or demoted admin's invites", async () => {
     as("user_e");
     const team = await createTeam("Inviters");
     await join("user_f", (await invite(team.id, { role: "admin" })).code);
     as("user_f");
     const removedCode = (await invite(team.id, { role: "admin" })).code;
-    expect((await call("POST", `/api/teams/${team.id}/billing/portal`)).status).toBe(403);
-    expect((await call("POST", `/api/teams/${team.id}/billing/checkout`)).status).toBe(403);
     as("user_e");
     expect((await call("DELETE", `/api/teams/${team.id}/members/user_f`)).status).toBe(200);
     as("user_b");

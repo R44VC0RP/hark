@@ -5,7 +5,6 @@ process.env.DATABASE_URL = ":memory:";
 
 const authState = vi.hoisted(() => ({ userId: "hook_activity_user" as string | null }));
 const apnsCalls = vi.hoisted(() => [] as Array<Record<string, unknown>>);
-const billingState = vi.hoisted(() => ({ pro: true }));
 
 vi.mock("../auth", () => ({
   auth: {
@@ -24,24 +23,6 @@ vi.mock("../auth", () => ({
           : null,
     },
   },
-}));
-
-vi.mock("../lib/billing", () => ({
-  getBilling: async () => ({
-    plan: billingState.pro ? "pro" : "free",
-    features: { deviceRouting: billingState.pro },
-    limits: {
-      devices: billingState.pro ? null : 1,
-      servicePerMinute: 1000,
-      accountPerMinute: 1000,
-    },
-  }),
-  checkNotificationAllowance: async () => true,
-  trackNotification: async () => undefined,
-  hasAutumn: () => false,
-  clearBillingCache: () => undefined,
-  createCheckout: async () => "https://example.test",
-  createBillingPortal: async () => "https://example.test",
 }));
 
 vi.mock("../lib/apns", () => ({
@@ -118,7 +99,6 @@ beforeAll(async () => {
 beforeEach(async () => {
   authState.userId = "hook_activity_user";
   apnsCalls.length = 0;
-  billingState.pro = true;
   await db.delete(schema.liveActivity);
 });
 
@@ -550,11 +530,7 @@ describe("Live Activity webhook routes", () => {
     expect(displaced).toMatchObject({ status: "ended" });
   });
 
-  it("starts a Live Activity on the free plan", async () => {
-    billingState.pro = false;
-    const targeted = await start();
-    expect(targeted.status).toBe(402);
-    expect(await targeted.json()).toMatchObject({ error: "Device routing requires Hark Pro" });
+  it("starts a Live Activity without deviceIds", async () => {
     const response = await activityRequest(TOKEN, "", "POST", {
       title: "Deploy #184",
       status: "Building",

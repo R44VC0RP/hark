@@ -38,14 +38,6 @@ const envSchema = z.object({
   APNS_PRIVATE_KEY: z.string().optional(),
   APNS_BUNDLE_ID: z.string().min(1).default("ceo.ryan.hark"),
   APNS_ENVIRONMENT: z.enum(["sandbox", "production"]).default("sandbox"),
-  /** Autumn production secret key. Kept server-side and never exposed to clients. */
-  AUTUMN_API_KEY: z.string().optional(),
-  /**
-   * Comma-separated owner emails whose teams get unlimited seats without a
-   * team plan (comped accounts). Matched case-insensitively against the
-   * current team owner's email.
-   */
-  UNLIMITED_TEAM_OWNER_EMAILS: z.string().optional(),
   /**
    * Optional Hark webhook URL (a service on the operator's account) that gets
    * server errors and agent feedback (lib/ops.ts). Unset sends nothing.
@@ -58,10 +50,9 @@ const envSchema = z.object({
    */
   /** Empty means unset, matching how compose passes absent optional values. */
   TRUSTED_CLIENT_IP_HEADER: z.string().trim().optional(),
-  SERVICE_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(60),
-  ACCOUNT_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(300),
-  PRO_SERVICE_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(300),
-  PRO_ACCOUNT_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(1500),
+  /** Per-minute notification limits, the same for every account. */
+  SERVICE_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(300),
+  ACCOUNT_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(1500),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -102,10 +93,6 @@ export function assertRuntimeEnv(): void {
       "APNS_KEY_ID / APPLE_TEAM_ID / APNS_PRIVATE_KEY are not all set — Live Activity delivery will be unavailable.",
     );
   }
-  if (!env.AUTUMN_API_KEY) {
-    problems.push("AUTUMN_API_KEY is not set — paid plans and checkout will be unavailable.");
-  }
-
   if (env.NODE_ENV === "production" && !env.TRUSTED_CLIENT_IP_HEADER) {
     problems.push(
       "TRUSTED_CLIENT_IP_HEADER is not set — rate limits fall back to one shared bucket per endpoint. Set it to the client-IP header the edge overwrites.",

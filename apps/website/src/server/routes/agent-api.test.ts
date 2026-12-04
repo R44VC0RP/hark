@@ -19,29 +19,6 @@ process.env.DATABASE_URL = ":memory:";
 const sent = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 const pushState = vi.hoisted(() => ({ accept: true }));
 
-vi.mock("../lib/billing", () => ({
-  getBilling: async (user: { id: string }) => ({
-    configured: true,
-    plan: user.id === "user_a" ? "pro" : "free",
-    priceMonthly: 8,
-    features: { deviceRouting: true },
-    limits: {
-      devices: null,
-      notificationsPerMonth: 100_000,
-      servicePerMinute: 10_000,
-      accountPerMinute: 10_000,
-    },
-    usage: { notificationsRemaining: 100 },
-  }),
-  checkNotificationAllowance: async () => true,
-  trackNotification: async () => undefined,
-  hasAutumn: () => false,
-  clearBillingCache: () => undefined,
-  getPricingPlans: async () => ({ plans: [] }),
-  createCheckout: async () => "https://example.com/checkout",
-  createBillingPortal: async () => "https://example.com/portal",
-}));
-
 vi.mock("../auth", () => ({
   auth: {
     handler: () => new Response("not used"),
@@ -606,10 +583,22 @@ describe("agent apps", () => {
 });
 
 describe("agent billing", () => {
-  it("returns the session billing DTO under billing:read only", async () => {
+  it("returns the constant free billing payload under billing:read only", async () => {
     const response = await call("GET", "/api/agent/billing", FULL);
     expect(response.status).toBe(200);
-    expect((await response.json()) as BillingDto).toMatchObject({ plan: "pro", configured: true });
+    expect((await response.json()) as BillingDto).toEqual({
+      configured: false,
+      plan: "free",
+      priceMonthly: 0,
+      features: { deviceRouting: true },
+      limits: {
+        devices: null,
+        notificationsPerMonth: 0,
+        servicePerMinute: 300,
+        accountPerMinute: 1500,
+      },
+      usage: { notificationsRemaining: null },
+    });
     expect((await call("GET", "/api/agent/billing", READ_ONLY)).status).toBe(403);
     expect((await call("POST", "/api/agent/billing/checkout", FULL)).status).toBe(404);
     expect((await call("POST", "/api/agent/billing/portal", FULL)).status).toBe(404);

@@ -1,5 +1,4 @@
 import {
-  API_ERROR_CODE_SEAT_LIMIT,
   type CriticalAlertState,
   criticalAlertStateSchema,
   type OncallGroupDto,
@@ -49,7 +48,6 @@ import {
 } from "../db/schema";
 import { env } from "../env";
 import { checkAppUrl, toAppSummaryDto } from "./apps";
-import { checkNotificationAllowance, trackNotification } from "./billing";
 import { newId } from "./id";
 import {
   currentShift,
@@ -67,7 +65,7 @@ import {
   type PageTarget,
   sendPushMessages,
 } from "./push";
-import { memberIds, TEAM_PLAN_REQUIRED_MESSAGE, teamActive } from "./teams";
+import { memberIds } from "./teams";
 import { generatePageResponseToken, hashPageResponseToken } from "./token";
 
 export type GroupRow = typeof oncallGroup.$inferSelect;
@@ -971,9 +969,8 @@ export type RaisePageOutcome =
   | { ok: true; status: 200 | 201; body: OncallPageCreateResponse }
   | {
       ok: false;
-      status: 400 | 402 | 429;
+      status: 400 | 429;
       error: string;
-      code?: string;
       retryAfterSeconds?: number;
     };
 
@@ -1072,14 +1069,6 @@ export async function raisePage({
   creatorUserId,
   sourceName,
 }: RaisePageInput): Promise<RaisePageOutcome> {
-  if (!(await teamActive(group.teamId))) {
-    return {
-      ok: false,
-      status: 402,
-      error: TEAM_PLAN_REQUIRED_MESSAGE,
-      code: API_ERROR_CODE_SEAT_LIMIT,
-    };
-  }
   let appId: string | null = null;
   if (input.appId) {
     const [row] = await db
@@ -1102,10 +1091,6 @@ export async function raisePage({
         body: { page: await toPageDto(merged), deduplicated: true, accepted: 0 },
       };
     }
-  }
-
-  if (!(await checkNotificationAllowance(creatorUserId))) {
-    return { ok: false, status: 429, error: "Monthly notification limit reached" };
   }
 
   const now = Date.now();
@@ -1171,7 +1156,6 @@ export async function raisePage({
 
   await recordEvent(page.id, "paged", initial, { level: 0, loop: 0 });
   const accepted = await notifyRecipients(page, group, initial, 0);
-  if (accepted > 0) await trackNotification(creatorUserId, page.id);
   return {
     ok: true,
     status: 201,
@@ -1322,9 +1306,6 @@ export async function escalatePage(
   const accepted =
     (await notifyRecipients(claimed, group, fresh, stepIndex + 1)) +
     (await realert(claimed, group, again));
-  if (accepted > 0 && claimed.createdByUserId) {
-    await trackNotification(claimed.createdByUserId, `${claimed.id}:${stepIndex + 1}`);
-  }
   // Hand off only once the new level is actually ringing someone.
   if (
     group.escalationMode === "hand_off" &&

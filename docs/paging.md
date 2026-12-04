@@ -5,10 +5,6 @@ Hark does that, the flags involved, and why it doesn't use AlarmKit.
 
 ## What happens when a page is raised
 
-0. `raisePage` in `lib/oncall.ts` first checks that the team is active (`teamActive`): a team
-   without the Team plan ($5 per seat per month) gets `402` with `TEAM_PLAN_REQUIRED_MESSAGE`.
-   Comped teams and servers without Autumn skip the check. The API, webhooks, interactions and MCP
-   all page through `raisePage`, so they share the gate.
 1. The server sends the paged person a page push (`buildPagePushMessages` in
    `apps/website/src/server/lib/push.ts`):
    - the bundled alarm sound `hark-page.caf` (28 s, generated, royalty-free; in
@@ -26,9 +22,8 @@ Hark does that, the flags involved, and why it doesn't use AlarmKit.
    earlier levels keep ringing; with `"hand_off"` a new level silences them. See below.
 
 The state lives in `oncall_page_recipient.next_ring_at` / `ring_count`. Each repeat is claimed by
-ring count and due time, so repeats are idempotent and survive restarts. Repeats are not billed as
-extra notifications. They are bounded by the 30 s interval floor and the 30-repeat cap, and the
-page-creation rate limits still apply.
+ring count and due time, so repeats are idempotent and survive restarts. Repeats are bounded by the
+30 s interval floor and the 30-repeat cap, and the page-creation rate limits still apply.
 
 Each person can turn off "Ring until acknowledged" (pages then alert once) or set their own
 interval (`GET/PATCH /api/oncall/settings`, MCP `oncall_settings_get` / `oncall_settings_update`,
@@ -66,7 +61,7 @@ A group's policy is level 0 plus up to 5 levels in `escalation` (contracts:
 Escalation runs off `oncall_page.escalationStep` and `nextEscalationAt`, claimed by
 compare-and-set on the step number, so timers are idempotent and survive restarts. Re-paging
 someone already notified (a loop, or a later level naming them) sends a fresh alert and restarts
-their repeats. Each escalation step that pushes counts once against rate limits and billing.
+their repeats.
 
 ## Urgency
 

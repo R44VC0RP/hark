@@ -5,37 +5,25 @@ process.env.DATABASE_URL = ":memory:";
 
 const authState = vi.hoisted(() => ({ userId: "user_1" as string | null }));
 const sent = vi.hoisted(() => [] as Array<Record<string, unknown>>);
-const tracked = vi.hoisted(() => [] as string[]);
 const liveActivityPushes = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 const billingState = vi.hoisted(() => ({
-  pro: true,
   servicePerMinute: 10_000,
   accountPerMinute: 10_000,
-  allowance: true,
   acceptPush: true,
 }));
 
-vi.mock("../lib/billing", () => ({
-  getBilling: async () => ({
-    configured: true,
-    plan: billingState.pro ? "pro" : "free",
-    priceMonthly: 8,
-    features: { deviceRouting: billingState.pro },
-    limits: {
-      devices: billingState.pro ? null : 1,
-      notificationsPerMonth: billingState.pro ? 100_000 : 10_000,
-      servicePerMinute: billingState.servicePerMinute,
-      accountPerMinute: billingState.accountPerMinute,
+// The real billing payload with per-minute limits the tests control.
+vi.mock("../lib/billing", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/billing")>();
+  return {
+    getBilling: () => {
+      const billing = actual.getBilling();
+      billing.limits.servicePerMinute = billingState.servicePerMinute;
+      billing.limits.accountPerMinute = billingState.accountPerMinute;
+      return billing;
     },
-    usage: { notificationsRemaining: billingState.allowance ? 100 : 0 },
-  }),
-  checkNotificationAllowance: async () => billingState.allowance,
-  trackNotification: async (_userId: string, eventId: string) => tracked.push(eventId),
-  hasAutumn: () => false,
-  clearBillingCache: () => undefined,
-  createCheckout: async () => "https://example.com/checkout",
-  createBillingPortal: async () => "https://example.com/portal",
-}));
+  };
+});
 
 vi.mock("../auth", () => ({
   auth: {
@@ -87,12 +75,9 @@ vi.mock("../lib/apns", () => ({
 
 afterEach(() => {
   authState.userId = "user_1";
-  billingState.pro = true;
   billingState.servicePerMinute = 10_000;
   billingState.accountPerMinute = 10_000;
-  billingState.allowance = true;
   billingState.acceptPush = true;
-  tracked.length = 0;
   liveActivityPushes.length = 0;
 });
 
@@ -473,7 +458,6 @@ describe("interactions", () => {
       categoryId: "HARK_APPROVAL_V1",
       data: { actionDigest: expect.stringMatching(/^[a-f0-9]{64}$/) },
     });
-    expect(tracked).toHaveLength(1);
   });
 
   it("creates and resolves a device-bound interactive Live Activity", async () => {
@@ -616,34 +600,26 @@ describe("interactions", () => {
     expect([first.status, second.status].sort()).toEqual([201, 409]);
   });
 
-  it("applies free device limits and reserves targeted routing for Pro", async () => {
-    billingState.pro = false;
+  it("reaches every active device and routes deviceIds for everyone", async () => {
     sent.length = 0;
-    const free = await createInteraction({ title: "Free", prompt: "One device", kind: "reply" });
-    expect(await free.json()).toMatchObject({ accepted: 1 });
+    const all = await createInteraction({ title: "All", prompt: "Every device", kind: "reply" });
+    expect(await all.json()).toMatchObject({ accepted: 2 });
+    expect(sent).toHaveLength(2);
+
+    sent.length = 0;
+    const targeted = await createInteraction({
+      title: "Targeted",
+      prompt: "Target device",
+      kind: "reply",
+      deviceIds: ["dev_2"],
+    });
+    expect(targeted.status).toBe(201);
+    expect(await targeted.json()).toMatchObject({ accepted: 1 });
     expect(sent).toHaveLength(1);
-
-    const targetedFree = await createInteraction({
-      title: "Free",
-      prompt: "Target device",
-      kind: "reply",
-      deviceIds: ["dev_2"],
-    });
-    expect(targetedFree.status).toBe(402);
-
-    billingState.pro = true;
-    sent.length = 0;
-    const targetedPro = await createInteraction({
-      title: "Pro",
-      prompt: "Target device",
-      kind: "reply",
-      deviceIds: ["dev_2"],
-    });
-    expect(await targetedPro.json()).toMatchObject({ accepted: 1 });
     expect(sent[0]).toMatchObject({ to: "ExponentPushToken[b]" });
   });
 
-  it("enforces requester, combined account, and monthly limits before creation", async () => {
+  it("enforces requester and combined account limits before creation", async () => {
     billingState.servicePerMinute = 0;
     const requesterLimited = await createInteraction({
       title: "Limited",
@@ -663,18 +639,6 @@ describe("interactions", () => {
     });
     expect(accountLimited.status).toBe(429);
     expect(await accountLimited.json()).toMatchObject({ error: "Account rate limit exceeded" });
-
-    billingState.accountPerMinute = 10_000;
-    billingState.allowance = false;
-    const monthlyLimited = await createInteraction({
-      title: "Limited",
-      prompt: "Monthly",
-      kind: "approval",
-    });
-    expect(monthlyLimited.status).toBe(429);
-    expect(await monthlyLimited.json()).toMatchObject({
-      error: "Monthly notification limit reached",
-    });
   });
 
   it("counts webhook events toward the interaction account rate limit", async () => {
@@ -713,18 +677,6 @@ describe("interactions", () => {
     });
     expect(response.status).toBe(429);
     expect(await response.json()).toMatchObject({ error: "Account rate limit exceeded" });
-  });
-
-  it("tracks monthly usage once only when at least one push is accepted", async () => {
-    const accepted = await createInteraction({ title: "Track", prompt: "Accepted", kind: "reply" });
-    expect(accepted.status).toBe(201);
-    expect(tracked).toHaveLength(1);
-
-    tracked.length = 0;
-    billingState.acceptPush = false;
-    const rejected = await createInteraction({ title: "Track", prompt: "Rejected", kind: "reply" });
-    expect(await rejected.json()).toMatchObject({ accepted: 0 });
-    expect(tracked).toHaveLength(0);
   });
 
   it("does not expose interactions to a different token and rejects foreign devices", async () => {
@@ -1002,7 +954,6 @@ describe("agent notifications", () => {
         url: "https://example.com/runs/1",
       },
     });
-    expect(tracked).toHaveLength(1);
   });
 
   it("defaults the title to Hark and requires the notifications:send scope", async () => {
@@ -1014,28 +965,21 @@ describe("agent notifications", () => {
     expect(await scoped.json()).toMatchObject({ error: "Insufficient scope" });
   });
 
-  it("reserves device routing for Pro and caps free delivery at one device", async () => {
-    billingState.pro = false;
+  it("routes deviceIds for everyone and otherwise reaches every active device", async () => {
+    sent.length = 0;
     const targeted = await createNotification({ body: "Routed", deviceIds: ["dev_1"] });
-    expect(targeted.status).toBe(402);
+    expect(targeted.status).toBe(201);
+    expect(await targeted.json()).toMatchObject({ accepted: 1 });
 
     sent.length = 0;
-    const capped = await createNotification({ body: "Capped" });
-    expect(await capped.json()).toMatchObject({ accepted: 1 });
-    expect(sent).toHaveLength(1);
+    const all = await createNotification({ body: "Everyone" });
+    expect(await all.json()).toMatchObject({ accepted: 2 });
+    expect(sent).toHaveLength(2);
 
-    billingState.pro = true;
     sent.length = 0;
     const routed = await createNotification({ body: "Routed", deviceIds: ["dev_2"] });
     expect(await routed.json()).toMatchObject({ accepted: 1 });
     expect(sent[0]).toMatchObject({ to: "ExponentPushToken[b]" });
-  });
-
-  it("returns 429 when the monthly notification allowance is exhausted", async () => {
-    billingState.allowance = false;
-    const response = await createNotification({ body: "Over quota" });
-    expect(response.status).toBe(429);
-    expect(await response.json()).toMatchObject({ error: "Monthly notification limit reached" });
   });
 
   it("threads notifications per sender name and enforces the shared per-minute budget", async () => {
@@ -1125,7 +1069,7 @@ describe("agent notifications", () => {
     });
   });
 
-  it("reports accepted 0 with a message and skips usage tracking when Expo rejects", async () => {
+  it("reports accepted 0 with a message when Expo rejects", async () => {
     billingState.acceptPush = false;
     const response = await createNotification({ body: "Rejected" });
     expect(response.status).toBe(201);
@@ -1133,7 +1077,6 @@ describe("agent notifications", () => {
       accepted: 0,
       message: "No notifications were accepted by Expo.",
     });
-    expect(tracked).toHaveLength(0);
   });
 
   it("stores project metadata, pushes the summary, and shares projects across surfaces", async () => {

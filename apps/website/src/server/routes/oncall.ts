@@ -221,9 +221,7 @@ async function createPage(
     creatorUserId: actor.id,
     sourceName,
   });
-  return outcome.ok
-    ? result(outcome.body, outcome.status)
-    : failure(outcome.status, outcome.error, outcome.code ? { code: outcome.code } : undefined);
+  return outcome.ok ? result(outcome.body, outcome.status) : failure(outcome.status, outcome.error);
 }
 
 async function getPage(actor: Actor, pageId: string): Promise<Outcome> {

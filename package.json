@@ -17,7 +17,6 @@
     "teaser:send": "node scripts/send-teaser.mjs"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.5.5",
-    "atmn": "1.1.15"
+    "@biomejs/biome": "2.5.5"
   }
 }

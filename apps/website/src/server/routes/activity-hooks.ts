@@ -22,7 +22,7 @@ import {
   service as serviceTable,
   user as userTable,
 } from "../db/schema";
-import { checkNotificationAllowance, getBilling, trackNotification } from "../lib/billing";
+import { getBilling } from "../lib/billing";
 import { newId } from "../lib/id";
 import { hashWebhookToken } from "../lib/token";
 import {
@@ -192,16 +192,8 @@ function response(row: ActivityRow, result?: DeliveryResult, extras: Record<stri
   };
 }
 
-async function eligibleDevices(
-  service: ServiceRow,
-  owner: UserRow,
-  requestedIds: string[] | undefined,
-) {
-  const billing = await getBilling(owner, true);
-  if (requestedIds && !billing.features.deviceRouting) {
-    return { error: "Device routing requires Hark Pro", status: 402 as const };
-  }
-  let targets = await db
+async function eligibleDevices(service: ServiceRow, requestedIds: string[] | undefined) {
+  const targets = await db
     .select()
     .from(device)
     .where(
@@ -216,8 +208,6 @@ async function eligibleDevices(
   if (requestedIds && targets.length !== requestedIds.length) {
     return { error: "Invalid device selection", status: 400 as const };
   }
-  if (!requestedIds && billing.limits.devices !== null)
-    targets = targets.slice(0, billing.limits.devices);
   return {
     targets: targets.filter(
       (target) =>
@@ -245,7 +235,7 @@ export const activityHooksRoute = new Hono()
   .post("/:token/live-activities", async (c) => {
     const authenticated = await authenticate(c.req.param("token"));
     if (!authenticated) return c.json({ ok: false, error: "Unknown webhook" }, 404);
-    const { service, owner } = authenticated;
+    const { service } = authenticated;
     const parsed = liveActivityStartSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
       return c.json(
@@ -284,10 +274,7 @@ export const activityHooksRoute = new Hono()
         );
       }
     }
-    const billing = await getBilling(owner, true);
-    if (!(await checkNotificationAllowance(service.userId))) {
-      return c.json({ ok: false, error: "Monthly notification limit reached" }, 429);
-    }
+    const billing = getBilling();
     // Early check so a limited start does not replace anything; the insert
     // transaction below re-counts and is what actually holds the limit.
     const limited = db.transaction((tx) => rateLimited(tx, service, billing));
@@ -295,7 +282,7 @@ export const activityHooksRoute = new Hono()
       c.header("Retry-After", "60");
       return c.json({ ok: false, ...limited }, 429);
     }
-    const targetResult = await eligibleDevices(service, owner, parsed.data.deviceIds);
+    const targetResult = await eligibleDevices(service, parsed.data.deviceIds);
     if ("error" in targetResult) {
       return c.json({ ok: false, error: targetResult.error }, targetResult.status);
     }
@@ -492,7 +479,6 @@ export const activityHooksRoute = new Hono()
       result,
       service.id,
     );
-    if (result.accepted > 0) await trackNotification(service.userId, operationId);
     return c.json(
       response(row ?? created.row, result, {
         ...(parsed.data.replace ? { replaced } : {}),
@@ -513,7 +499,7 @@ export const activityHooksRoute = new Hono()
   .patch("/:token/live-activities/:identifier", async (c) => {
     const authenticated = await authenticate(c.req.param("token"));
     if (!authenticated) return c.json({ ok: false, error: "Unknown webhook" }, 404);
-    const { service, owner } = authenticated;
+    const { service } = authenticated;
     const parsed = liveActivityUpdateSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
       return c.json(
@@ -552,10 +538,7 @@ export const activityHooksRoute = new Hono()
     if (parsed.data.ifSequence !== undefined && parsed.data.ifSequence !== current.sequence) {
       return c.json({ ...response(current), ok: false, error: "Sequence conflict" }, 409);
     }
-    const billing = await getBilling(owner, true);
-    if (!(await checkNotificationAllowance(service.userId))) {
-      return c.json({ ok: false, error: "Monthly notification limit reached" }, 429);
-    }
+    const billing = getBilling();
     const now = new Date();
     const previous = liveActivityPropsSchema.parse(current.props);
     const nextProps: Record<string, unknown> = {
@@ -688,13 +671,12 @@ export const activityHooksRoute = new Hono()
       .update(liveActivityOperation)
       .set({ acceptedCount: result.accepted, failedCount: result.failed })
       .where(eq(liveActivityOperation.id, operationId));
-    if (result.accepted > 0) await trackNotification(service.userId, operationId);
     return c.json(response(updated ?? row, result));
   })
   .post("/:token/live-activities/:identifier/end", async (c) => {
     const authenticated = await authenticate(c.req.param("token"));
     if (!authenticated) return c.json({ ok: false, error: "Unknown webhook" }, 404);
-    const { service, owner } = authenticated;
+    const { service } = authenticated;
     const parsed = liveActivityEndSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) {
       return c.json(
@@ -733,7 +715,7 @@ export const activityHooksRoute = new Hono()
     if (parsed.data.ifSequence !== undefined && parsed.data.ifSequence !== current.sequence) {
       return c.json({ ...response(current), ok: false, error: "Sequence conflict" }, 409);
     }
-    const billing = await getBilling(owner, true);
+    const billing = getBilling();
     const now = new Date();
     const previous = liveActivityPropsSchema.parse(current.props);
     const nextProps: Record<string, unknown> = {
@@ -844,6 +826,5 @@ export const activityHooksRoute = new Hono()
       .update(liveActivityOperation)
       .set({ acceptedCount: result.accepted, failedCount: result.failed })
       .where(eq(liveActivityOperation.id, operationId));
-    if (result.accepted > 0) await trackNotification(service.userId, operationId);
     return c.json(response(updated ?? row, result));
   });

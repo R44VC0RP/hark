@@ -29,29 +29,6 @@ vi.mock("../auth", () => ({
   },
 }));
 
-vi.mock("../lib/billing", () => ({
-  getBilling: async () => ({
-    configured: true,
-    plan: "pro",
-    priceMonthly: 8,
-    features: { deviceRouting: true },
-    limits: {
-      devices: null,
-      notificationsPerMonth: 100_000,
-      servicePerMinute: 10_000,
-      accountPerMinute: 10_000,
-    },
-    usage: { notificationsRemaining: 100 },
-  }),
-  checkNotificationAllowance: async () => true,
-  trackNotification: async () => undefined,
-  hasAutumn: () => false,
-  clearBillingCache: () => undefined,
-  getPricingPlans: async () => ({ plans: [] }),
-  createCheckout: async () => "https://example.com/checkout",
-  createBillingPortal: async () => "https://example.com/portal",
-}));
-
 vi.mock("expo-server-sdk", () => {
   class Expo {
     chunkPushNotifications(messages: Array<Record<string, unknown>>) {

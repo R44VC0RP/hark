@@ -21,7 +21,6 @@ import {
 } from "../db/schema";
 import { newId } from "./id";
 import { buildPushMessages, sendPushMessages } from "./push";
-import { syncTeamSeats, teamIsActive, teamSeats } from "./team-billing";
 
 export type TeamRow = typeof team.$inferSelect;
 export type InviteRow = typeof teamInvite.$inferSelect;
@@ -64,17 +63,6 @@ export async function memberIds(teamId: string): Promise<string[]> {
   return rows.map((row) => row.userId);
 }
 
-/** Billing contact for the team's Autumn customer. */
-export async function billingCustomer(teamRow: TeamRow) {
-  const [owner] = await db
-    .select({ email: userTable.email })
-    .from(teamMember)
-    .innerJoin(userTable, eq(userTable.id, teamMember.userId))
-    .where(and(eq(teamMember.teamId, teamRow.id), eq(teamMember.role, "owner")))
-    .limit(1);
-  return { id: teamRow.id, name: teamRow.name, ...(owner ? { email: owner.email } : {}) };
-}
-
 /** Team-wide "added an app" pushes one person can cause per hour. */
 const SHARE_NOTICES_PER_HOUR = 10;
 /** Once per app and team per day, so moving an app back and forth can't spam. */
@@ -112,34 +100,6 @@ export function shareNoticeAllowed(actorId: string, appId: string, teamId: strin
   return true;
 }
 
-/** Shown (with code `seat_limit`) when a team without the Team plan tries a team feature. */
-export const TEAM_PLAN_REQUIRED_MESSAGE =
-  "This team needs the Team plan ($5 per seat per month) to add people, share apps and page.";
-
-/** Whether the team's features work (see `teamIsActive`). */
-export async function teamActive(teamId: string): Promise<boolean> {
-  const [row] = await db.select().from(team).where(eq(team.id, teamId)).limit(1);
-  if (!row) return false;
-  return teamIsActive(await billingCustomer(row));
-}
-
-const seatSyncs = new Map<string, Promise<void>>();
-
-/**
- * Reports the team's current member count to billing. Syncs for one team run
- * one after another and each reads the count when it starts, so concurrent
- * joins and leaves always end with the final count.
- */
-export function syncSeats(teamRow: TeamRow): void {
-  const next = (seatSyncs.get(teamRow.id) ?? Promise.resolve())
-    .then(async () => syncTeamSeats(await billingCustomer(teamRow), await memberCount(teamRow.id)))
-    .catch((error: unknown) => console.error("[teams] Seat sync failed", error));
-  seatSyncs.set(teamRow.id, next);
-  void next.then(() => {
-    if (seatSyncs.get(teamRow.id) === next) seatSyncs.delete(teamRow.id);
-  });
-}
-
 export async function toTeamDto(teamRow: TeamRow, role: TeamRole): Promise<TeamDto> {
   const [[members], [apps], [groups]] = await Promise.all([
     db.select({ value: count() }).from(teamMember).where(eq(teamMember.teamId, teamRow.id)),
@@ -147,7 +107,6 @@ export async function toTeamDto(teamRow: TeamRow, role: TeamRole): Promise<TeamD
     db.select({ value: count() }).from(oncallGroup).where(eq(oncallGroup.teamId, teamRow.id)),
   ]);
   const used = members?.value ?? 0;
-  const billing = await teamSeats(await billingCustomer(teamRow), used);
   return {
     id: teamRow.id,
     name: teamRow.name,
@@ -155,7 +114,10 @@ export async function toTeamDto(teamRow: TeamRow, role: TeamRole): Promise<TeamD
     memberCount: used,
     appCount: apps?.value ?? 0,
     oncallGroupCount: groups?.value ?? 0,
-    ...billing,
+    // Hark is free: teams have no seat limit. `plan` and `seats` stay for
+    // shipped clients, which show a seat-limit notice when `available` is a number.
+    plan: "free",
+    seats: { used, available: null, billable: 0 },
     createdAt: teamRow.createdAt.toISOString(),
   };
 }
@@ -340,8 +302,6 @@ export async function releaseTeamsOf(userId: string): Promise<void> {
       }
     }
     removeMember(teamId, userId);
-    const [row] = await db.select().from(team).where(eq(team.id, teamId)).limit(1);
-    if (row) syncSeats(row);
   }
 }
 

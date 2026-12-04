@@ -36,7 +36,7 @@ import {
   type LiveActivityApnsEvent,
   sendLiveActivityPush,
 } from "../lib/apns";
-import { checkNotificationAllowance, getBilling, trackNotification } from "../lib/billing";
+import { getBilling } from "../lib/billing";
 import { newId } from "../lib/id";
 import { createLiveActivityInteractionCredential } from "../lib/live-activity-interaction";
 import { createLiveActivityRegistrationToken } from "../lib/live-activity-registration";
@@ -951,13 +951,7 @@ export const activitiesAgentRoute = new Hono<AgentEnv>()
       .where(eq(userTable.id, token.userId))
       .limit(1);
     if (!owner) return c.json({ error: "Account not found" }, 404);
-    const billing = await getBilling(owner, true);
-    if (parsed.data.deviceIds && !billing.features.deviceRouting) {
-      return c.json({ error: "Device routing requires Hark Pro" }, 402);
-    }
-    if (!(await checkNotificationAllowance(token.userId))) {
-      return c.json({ error: "Monthly notification limit reached" }, 429);
-    }
+    const billing = getBilling();
     // Early check so a limited start does not replace anything; the insert
     // transaction below re-counts and is what actually holds the limit.
     const limited = db.transaction((tx) => agentRateLimited(tx, token, billing));
@@ -980,9 +974,6 @@ export const activitiesAgentRoute = new Hono<AgentEnv>()
       .orderBy(desc(device.lastSeenAt));
     if (parsed.data.deviceIds && targets.length !== parsed.data.deviceIds.length) {
       return c.json({ error: "Invalid device selection" }, 400);
-    }
-    if (!parsed.data.deviceIds && billing.limits.devices !== null) {
-      targets = targets.slice(0, billing.limits.devices);
     }
     targets = targets.filter(
       (target) =>
@@ -1179,7 +1170,6 @@ export const activitiesAgentRoute = new Hono<AgentEnv>()
       .set({ acceptedCount: result.accepted, failedCount: result.failed })
       .where(eq(liveActivityOperation.id, operationId));
     trackActivityOutcome("live_activity_started", token.userId, deliveries.length, result);
-    if (result.accepted > 0) await trackNotification(token.userId, operationId);
     return c.json<LiveActivityMutationResponse>(
       {
         activity: toLiveActivityDto(row),
@@ -1240,10 +1230,7 @@ export const activitiesAgentRoute = new Hono<AgentEnv>()
       .where(eq(userTable.id, token.userId))
       .limit(1);
     if (!owner) return c.json({ error: "Account not found" }, 404);
-    const billing = await getBilling(owner, true);
-    if (!(await checkNotificationAllowance(token.userId))) {
-      return c.json({ error: "Monthly notification limit reached" }, 429);
-    }
+    const billing = getBilling();
     const now = new Date();
     const apnsTimestamp = Math.max(Math.floor(now.getTime() / 1000), current.apnsTimestamp + 1);
     const previous = liveActivityPropsSchema.parse(current.props);
@@ -1366,7 +1353,6 @@ export const activitiesAgentRoute = new Hono<AgentEnv>()
       .update(liveActivityOperation)
       .set({ acceptedCount: result.accepted, failedCount: result.failed })
       .where(eq(liveActivityOperation.id, operationId));
-    if (result.accepted > 0) await trackNotification(token.userId, operationId);
     return c.json<LiveActivityMutationResponse>({
       activity: toLiveActivityDto(updated ?? row),
       accepted: result.accepted,
@@ -1412,8 +1398,7 @@ export const activitiesAgentRoute = new Hono<AgentEnv>()
       .where(eq(userTable.id, token.userId))
       .limit(1);
     if (!owner) return c.json({ error: "Account not found" }, 404);
-    const billing = await getBilling(owner, true);
-    // Ending intentionally bypasses the monthly allowance so an agent can always clear Lock Screen UI.
+    const billing = getBilling();
     const now = new Date();
     const apnsTimestamp = Math.max(Math.floor(now.getTime() / 1000), current.apnsTimestamp + 1);
     const previous = liveActivityPropsSchema.parse(current.props);
@@ -1513,7 +1498,6 @@ export const activitiesAgentRoute = new Hono<AgentEnv>()
       .update(liveActivityOperation)
       .set({ acceptedCount: result.accepted, failedCount: result.failed })
       .where(eq(liveActivityOperation.id, operationId));
-    if (result.accepted > 0) await trackNotification(token.userId, operationId);
     return c.json<LiveActivityMutationResponse>({
       activity: toLiveActivityDto(updated ?? row),
       accepted: result.accepted,
