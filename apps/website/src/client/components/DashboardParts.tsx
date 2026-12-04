@@ -1,4 +1,4 @@
-import type { EventDto } from "@hark/contracts";
+import type { DeviceDto, EventDto } from "@hark/contracts";
 import { CopyField } from "./CopyField";
 
 /** Pieces shared by the dashboard's Overview and its other tabs. */
@@ -60,11 +60,37 @@ function ActivityAvatar({ activityEvent }: { activityEvent: EventDto }) {
   );
 }
 
-export function isFailedEvent(activityEvent: EventDto): boolean {
-  return activityEvent.status === "failed" || activityEvent.status === "no_devices";
+/** When the account's first active iPhone signed in (epoch ms), or `null` with none. */
+export function phoneSince(devices: DeviceDto[] | null): number | null {
+  const times = (devices ?? [])
+    .filter((device) => device.active)
+    .map((device) => new Date(device.createdAt).getTime());
+  return times.length > 0 ? Math.min(...times) : null;
 }
 
-export function activityLabel(activityEvent: EventDto): string {
+/**
+ * What went wrong with a delivery, if anything. A request that arrived with
+ * no iPhone signed in only counts as a problem when there was a phone to
+ * reach: one from before the first iPhone signed in is `before_phone`, which
+ * is how every account's first test request looks.
+ */
+export type DeliveryIssue = "failed" | "no_phone" | "before_phone" | null;
+
+export function deliveryIssue(activityEvent: EventDto, since: number | null): DeliveryIssue {
+  if (activityEvent.status === "failed") return "failed";
+  if (activityEvent.status !== "no_devices") return null;
+  return since !== null && new Date(activityEvent.createdAt).getTime() < since
+    ? "before_phone"
+    : "no_phone";
+}
+
+/** A delivery that should have reached an iPhone and didn't. */
+export function isFailedEvent(activityEvent: EventDto, since: number | null): boolean {
+  const issue = deliveryIssue(activityEvent, since);
+  return issue === "failed" || issue === "no_phone";
+}
+
+export function activityLabel(activityEvent: EventDto, since: number | null = null): string {
   if (activityEvent.status === "accepted" || activityEvent.status === "delivered") {
     return `Accepted for ${activityEvent.deliveredCount} ${activityEvent.deliveredCount === 1 ? "device" : "devices"}`;
   }
@@ -73,13 +99,25 @@ export function activityLabel(activityEvent: EventDto): string {
   if (activityEvent.status === "partial") {
     return `Partially accepted for ${activityEvent.deliveredCount} devices`;
   }
-  if (activityEvent.status === "no_devices") return "No active devices";
+  if (activityEvent.status === "no_devices") {
+    return deliveryIssue(activityEvent, since) === "before_phone"
+      ? "Arrived before your iPhone signed in"
+      : "No iPhone was signed in";
+  }
   if (activityEvent.status === "processing") return "Processing";
   return "Failed";
 }
 
 /** One webhook delivery attempt in an activity list. */
-export function ActivityItem({ activityEvent }: { activityEvent: EventDto }) {
+export function ActivityItem({
+  activityEvent,
+  since,
+}: {
+  activityEvent: EventDto;
+  /** From `phoneSince`: tells a missed delivery from one sent before there was an iPhone. */
+  since: number | null;
+}) {
+  const issue = deliveryIssue(activityEvent, since);
   return (
     <li className="flex gap-3 py-3.5">
       <ActivityAvatar activityEvent={activityEvent} />
@@ -101,9 +139,15 @@ export function ActivityItem({ activityEvent }: { activityEvent: EventDto }) {
         </div>
         <p className="mt-0.5 truncate text-sm leading-5 text-ink-muted">{activityEvent.body}</p>
         <p
-          className={`mt-0.5 text-[13px] leading-5 ${isFailedEvent(activityEvent) ? "text-danger" : "text-ink-faint"}`}
+          className={`mt-0.5 text-[13px] leading-5 ${
+            issue === "failed"
+              ? "text-danger"
+              : issue === "no_phone"
+                ? "text-warn"
+                : "text-ink-faint"
+          }`}
         >
-          {activityLabel(activityEvent)}
+          {activityLabel(activityEvent, since)}
           {activityEvent.error ? ` · ${activityEvent.error}` : ""}
         </p>
       </div>

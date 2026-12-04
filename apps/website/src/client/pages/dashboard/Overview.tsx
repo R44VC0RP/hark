@@ -1,7 +1,7 @@
 import type { EventDto, OncallPageDto } from "@hark/contracts";
 import { Link, Navigate } from "react-router";
 import { EmptyState, formatDateTime, LIST_PANEL } from "../../components/DashboardKit";
-import { ActivityItem, isFailedEvent } from "../../components/DashboardParts";
+import { ActivityItem, isFailedEvent, phoneSince } from "../../components/DashboardParts";
 import { PhoneStrip } from "../../components/dashboard/GetTheApp";
 import { CheckIcon } from "../../components/dashboard/icons";
 import { OpenPageCard } from "../../components/dashboard/pages";
@@ -168,8 +168,10 @@ function StatusStrip() {
   const { devices, events, services } = data;
   const active = devices?.find((device) => device.active);
   const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+  // A request from before the first iPhone signed in had nowhere to go; that isn't a failure.
+  const since = phoneSince(devices);
   const failures = (events ?? []).filter(
-    (event) => isFailedEvent(event) && new Date(event.createdAt).getTime() > dayAgo,
+    (event) => isFailedEvent(event, since) && new Date(event.createdAt).getTime() > dayAgo,
   ).length;
   const agents = agentNames(data).length;
   const serviceCount = services?.length ?? 0;
@@ -243,8 +245,9 @@ function UpcomingShift() {
 }
 
 function RecentActivity() {
-  const { events } = useDashboard();
+  const { events, devices } = useDashboard();
   const recent: EventDto[] = (events ?? []).slice(0, 5);
+  const since = phoneSince(devices);
   return (
     <section aria-labelledby="recent-heading" className="mt-9">
       <div className="mb-3 flex items-center justify-between gap-4">
@@ -270,7 +273,7 @@ function RecentActivity() {
       {recent.length > 0 ? (
         <ol className={LIST_PANEL}>
           {recent.map((activityEvent) => (
-            <ActivityItem activityEvent={activityEvent} key={activityEvent.id} />
+            <ActivityItem activityEvent={activityEvent} key={activityEvent.id} since={since} />
           ))}
         </ol>
       ) : null}

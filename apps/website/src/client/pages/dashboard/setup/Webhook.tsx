@@ -10,7 +10,7 @@ import {
   relativeTime,
   Select,
 } from "../../../components/DashboardKit";
-import { activityLabel, curlExample, isFailedEvent } from "../../../components/DashboardParts";
+import { activityLabel, curlExample } from "../../../components/DashboardParts";
 import { Listening, PhoneStrip } from "../../../components/dashboard/GetTheApp";
 import {
   AskAgent,
@@ -265,12 +265,14 @@ function SendFirst({ service }: { service: ServiceDto }) {
 }
 
 function ReceivedResult({ event, hasPhone }: { event: EventDto; hasPhone: boolean }) {
-  const failed = isFailedEvent(event);
+  const undelivered = event.status === "no_devices" || event.status === "failed";
   return (
-    <span className={failed ? "text-warn" : undefined}>
+    <span className={undelivered && !hasPhone ? "text-warn" : undefined}>
       Hark received “{event.body}” {relativeTime(event.createdAt)}.{" "}
-      {event.status === "no_devices" || !hasPhone
-        ? "No iPhone is signed in, so there was nowhere to deliver it."
+      {event.status === "no_devices"
+        ? hasPhone
+          ? "No iPhone was signed in then, so it had nowhere to go. Send another and watch it arrive."
+          : "No iPhone is signed in, so there was nowhere to deliver it."
         : `${activityLabel(event)}.`}
     </span>
   );

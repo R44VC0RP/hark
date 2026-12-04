@@ -23,7 +23,7 @@ import {
   relativeTime,
   SectionTitle,
 } from "../components/DashboardKit";
-import { ActivityItem, CopyLine, curlExample } from "../components/DashboardParts";
+import { ActivityItem, CopyLine, curlExample, phoneSince } from "../components/DashboardParts";
 import { DashboardShell } from "../components/DashboardShell";
 import { PhoneStrip } from "../components/dashboard/GetTheApp";
 import { McpClientsSection } from "../components/McpClientsSection";
@@ -983,6 +983,7 @@ function ActivityLog({
   events: EventDto[] | null;
   onRefresh: () => Promise<void>;
 }) {
+  const since = phoneSince(useDashboard().devices);
   return (
     <section aria-labelledby="activity-heading" className="mt-9">
       <SectionTitle
@@ -1008,7 +1009,7 @@ function ActivityLog({
       {events && events.length > 0 ? (
         <ol className={LIST_PANEL}>
           {events.map((activityEvent) => (
-            <ActivityItem activityEvent={activityEvent} key={activityEvent.id} />
+            <ActivityItem activityEvent={activityEvent} key={activityEvent.id} since={since} />
           ))}
         </ol>
       ) : null}
