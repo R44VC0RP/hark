@@ -399,6 +399,70 @@ export async function releaseTeamsOf(userId: string): Promise<void> {
   }
 }
 
+/**
+ * "You were put on call" pushes one person's changes can cause per hour. A
+ * rotation holds up to 100 people, so one new group stays well inside it.
+ */
+const ONCALL_NOTICES_PER_HOUR = 200;
+const oncallNoticeBuckets = new Map<string, { count: number; resetAt: number }>();
+
+/**
+ * Tells people that someone else put them on call: on a group's rotation, or
+ * covering a shift. Nobody is told about a change they made themselves, and
+ * one person's changes reach at most ONCALL_NOTICES_PER_HOUR people an hour.
+ * Never throws: a failed notice must not fail the change that caused it.
+ */
+export async function sendOncallNotice(input: {
+  actor: { id: string; name: string };
+  teamId: string;
+  groupName: string;
+  userIds: string[];
+  kind: "rotation" | "override";
+}): Promise<void> {
+  try {
+    const recipients = [...new Set(input.userIds)].filter((id) => id !== input.actor.id);
+    if (recipients.length === 0) return;
+    const now = Date.now();
+    let bucket = oncallNoticeBuckets.get(input.actor.id);
+    if (!bucket || bucket.resetAt <= now) {
+      if (oncallNoticeBuckets.size > 10_000) {
+        for (const [id, entry] of oncallNoticeBuckets) {
+          if (entry.resetAt <= now) oncallNoticeBuckets.delete(id);
+        }
+      }
+      bucket = { count: 0, resetAt: now + 3_600_000 };
+      oncallNoticeBuckets.set(input.actor.id, bucket);
+    }
+    const allowed = recipients.slice(0, Math.max(0, ONCALL_NOTICES_PER_HOUR - bucket.count));
+    if (allowed.length === 0) return;
+    bucket.count += allowed.length;
+    const [row] = await db
+      .select({ name: team.name })
+      .from(team)
+      .where(eq(team.id, input.teamId))
+      .limit(1);
+    const teamName = row?.name ?? "your team";
+    await sendNotice(allowed, {
+      ...(input.kind === "rotation"
+        ? {
+            title: `You're on the ${input.groupName} rotation`,
+            body: `${input.actor.name} added you in ${teamName}. Open Hark to get ready for pages.`,
+            // The app opens On Call and offers what is left to set up.
+            url: "hark://oncall?setup=1",
+          }
+        : {
+            title: `You're covering ${input.groupName}`,
+            body: `${input.actor.name} scheduled you in ${teamName}. Open On Call to see when.`,
+            url: "hark://oncall",
+          }),
+      sourceName: teamName,
+      conversationKey: `team-${input.teamId}`,
+    });
+  } catch (error) {
+    console.error("[oncall] Notice failed", error);
+  }
+}
+
 export interface HarkNotice {
   title: string;
   body: string;

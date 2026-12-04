@@ -14,10 +14,10 @@ harkctl
 ├─ inbox        projects · list · get · read · unread · read-all
 ├─ permissions  setup · doctor · uninstall
 ├─ devices      list · remove
-├─ services     create · list · get · update · rotate · remove
-├─ apps         create · list · get · update · share · revoke · remove
+├─ services     create · list · get · update · rotate · remove · received
+├─ apps         create · list · get · update · share · revoke · remove · preview
 ├─ teams        list · create · get · rename · delete · leave · members · role
-│               remove-member · invite · invites · revoke-invite
+│               remove-member · invite · invites · revoke-invite · services
 ├─ oncall       list · me · get · create · update · override · remove-override
 │               settings · settings set
 ├─ page         <group_id> <title>                page whoever is on call
@@ -155,6 +155,14 @@ logins created before this scope was added need to sign in again.
 `--title`, `--image`, or `--url` (or `--stdin` JSON). `services rotate <id>` replaces the webhook
 token and prints the new `webhookUrl` once; the old URL stops working immediately.
 `services remove <id>` deletes the service.
+
+A service can page an on-call group instead of notifying its owner's devices (`--oncall <group_id>`
+on `services create` and `services update`, `--no-oncall` to go back); the owner must belong to
+the group's team, requests to its webhook URL open a page for whoever is on call, and a recovery
+report from the tool resolves that page. Its webhook URL accepts Hark's own JSON, what Grafana,
+Alertmanager, Datadog, Sentry, CloudWatch (through SNS) and PagerDuty-format events send, and reads
+any other JSON, form or text on a best-effort basis. `services received <id> [--limit <n>]` lists
+what Hark received there, newest first, with the time, format, action and outcome.
 
 ## devices
 

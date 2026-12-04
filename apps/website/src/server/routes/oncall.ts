@@ -37,7 +37,7 @@ import {
   updateOncallSettings,
 } from "../lib/oncall";
 import { upcomingShifts } from "../lib/oncall-schedule";
-import { hasRole } from "../lib/teams";
+import { hasRole, sendOncallNotice } from "../lib/teams";
 import {
   type AgentEnv,
   type AuthedEnv,
@@ -111,6 +111,16 @@ async function updateGroup(actor: Actor, groupId: string, input: unknown): Promi
     .where(eq(oncallGroup.id, groupId))
     .returning();
   if (!updated) return GROUP_NOT_FOUND;
+  const added = updated.memberIds.filter((userId) => !found.group.memberIds.includes(userId));
+  if (added.length > 0) {
+    await sendOncallNotice({
+      actor: { id: actor.id, name: actor.name },
+      teamId: found.group.teamId,
+      groupName: updated.name,
+      userIds: added,
+      kind: "rotation",
+    });
+  }
   return result({ group: await toGroupDto(updated) });
 }
 
@@ -188,6 +198,15 @@ async function createOverride(actor: Actor, groupId: string, input: unknown): Pr
     return null;
   });
   if (limited) return failure(409, limited);
+  if (parsed.data.userId !== actor.id) {
+    await sendOncallNotice({
+      actor: { id: actor.id, name: actor.name },
+      teamId: found.group.teamId,
+      groupName: found.group.name,
+      userIds: [parsed.data.userId],
+      kind: "override",
+    });
+  }
   return result({ group: await toGroupDto(found.group) }, 201);
 }
 

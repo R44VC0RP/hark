@@ -4,6 +4,7 @@ import type {
   AppPassResponse,
   InboxNotificationPageDto,
   OncallGroupDto,
+  PendingTeamInviteDto,
   TeamDto,
   TeamInviteCreateResponse,
   TeamInvitePreviewDto,
@@ -607,5 +608,245 @@ describe("member readiness and alert sources", () => {
     expect(byId.get("svc_paging_oncall")?.userId).toBe("user_a");
     expect(byId.get("svc_paging_oncall")?.updatedAt.getTime()).toBeGreaterThan(earlier.getTime());
     expect(byId.get("svc_paging_own")?.userId).toBe("user_b");
+  });
+});
+
+describe("invite preview for the viewer", () => {
+  it("hides the viewer when signed out and masks the address the invite is bound to", async () => {
+    const team = await createTeam("Preview");
+    const unbound = await invite(team.id);
+    const long = await invite(team.id, { email: "user_b@example.com" });
+    const short = await invite(team.id, { email: "a@example.com" });
+
+    as(null);
+    const openPreview = (await (
+      await call("GET", `/api/team-invites/${unbound.code}`)
+    ).json()) as TeamInvitePreviewDto;
+    expect(openPreview).toMatchObject({ teamName: "Preview", invitedBy: "Ryan", role: "member" });
+    expect(openPreview.viewer).toBeUndefined();
+    expect(openPreview.emailHint).toBeUndefined();
+
+    const longPreview = (await (
+      await call("GET", `/api/team-invites/${long.code}`)
+    ).json()) as TeamInvitePreviewDto;
+    expect(longPreview.emailHint).toBe("u\u2022\u2022\u2022@example.com");
+
+    const shortPreview = (await (
+      await call("GET", `/api/team-invites/${short.code}`)
+    ).json()) as TeamInvitePreviewDto;
+    expect(shortPreview.emailHint).toBe("\u2022\u2022\u2022@example.com");
+  });
+
+  it("tells a signed-in person how the invite relates to them", async () => {
+    const team = await createTeam("Viewer");
+    const unbound = await invite(team.id);
+    const mine = await invite(team.id, { email: "user_b@example.com" });
+    const other = await invite(team.id, { email: "user_c@example.com" });
+
+    as("user_b");
+    const unboundPreview = (await (
+      await call("GET", `/api/team-invites/${unbound.code}`)
+    ).json()) as TeamInvitePreviewDto;
+    expect(unboundPreview.viewer).toEqual({
+      member: false,
+      acceptedByViewer: false,
+      emailMatches: null,
+    });
+
+    const minePreview = (await (
+      await call("GET", `/api/team-invites/${mine.code}`)
+    ).json()) as TeamInvitePreviewDto;
+    expect(minePreview.viewer).toEqual({
+      member: false,
+      acceptedByViewer: false,
+      emailMatches: true,
+    });
+
+    const otherPreview = (await (
+      await call("GET", `/api/team-invites/${other.code}`)
+    ).json()) as TeamInvitePreviewDto;
+    expect(otherPreview.viewer).toEqual({
+      member: false,
+      acceptedByViewer: false,
+      emailMatches: false,
+    });
+
+    as("user_a");
+    const memberPreview = (await (
+      await call("GET", `/api/team-invites/${mine.code}`)
+    ).json()) as TeamInvitePreviewDto;
+    expect(memberPreview.viewer).toEqual({
+      member: true,
+      acceptedByViewer: false,
+      emailMatches: false,
+      teamId: team.id,
+    });
+  });
+
+  it("keeps an accepted invite viewable only by the person who accepted it", async () => {
+    const team = await createTeam("Accepted view");
+    const created = await invite(team.id);
+    await join("user_b", created.code);
+
+    as("user_b");
+    const response = await call("GET", `/api/team-invites/${created.code}`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect((await response.json()) as TeamInvitePreviewDto).toMatchObject({
+      teamName: "Accepted view",
+      viewer: { member: true, acceptedByViewer: true, emailMatches: null, teamId: team.id },
+    });
+
+    as(null);
+    expect((await call("GET", `/api/team-invites/${created.code}`)).status).toBe(404);
+    as("user_c");
+    expect((await call("GET", `/api/team-invites/${created.code}`)).status).toBe(404);
+  });
+});
+
+describe("pending invites", () => {
+  it("lists an invite addressed to the viewer and accepts it by ID", async () => {
+    as("user_c");
+    const team = await createTeam("Pending");
+    const created = await invite(team.id, { email: "user_b@example.com" });
+
+    as(null);
+    expect((await call("GET", "/api/team-invites/pending")).status).toBe(401);
+
+    as("user_b");
+    const listed = (await (await call("GET", "/api/team-invites/pending")).json()) as {
+      invites: PendingTeamInviteDto[];
+    };
+    expect(listed.invites.filter((entry) => entry.teamName === "Pending")).toEqual([
+      {
+        id: created.invite.id,
+        teamName: "Pending",
+        invitedBy: "Cam",
+        role: "member",
+        memberCount: 1,
+        expiresAt: created.invite.expiresAt,
+      },
+    ]);
+
+    const accepted = await call("POST", `/api/team-invites/pending/${created.invite.id}/accept`);
+    expect(accepted.status).toBe(200);
+    expect((await accepted.json()) as TeamJoinResponse).toMatchObject({
+      joined: true,
+      team: { id: team.id, name: "Pending", role: "member" },
+    });
+
+    const after = (await (await call("GET", "/api/team-invites/pending")).json()) as {
+      invites: PendingTeamInviteDto[];
+    };
+    expect(after.invites.filter((entry) => entry.teamName === "Pending")).toEqual([]);
+  });
+
+  it("leaves out invites another address holds, that are revoked or expired, or for a team they are on", async () => {
+    const { eq } = await import("drizzle-orm");
+
+    as("user_f");
+    const open = await createTeam("Waiting");
+    const mine = await invite(open.id, { email: "user_b@example.com" });
+    const other = await invite(open.id, { email: "user_c@example.com" });
+
+    as("user_e");
+    const revokedTeam = await createTeam("Revoked pending");
+    const revoked = await invite(revokedTeam.id, { email: "user_b@example.com" });
+    expect(
+      (await call("DELETE", `/api/teams/${revokedTeam.id}/invites/${revoked.invite.id}`)).status,
+    ).toBe(200);
+
+    as("user_f");
+    const expiredTeam = await createTeam("Expired pending");
+    const expired = await invite(expiredTeam.id, { email: "user_b@example.com" });
+    await db
+      .update(schema.teamInvite)
+      .set({ expiresAt: new Date(Date.now() - 60_000) })
+      .where(eq(schema.teamInvite.id, expired.invite.id));
+
+    as("user_a");
+    const joinedTeam = await createTeam("Already pending");
+    await join("user_b", (await invite(joinedTeam.id)).code);
+    as("user_a");
+    const already = await invite(joinedTeam.id, { email: "user_b@example.com" });
+
+    as("user_b");
+    const listed = (await (await call("GET", "/api/team-invites/pending")).json()) as {
+      invites: PendingTeamInviteDto[];
+    };
+    const ids = listed.invites.map((entry) => entry.id);
+    expect(ids).toContain(mine.invite.id);
+    expect(ids).not.toContain(other.invite.id);
+    expect(ids).not.toContain(revoked.invite.id);
+    expect(ids).not.toContain(expired.invite.id);
+    expect(ids).not.toContain(already.invite.id);
+  });
+
+  it("requires a verified address and refuses invites for no one or someone else", async () => {
+    const { eq } = await import("drizzle-orm");
+
+    as("user_c");
+    const team = await createTeam("Verified pending");
+    const bound = await invite(team.id, { email: "user_b@example.com" });
+
+    as("user_e");
+    const unboundTeam = await createTeam("Unbound pending");
+    const unbound = await invite(unboundTeam.id);
+
+    as("user_f");
+    const foreignTeam = await createTeam("Foreign pending");
+    const foreign = await invite(foreignTeam.id, { email: "user_c@example.com" });
+
+    await db.update(schema.user).set({ emailVerified: false }).where(eq(schema.user.id, "user_b"));
+    as("user_b");
+    const unverified = (await (await call("GET", "/api/team-invites/pending")).json()) as {
+      invites: PendingTeamInviteDto[];
+    };
+    expect(unverified.invites).toEqual([]);
+    const refused = await call("POST", `/api/team-invites/pending/${bound.invite.id}/accept`);
+    expect(refused.status).toBe(404);
+    expect(await refused.json()).toEqual({ error: "This invite is invalid, used, or expired" });
+
+    await db.update(schema.user).set({ emailVerified: true }).where(eq(schema.user.id, "user_b"));
+
+    const unboundRefused = await call(
+      "POST",
+      `/api/team-invites/pending/${unbound.invite.id}/accept`,
+    );
+    expect(unboundRefused.status).toBe(404);
+    const foreignRefused = await call(
+      "POST",
+      `/api/team-invites/pending/${foreign.invite.id}/accept`,
+    );
+    expect(foreignRefused.status).toBe(404);
+  });
+});
+
+describe("on-call notices", () => {
+  it("tells the other people a new rotation puts on call, and not its creator", async () => {
+    const { and, eq } = await import("drizzle-orm");
+    as("user_f");
+    const team = await createTeam("Rotation notice");
+    await join("user_b", (await invite(team.id)).code);
+
+    as("user_f");
+    const response = await call("POST", `/api/teams/${team.id}/oncall`, {
+      name: "Weekend",
+      rotation: {
+        memberIds: ["user_b", "user_f"],
+        period: "daily",
+        handoffAt: "09:00",
+        timezone: "America/New_York",
+      },
+    });
+    expect(response.status).toBe(201);
+
+    const notifications = await db
+      .select()
+      .from(schema.agentNotification)
+      .where(and(eq(schema.agentNotification.title, "You're on the Weekend rotation")));
+    expect(notifications.map((row) => [row.userId, row.url])).toEqual([
+      ["user_b", "hark://oncall?setup=1"],
+    ]);
   });
 });

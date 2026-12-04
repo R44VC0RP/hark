@@ -1185,6 +1185,87 @@ test("services update sends only the provided fields", async () => {
   await assert.rejects(execute(["services", "rotate"], AGENT_ENV), /requires an ID/);
 });
 
+test("services send the on-call group, and --no-oncall goes back to the owner", async () => {
+  await withMockServer(
+    () =>
+      Response.json(
+        { service: { id: "svc_1", title: "Bot" }, webhookUrl: "https://example.test/hooks/x" },
+        { status: 201 },
+      ),
+    async (requests) => {
+      await execute(["services", "create", "--title", "Bot", "--oncall", "ocg_1"], AGENT_ENV);
+      await execute(["services", "update", "svc_1", "--oncall", "ocg_1"], AGENT_ENV);
+      await execute(["services", "update", "svc_1", "--no-oncall"], AGENT_ENV);
+      assert.deepEqual(requests, [
+        {
+          path: "/api/agent/services",
+          method: "POST",
+          body: { title: "Bot", oncallGroupId: "ocg_1" },
+        },
+        {
+          path: "/api/agent/services/svc_1",
+          method: "PATCH",
+          body: { oncallGroupId: "ocg_1" },
+        },
+        {
+          path: "/api/agent/services/svc_1",
+          method: "PATCH",
+          body: { oncallGroupId: null },
+        },
+      ]);
+    },
+  );
+  await assert.rejects(
+    execute(["services", "update", "svc_1", "--oncall", "ocg_1", "--no-oncall"], AGENT_ENV),
+    /cannot be used together/,
+  );
+});
+
+test("services received passes a bounded limit and teams services reads the team's sources", async () => {
+  await withMockServer(
+    ({ path }) => Response.json(path.includes("/received") ? { received: [] } : { services: [] }),
+    async (requests) => {
+      const received = await execute(["services", "received", "svc_1"], AGENT_ENV);
+      assert.deepEqual(received.body, { received: [] });
+      await execute(["services", "received", "svc_1", "--limit", "50"], AGENT_ENV);
+      const services = await execute(["teams", "services", "team_1"], AGENT_ENV);
+      assert.deepEqual(services.body, { services: [] });
+      assert.deepEqual(
+        requests.map(({ method, path }) => `${method} ${path}`),
+        [
+          "GET /api/agent/services/svc_1/received",
+          "GET /api/agent/services/svc_1/received?limit=50",
+          "GET /api/agent/teams/team_1/services",
+        ],
+      );
+    },
+  );
+  for (const limit of ["0", "51"]) {
+    await assert.rejects(
+      execute(["services", "received", "svc_1", "--limit", limit], AGENT_ENV),
+      /from 1 to 50/,
+    );
+  }
+});
+
+test("apps preview reads a site's name and icon before it is added", async () => {
+  await withMockServer(
+    () => Response.json({ name: "Ops", iconUrl: "https://ops.example.com/icon.png" }),
+    async (requests) => {
+      const result = await execute(["apps", "preview", "https://ops.example.com/"], AGENT_ENV);
+      assert.equal(result.exitCode, 0);
+      assert.deepEqual(result.body, { name: "Ops", iconUrl: "https://ops.example.com/icon.png" });
+      assert.deepEqual(requests, [
+        {
+          path: "/api/agent/apps/preview",
+          method: "POST",
+          body: { url: "https://ops.example.com/" },
+        },
+      ]);
+    },
+  );
+});
+
 test("inbox read-all submits the read-through token from a fresh list", async () => {
   await withMockServer(
     ({ path }) =>
@@ -1348,6 +1429,7 @@ test("team and on-call commands call the matching agent routes", async () => {
       "/api/agent/teams/team_1/invites/tinv_1",
       undefined,
     ],
+    [["teams", "services", "team_1"], "GET", "/api/agent/teams/team_1/services", undefined],
     [["oncall", "list", "--team", "team_1"], "GET", "/api/agent/teams/team_1/oncall", undefined],
     [["oncall", "get", "ocg_1"], "GET", "/api/agent/oncall/ocg_1", undefined],
     [
