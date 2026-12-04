@@ -1,8 +1,11 @@
 import type { AppDto, OncallPersonDto } from "@hark/contracts";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
-import { useModalFocus } from "./dashboard/useModalFocus";
+import { useModalFocus } from "../ui/focus";
 import { closeButton } from "./ui";
+
+// Words and clocks live in lib/format; re-exported here until every screen imports them from there.
+export { errorMessage, relativeTime, useNow } from "../lib/format";
 
 /**
  * Pieces shared by the dashboard and the team pages: list panels, empty
@@ -68,10 +71,6 @@ export function ErrorText({ children }: { children: React.ReactNode }) {
       {children}
     </p>
   );
-}
-
-export function errorMessage(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
 }
 
 /** Small pill label. `strong` is the white-on-green "current" style. */
@@ -429,16 +428,6 @@ export function Modal({
   );
 }
 
-export function relativeTime(iso: string): string {
-  const deltaMinutes = Math.floor((Date.now() - new Date(iso).getTime()) / 60_000);
-  if (deltaMinutes < 1) return "just now";
-  if (deltaMinutes < 60) return `${deltaMinutes} minute${deltaMinutes === 1 ? "" : "s"} ago`;
-  const hours = Math.floor(deltaMinutes / 60);
-  if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
-  const days = Math.floor(hours / 24);
-  return `${days} day${days === 1 ? "" : "s"} ago`;
-}
-
 /** "in 5 minutes", "in 3 hours", "in 2 days". */
 export function relativeFuture(iso: string): string {
   const minutes = Math.round((new Date(iso).getTime() - Date.now()) / 60_000);
@@ -598,16 +587,6 @@ export function durationLabel(ms: number): string {
   if (hours < 24) return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} min`;
   const days = Math.floor(hours / 24);
   return hours % 24 === 0 ? `${days} d` : `${days} d ${hours % 24} h`;
-}
-
-/** A clock that re-renders its caller, so "3 minutes ago" and the timeline's Now line stay true. */
-export function useNow(intervalMs = 30_000): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), intervalMs);
-    return () => window.clearInterval(timer);
-  }, [intervalMs]);
-  return now;
 }
 
 /** True below Tailwind's `sm` breakpoint; used where a layout needs different data, not just CSS. */

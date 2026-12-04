@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./ui/tokens.css";
 
 /* Self-hosted Google Fonts (Inter Tight is variable: one file covers 400–500). */
 /* Geist Mono cyrillic-ext */

@@ -27,7 +27,6 @@ import { ActivityItem, CopyLine, curlExample, phoneSince } from "../components/D
 import { DashboardShell } from "../components/DashboardShell";
 import { PhoneStrip } from "../components/dashboard/GetTheApp";
 import { UseAsSourceModal } from "../components/dashboard/UseAsSource";
-import { useModalFocus } from "../components/dashboard/useModalFocus";
 import { McpClientsSection } from "../components/McpClientsSection";
 import {
   closeButton,
@@ -45,6 +44,7 @@ import {
   useDashboard,
 } from "../lib/dashboard";
 import { oauthApi } from "../lib/oauth-api";
+import { useModalFocus } from "../ui/focus";
 
 function agentPrompt(webhookUrl: string, devices: DeviceDto[]): string {
   const schema = {

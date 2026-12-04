@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router";
 import { Analytics } from "./components/Analytics";
 import { DitherBackground } from "./components/DitherBackground";
@@ -33,6 +34,9 @@ import { Privacy, Terms } from "./pages/Legal";
 import { NotFound } from "./pages/NotFound";
 import { OAuthConsent } from "./pages/OAuthConsent";
 import { Unsubscribe } from "./pages/Unsubscribe";
+
+// Development only: the component gallery. The import is dropped from production builds.
+const Gallery = import.meta.env.DEV ? lazy(() => import("./dev/Gallery")) : null;
 
 export function App() {
   return (
@@ -75,6 +79,16 @@ export function App() {
           <Route path="billing" element={<Navigate replace to="/dashboard" />} />
           <Route path="*" element={<DashboardNotFound />} />
         </Route>
+        {Gallery ? (
+          <Route
+            path="/dev/ui"
+            element={
+              <Suspense fallback={null}>
+                <Gallery />
+              </Suspense>
+            }
+          />
+        ) : null}
         <Route path="/join" element={<Join />} />
         <Route path="/join/:code" element={<Join />} />
         <Route path="/cli/authorize" element={<CliAuthorize />} />

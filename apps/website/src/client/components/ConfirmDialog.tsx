@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useModalFocus } from "./dashboard/useModalFocus";
+import { useModalFocus } from "../ui/focus";
 import { dangerButtonSmall, primaryButtonSmall, secondaryButton } from "./ui";
 
 export interface ConfirmOptions {
