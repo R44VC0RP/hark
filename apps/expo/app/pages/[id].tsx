@@ -630,7 +630,10 @@ export default function PageSheet() {
               <Section
                 footer={
                   ringing.length > 0
-                    ? `Ringing ${ringing.map((ring) => ring.person.name).join(", ")} until someone acknowledges.`
+                    ? page.test
+                      ? // A test rings only its owner, and nobody else can acknowledge it.
+                        "Ringing you until you acknowledge."
+                      : `Ringing ${ringing.map((ring) => ring.person.name).join(", ")} until someone acknowledges.`
                     : undefined
                 }
                 title="Timeline"
