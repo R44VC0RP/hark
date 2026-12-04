@@ -821,3 +821,32 @@ describe("pending invites", () => {
     expect(foreignRefused.status).toBe(404);
   });
 });
+
+describe("on-call notices", () => {
+  it("tells the other people a new rotation puts on call, and not its creator", async () => {
+    const { and, eq } = await import("drizzle-orm");
+    as("user_f");
+    const team = await createTeam("Rotation notice");
+    await join("user_b", (await invite(team.id)).code);
+
+    as("user_f");
+    const response = await call("POST", `/api/teams/${team.id}/oncall`, {
+      name: "Weekend",
+      rotation: {
+        memberIds: ["user_b", "user_f"],
+        period: "daily",
+        handoffAt: "09:00",
+        timezone: "America/New_York",
+      },
+    });
+    expect(response.status).toBe(201);
+
+    const notifications = await db
+      .select()
+      .from(schema.agentNotification)
+      .where(and(eq(schema.agentNotification.title, "You're on the Weekend rotation")));
+    expect(notifications.map((row) => [row.userId, row.url])).toEqual([
+      ["user_b", "hark://oncall?setup=1"],
+    ]);
+  });
+});

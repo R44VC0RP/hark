@@ -88,6 +88,15 @@ function responseTokenFor(userId: string): string {
   return data.responseToken;
 }
 
+/** Hark's own notices stored for `userId` (rows in `agent_notification`). */
+async function noticesFor(userId: string): Promise<Array<{ title: string; url: string | null }>> {
+  const { eq } = await import("drizzle-orm");
+  return db
+    .select({ title: schema.agentNotification.title, url: schema.agentNotification.url })
+    .from(schema.agentNotification)
+    .where(eq(schema.agentNotification.userId, userId));
+}
+
 afterEach(() => {
   sent.length = 0;
   as("user_a");
@@ -191,6 +200,8 @@ async function createGroup(name: string, escalation?: unknown): Promise<OncallGr
     ...(escalation ? { escalation } : {}),
   });
   expect(response.status).toBe(201);
+  // Creating a group tells its other members; the tests below look at page pushes.
+  sent.length = 0;
   return ((await response.json()) as { group: OncallGroupDto }).group;
 }
 
@@ -304,6 +315,90 @@ describe("on-call groups", () => {
       })),
     );
     expect((await override("user_a", 30)).status).toBe(409);
+  });
+});
+
+describe("on-call notices", () => {
+  it("tells people added to a rotation, and only then", async () => {
+    as("user_a");
+    const created = await call("POST", `/api/teams/${TEAM_ID}/oncall`, {
+      name: "Rotation notice",
+      rotation: { memberIds: ["user_b"], period: "daily", handoffAt: "09:00", timezone: "UTC" },
+    });
+    expect(created.status).toBe(201);
+    const group = ((await created.json()) as { group: OncallGroupDto }).group;
+    const title = "You're on the Rotation notice rotation";
+    const rotationNotices = async (userId: string) =>
+      (await noticesFor(userId)).filter((notice) => notice.title === title);
+    expect(await rotationNotices("user_c")).toEqual([]);
+
+    const added = await call("PATCH", `/api/oncall/${group.id}`, {
+      rotation: {
+        memberIds: ["user_b", "user_c"],
+        period: "daily",
+        handoffAt: "09:00",
+        timezone: "UTC",
+      },
+    });
+    expect(added.status).toBe(200);
+    expect(await rotationNotices("user_c")).toEqual([{ title, url: "hark://oncall?setup=1" }]);
+    expect(await rotationNotices("user_a")).toEqual([]);
+
+    // A rename, a reorder and a removal leave the rotation's people as they were.
+    expect((await call("PATCH", `/api/oncall/${group.id}`, { name: "Renamed" })).status).toBe(200);
+    expect(await rotationNotices("user_c")).toHaveLength(1);
+    expect(
+      (
+        await call("PATCH", `/api/oncall/${group.id}`, {
+          rotation: {
+            memberIds: ["user_c", "user_b"],
+            period: "daily",
+            handoffAt: "09:00",
+            timezone: "UTC",
+          },
+        })
+      ).status,
+    ).toBe(200);
+    expect(await rotationNotices("user_c")).toHaveLength(1);
+    expect(
+      (
+        await call("PATCH", `/api/oncall/${group.id}`, {
+          rotation: {
+            memberIds: ["user_b"],
+            period: "daily",
+            handoffAt: "09:00",
+            timezone: "UTC",
+          },
+        })
+      ).status,
+    ).toBe(200);
+    expect(await rotationNotices("user_c")).toHaveLength(1);
+  });
+
+  it("tells someone scheduled to cover, but not when they schedule themselves", async () => {
+    as("user_a");
+    const group = await createGroup("Override notice");
+    const title = "You're covering Override notice";
+    const coveringNotices = async (userId: string) =>
+      (await noticesFor(userId)).filter((notice) => notice.title === title);
+
+    const scheduled = await call("POST", `/api/oncall/${group.id}/overrides`, {
+      userId: "user_c",
+      startsAt: new Date(Date.now() + 60_000).toISOString(),
+      endsAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    expect(scheduled.status).toBe(201);
+    expect(await coveringNotices("user_c")).toEqual([{ title, url: "hark://oncall" }]);
+    expect(await coveringNotices("user_a")).toEqual([]);
+
+    as("user_c");
+    const mine = await call("POST", `/api/oncall/${group.id}/overrides`, {
+      userId: "user_c",
+      startsAt: new Date(Date.now() + 2 * 3_600_000).toISOString(),
+      endsAt: new Date(Date.now() + 3 * 3_600_000).toISOString(),
+    });
+    expect(mine.status).toBe(201);
+    expect(await coveringNotices("user_c")).toHaveLength(1);
   });
 });
 
@@ -737,6 +832,8 @@ describe("test pages", () => {
     expect(made.status).toBe(201);
     const group = ((await made.json()) as { group: OncallGroupDto }).group;
     expect(group.current?.person.userId).toBe("user_b");
+    // Creating the group told Ben he is on its rotation; only the test page matters here.
+    sent.length = 0;
 
     const created = await call("POST", "/api/oncall/test-page", { groupId: group.id });
     expect(created.status).toBe(201);

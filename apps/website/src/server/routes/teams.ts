@@ -51,6 +51,7 @@ import {
   removeMember,
   revokeInvitesBy,
   sendNotice,
+  sendOncallNotice,
   toInviteDto,
   toTeamDto,
 } from "../lib/teams";
@@ -603,6 +604,13 @@ async function createGroup(actor: Actor, teamId: string, input: unknown): Promis
     })
     .returning();
   if (!group) return failure(500, "Could not create group");
+  await sendOncallNotice({
+    actor: { id: actor.id, name: actor.name },
+    teamId,
+    groupName: group.name,
+    userIds: group.memberIds,
+    kind: "rotation",
+  });
   return result({ group: await toGroupDto(group) }, 201);
 }
 
