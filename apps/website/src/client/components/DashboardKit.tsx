@@ -1,6 +1,7 @@
 import type { AppDto, OncallPersonDto } from "@hark/contracts";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
+import { useModalFocus } from "./dashboard/useModalFocus";
 import { closeButton } from "./ui";
 
 /**
@@ -327,6 +328,7 @@ export function Modal({
   const titleId = useId();
   const [closing, setClosing] = useState(false);
   const panelRef = useRef<HTMLElement>(null);
+  useModalFocus(panelRef);
 
   const close = useCallback(() => {
     if (closing || busy) return;
@@ -384,11 +386,13 @@ export function Modal({
 
   return (
     <div className={`hark-modal-backdrop ${closing ? "is-closing" : ""}`}>
+      {/* Clicking outside closes; the keyboard has the × button and Escape. */}
       <button
-        aria-label={`Close ${title}`}
+        aria-hidden="true"
         className="hark-modal-dismiss"
         disabled={busy}
         onClick={close}
+        tabIndex={-1}
         type="button"
       />
       {onSubmit ? (

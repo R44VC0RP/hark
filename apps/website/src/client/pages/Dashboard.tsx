@@ -27,6 +27,7 @@ import { ActivityItem, CopyLine, curlExample, phoneSince } from "../components/D
 import { DashboardShell } from "../components/DashboardShell";
 import { PhoneStrip } from "../components/dashboard/GetTheApp";
 import { UseAsSourceModal } from "../components/dashboard/UseAsSource";
+import { useModalFocus } from "../components/dashboard/useModalFocus";
 import { McpClientsSection } from "../components/McpClientsSection";
 import {
   closeButton,
@@ -739,6 +740,8 @@ function ServiceModal({
   const [error, setError] = useState<string | null>(null);
   const [closing, setClosing] = useState(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLFormElement>(null);
+  useModalFocus(panelRef);
 
   const close = useCallback(
     (afterClose: () => void = onCancel) => {
@@ -796,11 +799,13 @@ function ServiceModal({
 
   return (
     <div className={`hark-modal-backdrop ${closing ? "is-closing" : ""}`}>
+      {/* Clicking outside closes; the keyboard has the × button and Escape. */}
       <button
-        aria-label={`Close ${service ? "edit" : "new"} webhook dialog`}
+        aria-hidden="true"
         className="hark-modal-dismiss"
         disabled={busy}
         onClick={() => close()}
+        tabIndex={-1}
         type="button"
       />
       <form
@@ -808,7 +813,9 @@ function ServiceModal({
         aria-modal="true"
         className="hark-modal-panel hark-glass hark-glass-strong"
         onSubmit={submit}
+        ref={panelRef}
         role="dialog"
+        tabIndex={-1}
       >
         <div className="mb-6 flex items-start justify-between gap-6">
           <div>

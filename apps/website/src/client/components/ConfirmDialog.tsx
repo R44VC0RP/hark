@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useModalFocus } from "./dashboard/useModalFocus";
 import { dangerButtonSmall, primaryButtonSmall, secondaryButton } from "./ui";
 
 export interface ConfirmOptions {
@@ -61,6 +62,9 @@ function ConfirmDialog({
 }) {
   const [closing, setClosing] = useState(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  // Tab stays inside the dialog, and focus returns to the button that asked.
+  useModalFocus(panelRef);
 
   const close = useCallback(
     (value: boolean) => {
@@ -90,10 +94,12 @@ function ConfirmDialog({
 
   return (
     <div className={`hark-modal-backdrop ${closing ? "is-closing" : ""}`}>
+      {/* Clicking outside cancels; the keyboard has the Cancel button and Escape. */}
       <button
-        aria-label="Cancel"
+        aria-hidden="true"
         className="hark-modal-dismiss"
         onClick={() => close(false)}
+        tabIndex={-1}
         type="button"
       />
       <div
@@ -101,7 +107,9 @@ function ConfirmDialog({
         aria-labelledby="confirm-dialog-title"
         aria-modal="true"
         className="hark-modal-panel hark-glass hark-glass-strong"
+        ref={panelRef}
         role="alertdialog"
+        tabIndex={-1}
       >
         <h2 id="confirm-dialog-title" className="text-xl font-medium text-white">
           {options.title}

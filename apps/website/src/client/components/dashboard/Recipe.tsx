@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PageHeader } from "../DashboardKit";
 import { CheckIcon } from "./icons";
 
@@ -40,70 +40,91 @@ export function RecipeSteps({
   }, [chosen, steps]);
   const open = chosen ?? firstOpen;
   const Heading = headingLevel === 2 ? "h2" : "h3";
-  const baseId = useId();
+  const list = useRef<HTMLOListElement>(null);
+  const headingOf = (key: string | null) =>
+    key ? list.current?.querySelector<HTMLElement>(`[data-step="${CSS.escape(key)}"]`) : null;
+
+  // When a step ticks, its controls go away and the keyboard is left on nothing. If that is
+  // where focus was, carry it to the step that opened; focus anywhere else is left alone.
+  const previousOpen = useRef(open);
+  useEffect(() => {
+    if (previousOpen.current === open) return;
+    previousOpen.current = open;
+    const active = document.activeElement;
+    if (active === null || active === document.body) headingOf(open)?.focus();
+  });
+
+  const done = steps.filter((step) => step.done).length;
+  const next = steps.find((step) => step.key === open && !step.done);
 
   return (
-    <ol className="space-y-2">
-      {steps.map((step, index) => {
-        const isOpen = step.key === open && !step.done;
-        const panelId = `${baseId}-${step.key}`;
-        return (
-          <li
-            className={`rounded-3xl px-3.5 py-3.5 sm:px-5 sm:py-4 ${
-              isOpen ? "hark-glass" : "bg-white/[0.03] ring-1 ring-line ring-inset"
-            }`}
-            key={step.key}
-          >
-            <div className="flex gap-3.5">
-              <span
-                aria-hidden="true"
-                className={`grid size-8 shrink-0 place-items-center rounded-full text-sm font-medium tabular-nums ${
-                  step.done
-                    ? "bg-mint text-green"
-                    : isOpen
-                      ? "bg-white text-green"
-                      : "text-ink-muted ring-1 ring-line-strong ring-inset"
-                }`}
-              >
-                {step.done ? <CheckIcon /> : index + 1}
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-1">
-                  <Heading
-                    className={`text-[17px] leading-6 font-medium ${
-                      step.done ? "text-ink-muted" : "text-white"
-                    }`}
-                  >
-                    <span className="sr-only">Step {index + 1}: </span>
-                    {step.title}
-                    <span className="sr-only">{step.done ? " (done)" : ""}</span>
-                  </Heading>
-                  {!step.done && !isOpen && step.content ? (
-                    <button
-                      aria-controls={panelId}
-                      aria-expanded={false}
-                      className="text-sm text-ink-muted underline underline-offset-4 hover:text-white"
-                      onClick={() => setChosen(step.key)}
-                      type="button"
+    <>
+      <ol className="space-y-2" ref={list}>
+        {steps.map((step, index) => {
+          const isOpen = step.key === open && !step.done;
+          return (
+            <li
+              className={`rounded-3xl px-3.5 py-3.5 sm:px-5 sm:py-4 ${
+                isOpen ? "hark-glass" : "bg-white/[0.03] ring-1 ring-line ring-inset"
+              }`}
+              key={step.key}
+            >
+              <div className="flex gap-3.5">
+                <span
+                  aria-hidden="true"
+                  className={`grid size-8 shrink-0 place-items-center rounded-full text-sm font-medium tabular-nums ${
+                    step.done
+                      ? "bg-mint text-green"
+                      : isOpen
+                        ? "bg-white text-green"
+                        : "text-ink-muted ring-1 ring-line-strong ring-inset"
+                  }`}
+                >
+                  {step.done ? <CheckIcon /> : index + 1}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                    <Heading
+                      className={`rounded-sm text-[17px] leading-6 font-medium ${
+                        step.done ? "text-ink-muted" : "text-white"
+                      }`}
+                      data-step={step.key}
+                      tabIndex={-1}
                     >
-                      Do this now
-                    </button>
-                  ) : null}
-                </div>
-                <div className="text-[15px] text-pretty text-ink-muted">
-                  {step.done ? (step.result ?? null) : step.summary}
-                </div>
-                {isOpen && step.content ? (
-                  <div className="mt-4" id={panelId}>
-                    {step.content}
+                      <span className="sr-only">Step {index + 1}: </span>
+                      {step.title}
+                      <span className="sr-only">{step.done ? " (done)" : ""}</span>
+                    </Heading>
+                    {!step.done && !isOpen && step.content ? (
+                      <button
+                        className="text-sm text-ink-muted underline underline-offset-4 hover:text-white"
+                        onClick={() => {
+                          setChosen(step.key);
+                          // The button goes away once the step opens; keep the keyboard on the step.
+                          headingOf(step.key)?.focus();
+                        }}
+                        type="button"
+                      >
+                        Do this now
+                        <span className="sr-only">: {step.title}</span>
+                      </button>
+                    ) : null}
                   </div>
-                ) : null}
+                  <div className="text-[15px] text-pretty text-ink-muted">
+                    {step.done ? (step.result ?? null) : step.summary}
+                  </div>
+                  {isOpen && step.content ? <div className="mt-4">{step.content}</div> : null}
+                </div>
               </div>
-            </div>
-          </li>
-        );
-      })}
-    </ol>
+            </li>
+          );
+        })}
+      </ol>
+      {/* Said aloud as steps tick themselves off, since nothing else announces it. */}
+      <p className="sr-only" role="status">
+        {done} of {steps.length} steps done.{next ? ` Next: ${next.title}.` : ""}
+      </p>
+    </>
   );
 }
 

@@ -100,7 +100,7 @@ export function ScheduleTimeline({
             {dayCells.map((day) => (
               <div
                 className={`flex flex-col items-center text-[11px] leading-tight ${
-                  day.today ? "text-white" : "text-ink-faint"
+                  day.today ? "text-white" : "text-ink-muted"
                 }`}
                 key={day.start}
                 style={{ gridColumn: day.column }}
@@ -155,8 +155,8 @@ export function ScheduleTimeline({
                       : (tones.get(segment.person.userId) ?? "bg-white/70");
                     return (
                       <div
-                        className={`@container mx-px flex min-w-0 items-center gap-1.5 overflow-hidden rounded-md px-1 text-[12.5px] leading-none font-medium text-green ${tone} ${
-                          row.quiet ? "opacity-55" : ""
+                        className={`@container mx-px flex min-w-0 items-center gap-1.5 overflow-hidden rounded-md px-1 text-[12.5px] leading-none font-medium text-paper ${tone} ${
+                          row.quiet ? "opacity-70" : ""
                         } ${segment.override && !row.quiet ? "ring-2 ring-green/70 ring-inset" : ""}`}
                         key={segment.key}
                         style={{ gridColumn: `${start + 1} / ${end + 1}` }}
