@@ -147,9 +147,17 @@ app.use("*", async (c, next) => {
 
 // Bounds memory use for unauthenticated POST bodies; accepted payloads are far smaller.
 // MCP tool calls wrap agent payloads in JSON-RPC, so /mcp gets more headroom.
+// Monitoring tools post a whole alert group to a webhook, so /hooks gets more too.
 const defaultBodyLimit = bodyLimit({ maxSize: 64 * 1024 });
 const mcpBodyLimit = bodyLimit({ maxSize: MCP_MAX_BODY_BYTES });
-app.use("*", (c, next) => (c.req.path === MCP_PATH ? mcpBodyLimit : defaultBodyLimit)(c, next));
+const hooksBodyLimit = bodyLimit({ maxSize: 256 * 1024 });
+app.use("*", (c, next) =>
+  (c.req.path === MCP_PATH
+    ? mcpBodyLimit
+    : c.req.path.startsWith("/hooks/")
+      ? hooksBodyLimit
+      : defaultBodyLimit)(c, next),
+);
 
 if (process.env.NODE_ENV !== "test") {
   app.use("*", accessLog);
