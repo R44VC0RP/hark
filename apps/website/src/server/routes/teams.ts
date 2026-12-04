@@ -798,7 +798,9 @@ export const teamInvitesRoute = new Hono<AuthedEnv>()
       c.header("Retry-After", "60");
       return c.json({ error: "Too many requests" }, 429);
     }
-    const session = await auth.api.getSession({ headers: c.req.raw.headers }).catch(() => null);
+    const session = await auth.api
+      .getSession({ headers: c.req.raw.headers, query: { disableRefresh: true } })
+      .catch(() => null);
     const viewer = session?.user;
     const code = c.req.param("code");
     const found = await openInvite(code);
