@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { Button, CheckIcon, CodeBlock, cn } from "../../ui";
 import { PageHeader } from "../DashboardKit";
-import { CheckIcon } from "./icons";
 
 /**
  * The pieces every setup recipe is built from: a short list of numbered
@@ -59,62 +59,61 @@ export function RecipeSteps({
 
   return (
     <>
-      <ol className="space-y-2" ref={list}>
+      <ol className="rounded-card border border-edge bg-band px-4 py-1 sm:px-5" ref={list}>
         {steps.map((step, index) => {
           const isOpen = step.key === open && !step.done;
+          const isLast = index === steps.length - 1;
           return (
-            <li
-              className={`rounded-3xl px-3.5 py-3.5 sm:px-5 sm:py-4 ${
-                isOpen ? "hark-glass" : "bg-white/[0.03] ring-1 ring-line ring-inset"
-              }`}
-              key={step.key}
-            >
-              <div className="flex gap-3.5">
+            <li className="flex gap-3.5" key={step.key}>
+              <div className="flex w-7 shrink-0 flex-col items-center pt-4">
                 <span
                   aria-hidden="true"
-                  className={`grid size-8 shrink-0 place-items-center rounded-full text-sm font-medium tabular-nums ${
+                  className={cn(
+                    "grid size-7 shrink-0 place-items-center rounded-full border text-small font-medium tabular-nums t-quick",
                     step.done
-                      ? "bg-mint text-green"
+                      ? "border-ok/30 bg-ok-wash text-ok-fg"
                       : isOpen
-                        ? "bg-white text-green"
-                        : "text-ink-muted ring-1 ring-line-strong ring-inset"
-                  }`}
+                        ? "border-edge-strong bg-control text-fg"
+                        : "border-edge bg-track text-fg-muted",
+                  )}
                 >
-                  {step.done ? <CheckIcon /> : index + 1}
+                  {step.done ? <CheckIcon className="size-3.5" /> : index + 1}
                 </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-1">
-                    <Heading
-                      className={`rounded-sm text-[17px] leading-6 font-medium ${
-                        step.done ? "text-ink-muted" : "text-white"
-                      }`}
-                      data-step={step.key}
-                      tabIndex={-1}
+                {!isLast ? <span aria-hidden="true" className="mt-2 w-px flex-1 bg-edge" /> : null}
+              </div>
+              <div className={cn("min-w-0 flex-1 py-4", !isLast && "border-b border-edge")}>
+                <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                  <Heading
+                    className={cn(
+                      "min-w-0 text-body font-medium t-quick",
+                      step.done ? "text-fg-muted" : "text-fg",
+                    )}
+                    data-step={step.key}
+                    tabIndex={-1}
+                  >
+                    <span className="sr-only">Step {index + 1}: </span>
+                    {step.title}
+                    <span className="sr-only">{step.done ? " (done)" : ""}</span>
+                  </Heading>
+                  {!step.done && !isOpen && step.content ? (
+                    <Button
+                      onClick={() => {
+                        setChosen(step.key);
+                        // The button goes away once the step opens; keep the keyboard on the step.
+                        headingOf(step.key)?.focus();
+                      }}
+                      size="sm"
+                      variant="ghost"
                     >
-                      <span className="sr-only">Step {index + 1}: </span>
-                      {step.title}
-                      <span className="sr-only">{step.done ? " (done)" : ""}</span>
-                    </Heading>
-                    {!step.done && !isOpen && step.content ? (
-                      <button
-                        className="text-sm text-ink-muted underline underline-offset-4 hover:text-white"
-                        onClick={() => {
-                          setChosen(step.key);
-                          // The button goes away once the step opens; keep the keyboard on the step.
-                          headingOf(step.key)?.focus();
-                        }}
-                        type="button"
-                      >
-                        Do this now
-                        <span className="sr-only">: {step.title}</span>
-                      </button>
-                    ) : null}
-                  </div>
-                  <div className="text-[15px] text-pretty text-ink-muted">
-                    {step.done ? (step.result ?? null) : step.summary}
-                  </div>
-                  {isOpen && step.content ? <div className="mt-4">{step.content}</div> : null}
+                      Do this now
+                      <span className="sr-only">: {step.title}</span>
+                    </Button>
+                  ) : null}
                 </div>
+                <div className="mt-0.5 text-small text-pretty text-fg-muted">
+                  {step.done ? (step.result ?? null) : step.summary}
+                </div>
+                {isOpen && step.content ? <div className="fade-in mt-4">{step.content}</div> : null}
               </div>
             </li>
           );
@@ -162,18 +161,15 @@ export function RecipeDone({
   children: React.ReactNode;
 }) {
   return (
-    <section
-      className="rounded-3xl bg-mint/10 px-5 py-4 ring-1 ring-mint/35 ring-inset"
-      role="status"
-    >
-      <h2 className="flex items-center gap-2.5 text-[17px] font-medium text-white">
-        <span className="grid size-7 shrink-0 place-items-center rounded-full bg-mint text-green">
-          <CheckIcon />
+    <section className="rounded-card border border-edge bg-band px-4 py-4 sm:px-5" role="status">
+      <h2 className="flex items-center gap-2.5 text-body font-medium text-fg">
+        <span className="grid size-7 shrink-0 place-items-center rounded-full border border-ok/30 bg-ok-wash text-ok-fg">
+          <CheckIcon className="size-3.5" />
         </span>
-        {title}
+        <span className="min-w-0 text-pretty">{title}</span>
       </h2>
-      {lead ? <p className="mt-2 text-[15px] text-pretty text-ink">{lead}</p> : null}
-      <div className="mt-3 flex flex-wrap items-center gap-2">{children}</div>
+      {lead ? <p className="mt-2 text-small text-pretty text-fg-muted">{lead}</p> : null}
+      <div className="mt-4 flex flex-wrap items-center gap-2">{children}</div>
     </section>
   );
 }
@@ -195,13 +191,36 @@ export function CopyButton({ value, label = "Copy" }: { value: string; label?: s
     }
   };
   return (
-    <button
-      className="inline-flex h-8 shrink-0 items-center rounded-full border border-line bg-paper/60 px-3 text-[13px] font-medium text-ink-muted transition-colors hover:bg-surface-hover hover:text-white"
-      onClick={() => void copy()}
-      type="button"
-    >
-      <span aria-live="polite">{copied ? "Copied" : label}</span>
-    </button>
+    <Button onClick={() => void copy()} variant="secondary">
+      <span className="grid">
+        <span
+          aria-hidden="true"
+          className="invisible col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5"
+        >
+          <CheckIcon className="size-3.5 shrink-0" />
+          Copied
+        </span>
+        <span
+          aria-hidden="true"
+          className="invisible col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5"
+        >
+          {label}
+        </span>
+        <span
+          aria-live="polite"
+          className="col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5"
+        >
+          {copied ? (
+            <>
+              <CheckIcon className="size-3.5 shrink-0" />
+              Copied
+            </>
+          ) : (
+            label
+          )}
+        </span>
+      </span>
+    </Button>
   );
 }
 
@@ -211,24 +230,20 @@ export function CopyButton({ value, label = "Copy" }: { value: string; label?: s
  */
 export function AskAgent({ prompt, note }: { prompt: string; note?: React.ReactNode }) {
   return (
-    <section
-      aria-labelledby="ask-agent-title"
-      className="rounded-3xl bg-white/[0.03] p-4 ring-1 ring-line ring-inset sm:p-5"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <div className="min-w-0">
-          <h2 className="text-[15px] font-medium text-white" id="ask-agent-title">
-            Or ask your agent
-          </h2>
-          <p className="text-[13px] text-ink-faint">
-            {note ?? "Paste this to an agent that has the Hark skill, the MCP server or harkctl."}
-          </p>
-        </div>
-        <CopyButton label="Copy prompt" value={prompt} />
+    <section aria-labelledby="ask-agent-title" className="border-t border-edge pt-6">
+      <div className="mb-3">
+        <h2 className="text-body font-medium text-fg" id="ask-agent-title">
+          Or ask your agent
+        </h2>
+        <p className="mt-0.5 text-small text-pretty text-fg-muted">
+          {note ?? "Paste this to an agent that has the Hark skill, the MCP server or harkctl."}
+        </p>
       </div>
-      <p className="mt-3 rounded-2xl bg-code px-4 py-3 font-mono text-[12.5px] leading-relaxed break-words whitespace-pre-wrap text-code-ink shadow-[inset_0_0_0_1px_rgb(255_255_255/0.08)]">
-        {prompt}
-      </p>
+      <CodeBlock
+        className="[&_pre]:break-words [&_pre]:whitespace-pre-wrap"
+        code={prompt}
+        label="Prompt"
+      />
     </section>
   );
 }

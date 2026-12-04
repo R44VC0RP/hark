@@ -1,8 +1,8 @@
 import type { OncallGroupDto, ServiceDto, TeamDto } from "@hark/contracts";
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
-import { ErrorText, errorMessage, Field, Modal, Select } from "../DashboardKit";
-import { primaryButtonSmall, secondaryButton } from "../ui";
+import { errorMessage } from "../../lib/format";
+import { Button, Dialog, DialogFooter, Field, FormError, Select } from "../../ui";
 
 interface Choice {
   team: TeamDto;
@@ -70,50 +70,52 @@ export function UseAsSourceModal({
   };
 
   return (
-    <Modal
+    <Dialog
       busy={busy}
       description="Its address stays the same. What arrives there pages whoever is on call, instead of notifying only you."
       onClose={onClose}
-      onSubmit={submit}
+      open
       title={`Use ${service.title} as a source`}
     >
-      {choices?.length === 0 ? (
-        <p className="text-[15px] text-ink-muted">
-          None of your teams has an on-call group yet. Start a rotation first.
-        </p>
-      ) : (
-        <Field
-          hint={
-            chosen?.group.current
-              ? `${chosen.group.current.person.name} is on call there now. To undo this later, open the source and choose "Stop paging the team".`
-              : 'To undo this later, open the source and choose "Stop paging the team".'
-          }
-          label="Pages"
-        >
-          <Select
-            data-autofocus
-            disabled={choices === null}
-            onChange={(event) => setGroupId(event.target.value)}
-            value={groupId}
+      <form onSubmit={submit}>
+        {choices?.length === 0 ? (
+          <p className="text-body text-fg-muted">
+            None of your teams has an on-call group yet. Start a rotation first.
+          </p>
+        ) : (
+          <Field
+            hint={
+              chosen?.group.current
+                ? `${chosen.group.current.person.name} is on call there now. To undo this later, open the source and choose "Stop paging the team".`
+                : 'To undo this later, open the source and choose "Stop paging the team".'
+            }
+            label="Pages"
           >
-            {choices === null ? <option value="">Loading your teams' groups…</option> : null}
-            {choices?.map(({ team, group }) => (
-              <option key={group.id} value={group.id}>
-                {team.name}: {group.name}
-              </option>
-            ))}
-          </Select>
-        </Field>
-      )}
-      <ErrorText>{error}</ErrorText>
-      <div className="mt-6 flex justify-end gap-2">
-        <button className={secondaryButton} disabled={busy} onClick={onClose} type="button">
-          Cancel
-        </button>
-        <button className={primaryButtonSmall} disabled={busy || !chosen} type="submit">
-          {busy ? "Saving…" : "Use as a source"}
-        </button>
-      </div>
-    </Modal>
+            <Select
+              className="w-full"
+              disabled={choices === null}
+              onChange={(event) => setGroupId(event.target.value)}
+              value={groupId}
+            >
+              {choices === null ? <option value="">Loading your teams' groups…</option> : null}
+              {choices?.map(({ team, group }) => (
+                <option key={group.id} value={group.id}>
+                  {team.name}: {group.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
+        <FormError className="mt-3" message={error} />
+        <DialogFooter className="mt-6">
+          <Button disabled={busy} onClick={onClose} variant="secondary">
+            Cancel
+          </Button>
+          <Button disabled={!chosen} loading={busy} type="submit" variant="primary">
+            Use as a source
+          </Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
   );
 }

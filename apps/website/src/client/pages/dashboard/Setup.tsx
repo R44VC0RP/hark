@@ -4,13 +4,12 @@ import { PhoneStrip } from "../../components/dashboard/GetTheApp";
 import {
   AgentsIcon,
   AppsIcon,
-  CheckIcon,
   NotificationsIcon,
   OncallIcon,
 } from "../../components/dashboard/icons";
 import { PendingInvites } from "../../components/dashboard/PendingInvites";
-import { primaryButtonSmall, secondaryButton } from "../../components/ui";
 import { useDashboard } from "../../lib/dashboard";
+import { Badge, buttonStyles, CheckIcon } from "../../ui";
 import {
   byWhatIsNext,
   type RecipeId,
@@ -64,37 +63,36 @@ export function RecipeCards({
       {recipes.map((recipe) => {
         const finished = recipe.done === recipe.total;
         return (
-          <li className="hark-glass flex flex-col rounded-3xl p-5" key={recipe.id}>
-            <div className="flex items-center gap-2.5">
-              <span className="grid size-9 shrink-0 place-items-center rounded-full bg-white/12 text-white">
+          <li className="flex flex-col rounded-card border border-edge bg-band p-5" key={recipe.id}>
+            <div className="flex items-center gap-3">
+              <span className="grid size-8 shrink-0 place-items-center rounded-control border border-edge-strong bg-control text-fg">
                 {ICONS[recipe.id]}
               </span>
-              <Heading className="min-w-0 flex-1 text-[17px] leading-6 font-medium text-white">
+              <Heading className="min-w-0 flex-1 text-body font-medium text-pretty text-fg">
                 {recipe.title}
               </Heading>
               {recipe.done > 0 ? (
-                <span
-                  className={`shrink-0 rounded-full px-2.5 py-0.5 text-[13px] leading-5 tabular-nums ${
-                    finished
-                      ? "bg-mint/12 text-mint ring-1 ring-mint/40 ring-inset"
-                      : "bg-white/12 text-white"
-                  }`}
-                >
-                  {finished ? "Done" : `${recipe.done} of ${recipe.total}`}
-                </span>
+                finished ? (
+                  <Badge tone="ok">Done</Badge>
+                ) : (
+                  <Badge className="tabular-nums" dot={false} tone="neutral">
+                    {recipe.done} of {recipe.total}
+                  </Badge>
+                )
               ) : null}
             </div>
-            <p className="mt-3 flex-1 text-[15px] text-pretty text-ink-muted">{recipe.summary}</p>
+            <p className="mt-3 flex-1 text-small text-pretty text-fg-muted">{recipe.summary}</p>
             {recipe.status ? (
-              <p className="mt-3 flex items-start gap-1.5 text-sm text-ink">
-                <span className="mt-0.5 text-mint">
-                  <CheckIcon />
-                </span>
-                {recipe.status}
+              <p className="mt-3 flex items-start gap-2 text-small text-fg">
+                <CheckIcon className="mt-0.5 size-3.5 shrink-0 text-ok-fg" />
+                <span className="min-w-0 text-pretty tabular-nums">{recipe.status}</span>
               </p>
             ) : null}
-            <div className="mt-4">
-              <Link className={finished ? secondaryButton : primaryButtonSmall} to={recipe.to}>
+            <div className="mt-4 pt-1">
+              <Link
+                className={buttonStyles({ variant: finished ? "secondary" : "primary" })}
+                to={recipe.to}
+              >
                 {recipe.action}
               </Link>
             </div>

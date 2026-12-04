@@ -1,6 +1,7 @@
 import type { OncallGroupDto, OncallPersonDto, TeamMemberDto } from "@hark/contracts";
 import { Fragment } from "react";
-import { durationLabel, firstName, nameList, PersonStack, relativeFuture } from "../DashboardKit";
+import { AvatarStack, Badge, Chip, cn } from "../../ui";
+import { durationLabel, firstName, nameList, relativeFuture } from "../DashboardKit";
 import { ClockIcon, RepeatIcon } from "./icons";
 import { nextPersonInRotation } from "./schedule";
 
@@ -219,47 +220,48 @@ export function EscalationLadder({
               {next ? (
                 <span
                   aria-hidden="true"
-                  className="absolute top-9 bottom-1 left-[15px] w-px bg-line-strong"
+                  className="absolute top-8 bottom-1 left-3.5 w-px -translate-x-1/2 bg-edge"
                 />
               ) : null}
-              <span
-                className={`grid size-8 shrink-0 place-items-center rounded-full text-sm font-medium tabular-nums ${
-                  active
-                    ? "bg-white text-green"
-                    : passed
-                      ? "bg-white/20 text-white"
-                      : "text-white ring-1 ring-line-strong ring-inset"
-                }`}
-              >
-                <span className="sr-only">Step </span>
-                {step.number}
-              </span>
-              <div className={`min-w-0 flex-1 ${next ? "pb-4" : ""}`}>
-                <div className="flex min-h-8 items-start justify-between gap-3">
-                  <div className="min-w-0 pt-1">
-                    <p className="leading-6 font-medium text-white">{step.title}</p>
-                    {active ? (
-                      <p className="my-1">
-                        <span className="inline-block rounded-full bg-white px-2 py-0.5 text-[12px] leading-4 font-medium text-green">
-                          This page is here
-                        </span>
-                      </p>
-                    ) : null}
+              {active ? (
+                <span className="raised-primary inline-flex size-7 shrink-0 items-center justify-center rounded-badge text-small font-medium text-primary-fg tabular-nums">
+                  <span className="sr-only">Step </span>
+                  {step.number}
+                </span>
+              ) : passed ? (
+                <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-badge border border-edge bg-band text-small font-medium text-fg-muted tabular-nums">
+                  <span className="sr-only">Step </span>
+                  {step.number}
+                </span>
+              ) : (
+                <Chip className="size-7">
+                  <span className="sr-only">Step </span>
+                  {step.number}
+                </Chip>
+              )}
+              <div className={cn("min-w-0 flex-1", next && "pb-4")}>
+                <div className="flex min-h-7 items-start justify-between gap-3">
+                  <div className="min-w-0 pt-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-body font-medium text-fg">{step.title}</p>
+                      {active ? <Badge tone="info">This page is here</Badge> : null}
+                    </div>
                     {step.detail ? (
-                      <p className="text-[13px] text-ink-faint">{step.detail}</p>
+                      <p className="mt-0.5 text-small text-fg-muted">{step.detail}</p>
                     ) : null}
                   </div>
-                  <div className="pt-1">
-                    <PersonStack people={step.people} />
+                  <div className="shrink-0 pt-0.5">
+                    <AvatarStack max={4} people={step.people} size="sm" />
                   </div>
                 </div>
                 {next?.waitMinutes ? (
                   <p
-                    className={`mt-2.5 flex items-center gap-1.5 text-[13px] ${
-                      active ? "text-white" : "text-ink-muted"
-                    }`}
+                    className={cn(
+                      "mt-2 flex items-center gap-1.5 text-small",
+                      active ? "text-fg" : "text-fg-muted",
+                    )}
                   >
-                    <ClockIcon />
+                    <ClockIcon className="text-fg-disabled" />
                     {active && nextAt
                       ? `Next step ${relativeFuture(nextAt)} unless someone acknowledges`
                       : `If nobody acknowledges within ${waitLabel(next.waitMinutes)}`}
@@ -271,10 +273,10 @@ export function EscalationLadder({
         })}
       </ol>
       {rules.length > 0 ? (
-        <ul className="mt-4 space-y-1.5 border-t border-line pt-4">
+        <ul className="mt-4 space-y-1.5 border-t border-edge pt-4">
           {rules.map((rule) => (
-            <li className="flex gap-2 text-sm leading-snug text-ink-muted" key={rule.text}>
-              <span className="mt-0.5 text-ink-faint">
+            <li className="flex gap-2 text-small leading-snug text-fg-muted" key={rule.text}>
+              <span className="mt-0.5 shrink-0 text-fg-disabled">
                 {rule.kind === "repeat" ? (
                   <RepeatIcon />
                 ) : rule.kind === "ring" ? (
@@ -308,11 +310,11 @@ export function LadderSummary({
 }) {
   const steps = ladderSteps(group, groups, members, now);
   return (
-    <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-1.5 text-[13px]">
+    <ol className="flex flex-wrap items-center gap-1.5 text-small">
       {steps.map((step) => (
         <Fragment key={step.number}>
           {step.waitMinutes !== null ? (
-            <li className="whitespace-nowrap text-ink-faint">
+            <li className="whitespace-nowrap text-fg-muted tabular-nums">
               <span aria-hidden="true">→ </span>
               <span className="sr-only">then after </span>
               {waitLabel(step.waitMinutes)}
@@ -320,10 +322,10 @@ export function LadderSummary({
             </li>
           ) : null}
           <li
-            className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full bg-white/8 pr-2.5 pl-1 text-ink"
+            className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-badge border border-edge bg-track pr-2.5 pl-1 text-fg"
             title={step.detail ? `${step.title}: ${step.detail}` : step.title}
           >
-            <span className="grid size-5 shrink-0 place-items-center rounded-full bg-white/16 text-[11px] font-medium text-white tabular-nums">
+            <span className="grid size-5 shrink-0 place-items-center rounded-inner border border-edge-strong bg-control text-micro font-medium text-fg tabular-nums">
               {step.number}
             </span>
             <span className="truncate">{step.short}</span>

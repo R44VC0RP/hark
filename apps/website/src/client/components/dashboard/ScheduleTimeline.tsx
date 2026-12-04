@@ -1,4 +1,5 @@
-import { firstName, formatDateTime, PersonAvatar } from "../DashboardKit";
+import { Avatar, cn } from "../../ui";
+import { firstName, formatDateTime } from "../DashboardKit";
 import { addLocalDays, type TimelineSegment } from "./schedule";
 
 /**
@@ -24,7 +25,7 @@ export interface TimelineRow {
   empty?: string;
 }
 
-/** Flat pastel fills with dark type, one per person; the viewer's own blocks are white. */
+/** Flat pastel fills with dark type, one per person; the viewer's own blocks use primary. */
 const TONES = [
   "bg-person-1",
   "bg-person-2",
@@ -86,30 +87,35 @@ export function ScheduleTimeline({
   return (
     <div>
       <div aria-hidden="true">
-        <div className="sm:grid sm:grid-cols-[9.5rem_minmax(0,1fr)] sm:gap-x-3">
-          <span className="hidden sm:block" />
-          <div className="relative grid pt-5 pb-2" style={columns}>
+        <div className="rounded-control border border-edge bg-band py-2 sm:grid sm:grid-cols-[9.5rem_minmax(0,1fr)] sm:items-end sm:gap-x-3">
+          <span className="hidden pl-3 text-micro font-medium text-fg-muted sm:block">
+            Schedule
+          </span>
+          <div className="relative grid pt-5 pb-0.5 sm:pr-0" style={columns}>
             {nowLeft ? (
               <span
-                className="absolute top-0 -translate-x-1/2 rounded-full bg-white px-1.5 text-[10px] leading-4 font-medium text-green"
+                className="pointer-events-none absolute top-0 -translate-x-1/2 rounded-inner bg-critical px-1.5 text-[10px] leading-4 font-medium tracking-[0.04em] text-fg uppercase"
                 style={{ left: nowLeft }}
               >
                 Now
               </span>
             ) : null}
-            {dayCells.map((day) => (
+            {dayCells.map((day, index) => (
               <div
-                className={`flex flex-col items-center text-[11px] leading-tight ${
-                  day.today ? "text-white" : "text-ink-muted"
-                }`}
+                className={cn(
+                  "flex flex-col items-center text-[11px] leading-tight",
+                  index > 0 && "border-l border-edge",
+                  day.today ? "text-fg" : "text-fg-muted",
+                )}
                 key={day.start}
                 style={{ gridColumn: day.column }}
               >
                 <span>{weekday.format(day.start)}</span>
                 <span
-                  className={`mt-0.5 grid h-5 min-w-5 place-items-center rounded-full px-1 text-[12px] tabular-nums ${
-                    day.today ? "bg-white font-medium text-green" : ""
-                  }`}
+                  className={cn(
+                    "mt-0.5 grid h-5 min-w-5 place-items-center rounded-inner px-1 text-micro tabular-nums",
+                    day.today && "bg-primary font-medium text-primary-fg",
+                  )}
                 >
                   {new Date(day.start).getDate()}
                 </span>
@@ -118,30 +124,30 @@ export function ScheduleTimeline({
           </div>
         </div>
 
-        <div className="space-y-2">
+        <div className="mt-2.5 space-y-2">
           {rows.map((row) => (
             <div
               className="sm:grid sm:grid-cols-[9.5rem_minmax(0,1fr)] sm:items-center sm:gap-x-3"
               key={row.id}
             >
-              <div className="mb-1 min-w-0 sm:mb-0">
-                <div className="truncate text-[14px] leading-5 text-white">{row.label}</div>
+              <div className="mb-1 min-w-0 sm:mb-0 sm:pl-1">
+                <div className="truncate text-table font-medium text-fg">{row.label}</div>
                 {row.hint ? (
-                  <div className="truncate text-[12px] leading-4 text-ink-faint">{row.hint}</div>
+                  <div className="truncate text-micro text-fg-muted">{row.hint}</div>
                 ) : null}
               </div>
-              <div className="relative h-9 rounded-lg bg-black/15">
+              <div className="sunk relative h-9 rounded-control bg-pit">
                 <div className="absolute inset-0 grid" style={columns}>
                   {dayCells.map((day, index) => (
                     <span
-                      className={index === 0 ? "" : "border-l border-white/8"}
+                      className={index === 0 ? "" : "border-l border-edge"}
                       key={day.start}
                       style={{ gridColumn: day.column }}
                     />
                   ))}
                 </div>
                 {row.segments.length === 0 && row.empty ? (
-                  <span className="absolute inset-0 flex items-center px-3 text-[12.5px] text-ink-faint">
+                  <span className="absolute inset-0 flex items-center px-3 text-micro text-fg-disabled">
                     {row.empty}
                   </span>
                 ) : null}
@@ -151,13 +157,16 @@ export function ScheduleTimeline({
                     const end = Math.max(start + 1, slotOf(segment.endsAt));
                     const you = segment.person.userId === viewerId;
                     const tone = you
-                      ? "bg-white"
-                      : (tones.get(segment.person.userId) ?? "bg-white/70");
+                      ? "bg-primary"
+                      : (tones.get(segment.person.userId) ?? "bg-person-1");
                     return (
                       <div
-                        className={`@container mx-px flex min-w-0 items-center gap-1.5 overflow-hidden rounded-md px-1 text-[12.5px] leading-none font-medium text-paper ${tone} ${
-                          row.quiet ? "opacity-70" : ""
-                        } ${segment.override && !row.quiet ? "ring-2 ring-green/70 ring-inset" : ""}`}
+                        className={cn(
+                          "@container mx-px flex min-w-0 items-center gap-1.5 overflow-hidden rounded-inner px-1.5 text-micro leading-none font-medium text-primary-fg t-quick",
+                          tone,
+                          row.quiet ? "opacity-65 hover:opacity-85" : "hover:opacity-90",
+                          segment.override && !row.quiet && "ring-2 ring-primary-fg/60 ring-inset",
+                        )}
                         key={segment.key}
                         style={{ gridColumn: `${start + 1} / ${end + 1}` }}
                         title={`${segment.person.name}${segment.override ? " (override)" : ""}: ${formatDateTime(
@@ -165,7 +174,12 @@ export function ScheduleTimeline({
                         )} – ${formatDateTime(new Date(segment.endsAt).toISOString())}`}
                       >
                         <span className="hidden shrink-0 @[2.25rem]:block">
-                          <PersonAvatar person={segment.person} size="xs" />
+                          <Avatar
+                            className="border-primary-fg/25"
+                            image={segment.person.image}
+                            name={segment.person.name}
+                            size="xs"
+                          />
                         </span>
                         <span className="hidden truncate @[5rem]:block">
                           {you ? "You" : firstName(segment.person.name)}
@@ -176,7 +190,7 @@ export function ScheduleTimeline({
                 </div>
                 {nowLeft ? (
                   <span
-                    className="absolute -inset-y-1 z-[2] w-0.5 -translate-x-1/2 rounded-full bg-white shadow-[0_0_0_1px_rgb(2_63_51/0.6)]"
+                    className="pointer-events-none absolute -inset-y-1 z-[2] w-0.5 -translate-x-1/2 bg-critical"
                     style={{ left: nowLeft }}
                   />
                 ) : null}
@@ -211,16 +225,16 @@ export function ScheduleTimeline({
 /** What the blocks mean, under a timeline. */
 export function TimelineLegend({ overrides }: { overrides: boolean }) {
   return (
-    <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-ink-faint">
+    <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-micro text-fg-muted">
       <span className="inline-flex items-center gap-1.5">
-        <span aria-hidden="true" className="h-3 w-5 rounded-[4px] bg-white" />
+        <span aria-hidden="true" className="h-3 w-5 rounded-inner bg-primary" />
         You
       </span>
       {overrides ? (
         <span className="inline-flex items-center gap-1.5">
           <span
             aria-hidden="true"
-            className="h-3 w-5 rounded-[4px] bg-person-1 ring-2 ring-green/70 ring-inset"
+            className="h-3 w-5 rounded-inner bg-person-1 ring-2 ring-primary-fg/60 ring-inset"
           />
           Override (someone covering)
         </span>

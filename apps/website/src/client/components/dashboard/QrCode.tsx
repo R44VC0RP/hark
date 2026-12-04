@@ -376,7 +376,7 @@ export function QrCode({
   return (
     <svg
       aria-label={label}
-      className="shrink-0 rounded-2xl"
+      className="shrink-0 rounded-control"
       height={size}
       role="img"
       shapeRendering="crispEdges"
@@ -384,7 +384,7 @@ export function QrCode({
       width={size}
     >
       <rect fill="#ffffff" height={side} width={side} />
-      <path d={qrPath(modules)} fill="#012e25" />
+      <path d={qrPath(modules)} fill="#111111" />
     </svg>
   );
 }

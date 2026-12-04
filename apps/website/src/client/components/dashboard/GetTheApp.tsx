@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { authClient } from "../../lib/auth";
 import { useDashboard, usePoll } from "../../lib/dashboard";
+import { buttonStyles, CheckIcon, cn, StatusDot } from "../../ui";
 import { APP_STORE_URL } from "../SiteChrome";
-import { primaryButtonSmall } from "../ui";
-import { CheckIcon, DevicesIcon } from "./icons";
+import { DevicesIcon } from "./icons";
 import { QrCode } from "./QrCode";
 
 /**
@@ -67,10 +67,14 @@ export function GetTheApp({ email }: { email: string | null }) {
   if (onPhone) {
     return (
       <div>
-        <a className={primaryButtonSmall} href={APP_STORE_URL} rel="noopener noreferrer">
+        <a
+          className={buttonStyles({ variant: "primary" })}
+          href={APP_STORE_URL}
+          rel="noopener noreferrer"
+        >
           Get Hark on the App Store
         </a>
-        <p className="mt-2.5 text-sm text-pretty text-ink-muted">
+        <p className="mt-2.5 text-small text-pretty text-fg-muted">
           {sameAccountSentence(email, provider)}
         </p>
       </div>
@@ -79,12 +83,12 @@ export function GetTheApp({ email }: { email: string | null }) {
   return (
     <div className="flex flex-wrap items-center gap-x-5 gap-y-4">
       <QrCode label="QR code for Hark on the App Store" size={124} value={APP_STORE_URL} />
-      <div className="min-w-0 flex-1 basis-56 text-sm text-ink-muted">
-        <p className="text-[15px] text-white">Point your iPhone's camera at the code.</p>
+      <div className="min-w-0 flex-1 basis-56 text-small text-fg-muted">
+        <p className="text-body font-medium text-fg">Point your iPhone's camera at the code.</p>
         <p className="mt-1.5 text-pretty">
           Or open{" "}
           <a
-            className="hark-link break-all"
+            className="link break-all"
             href={APP_STORE_URL}
             rel="noopener noreferrer"
             target="_blank"
@@ -123,13 +127,13 @@ export function PhoneStrip({
   if (phone) {
     if (quietWhenReady) return null;
     return (
-      <div className="flex items-center gap-3 rounded-3xl bg-white/[0.04] px-5 py-3.5 ring-1 ring-line ring-inset">
-        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-mint text-green">
-          <CheckIcon />
+      <div className="flex items-center gap-3 rounded-card border border-edge bg-band px-4 py-3 sm:px-5">
+        <span className="grid size-7 shrink-0 place-items-center rounded-full border border-ok/30 bg-ok-wash text-ok-fg">
+          <CheckIcon className="size-3.5" />
         </span>
-        <p className="min-w-0 text-[15px] text-ink">
-          <span className="font-medium text-white">{phone.deviceName ?? "Your iPhone"}</span> is
-          signed in. Everything you set up is delivered to it.
+        <p className="min-w-0 text-table text-fg-muted">
+          <span className="font-medium text-fg">{phone.deviceName ?? "Your iPhone"}</span> is signed
+          in. Everything you set up is delivered to it.
         </p>
       </div>
     );
@@ -137,24 +141,28 @@ export function PhoneStrip({
   return (
     <section
       aria-labelledby="phone-strip-title"
-      className="rounded-3xl bg-warn/[0.07] p-4 ring-1 ring-warn/35 ring-inset sm:p-5"
+      className="rounded-card border border-edge bg-band p-4 sm:p-5"
     >
       <div className="flex items-center gap-3">
-        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-white/12 text-white">
+        <span className="grid size-8 shrink-0 place-items-center rounded-control border border-edge-strong bg-control text-fg-muted">
           <DevicesIcon />
         </span>
-        <div className="min-w-0">
-          <h2 className="text-[17px] leading-6 font-medium text-white" id="phone-strip-title">
-            {title}
+        <div className="min-w-0 flex-1">
+          <h2
+            className="flex items-center gap-2 text-body font-medium text-fg"
+            id="phone-strip-title"
+          >
+            <span className="truncate">{title}</span>
+            <StatusDot tone="warning" />
           </h2>
-          <p className="text-sm text-ink-muted">
+          <p className="text-small text-fg-muted">
             {devices.length > 0
               ? "Your iPhone is signed out. Open Hark and sign in again."
               : reason}
           </p>
         </div>
       </div>
-      <div className="mt-4">
+      <div className="mt-4 border-t border-edge pt-4">
         <GetTheApp email={user.email} />
       </div>
       <Listening className="mt-4">Waiting for your iPhone to sign in…</Listening>
@@ -171,10 +179,13 @@ export function Listening({
   className?: string;
 }) {
   return (
-    <p className={`flex items-center gap-2.5 text-sm text-ink-muted ${className}`} role="status">
+    <p
+      className={cn("flex items-center gap-2.5 text-small text-fg-muted", className)}
+      role="status"
+    >
       <span aria-hidden="true" className="relative flex size-2 shrink-0">
-        <span className="absolute inset-0 animate-ping rounded-full bg-mint opacity-60 motion-reduce:animate-none" />
-        <span className="relative size-2 rounded-full bg-mint" />
+        <span className="absolute inset-0 animate-ping rounded-full bg-ok opacity-60 motion-reduce:animate-none" />
+        <span className="relative size-2 rounded-full bg-ok" />
       </span>
       {children}
     </p>

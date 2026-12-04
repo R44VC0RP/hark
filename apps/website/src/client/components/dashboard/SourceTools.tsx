@@ -1,6 +1,6 @@
-import { useId, useState } from "react";
+import { useState } from "react";
+import { CodeBlock, CopyField, Tabs } from "../../ui";
 import { InlineCode } from "../DashboardKit";
-import { CopyLine } from "../DashboardParts";
 
 /**
  * Where a source's address goes in each monitoring tool: three steps per
@@ -30,9 +30,6 @@ export const FORMAT_NAMES: Record<string, string> = {
   generic: "Plain text or other JSON",
 };
 
-const CODE =
-  "overflow-x-auto rounded-2xl bg-code p-4 font-mono text-[12.5px] leading-relaxed text-code-ink shadow-[inset_0_0_0_1px_rgb(255_255_255/0.08)]";
-
 interface StepContext {
   /** The source's address. */
   url: string;
@@ -50,11 +47,7 @@ interface SourceTool {
   note: string;
 }
 
-const Address = ({ url }: { url: string }) => (
-  <div className="mt-2">
-    <CopyLine label="source address" value={url} />
-  </div>
-);
+const Address = ({ url }: { url: string }) => <CopyField className="mt-2" value={url} />;
 
 export const SOURCE_TOOLS: SourceTool[] = [
   {
@@ -86,9 +79,11 @@ export const SOURCE_TOOLS: SourceTool[] = [
     steps: ({ url }) => [
       <>
         Add a receiver to <InlineCode>alertmanager.yml</InlineCode>:
-        <pre className={`${CODE} mt-2`}>
-          <code>{`receivers:\n  - name: hark\n    webhook_configs:\n      - url: ${url}`}</code>
-        </pre>
+        <CodeBlock
+          className="mt-2"
+          code={`receivers:\n  - name: hark\n    webhook_configs:\n      - url: ${url}`}
+          label="alertmanager.yml"
+        />
       </>,
       <>
         Send alerts to it: set <InlineCode>receiver: hark</InlineCode> on your route, or on a child
@@ -113,14 +108,13 @@ export const SOURCE_TOOLS: SourceTool[] = [
         link back to the monitor, its priority, and a key that keeps one page per monitor from
         trigger to recovery:
         {datadogPayload ? (
-          <div className="mt-2">
-            <pre className={`${CODE} max-h-56`}>
-              <code>{datadogPayload}</code>
-            </pre>
-            <CopyPayload value={datadogPayload} />
-          </div>
+          <CodeBlock
+            className="mt-2 [&_pre]:max-h-56"
+            code={datadogPayload}
+            label="Datadog payload"
+          />
         ) : (
-          <span className="mt-1 block text-ink-faint">Loading the payload…</span>
+          <span className="mt-1 block text-small text-fg-muted">Loading the payload…</span>
         )}
       </>,
       <>
@@ -199,9 +193,11 @@ export const SOURCE_TOOLS: SourceTool[] = [
       </>,
       <>
         For full control, send Hark's own JSON:
-        <pre className={`${CODE} mt-2`}>
-          <code>{`curl -X POST ${url} \\\n  -H 'Content-Type: application/json' \\\n  -d '{ "title": "Disk almost full", "body": "db-1 is at 92%", "dedupKey": "db-1-disk" }'`}</code>
-        </pre>
+        <CodeBlock
+          className="mt-2"
+          code={`curl -X POST ${url} \\\n  -H 'Content-Type: application/json' \\\n  -d '{ "title": "Disk almost full", "body": "db-1 is at 92%", "dedupKey": "db-1-disk" }'`}
+          label="cURL"
+        />
       </>,
       <>
         When the problem is over, send <InlineCode>{'"action": "resolve"'}</InlineCode> with the
@@ -212,29 +208,6 @@ export const SOURCE_TOOLS: SourceTool[] = [
     note: "Hark reads what it can from other payloads and tells you what it recognised.",
   },
 ];
-
-function CopyPayload({ value }: { value: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      className="mt-2 inline-flex h-8 items-center rounded-full border border-line px-3 text-[13px] font-medium text-ink-muted transition-colors hover:bg-surface-hover hover:text-white"
-      onClick={() => {
-        void navigator.clipboard.writeText(value).then(
-          () => {
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1600);
-          },
-          () => {
-            // Clipboard access can be unavailable outside a secure context; the text can be selected.
-          },
-        );
-      }}
-      type="button"
-    >
-      <span aria-live="polite">{copied ? "Copied" : "Copy the payload"}</span>
-    </button>
-  );
-}
 
 /**
  * A tool picker and that tool's three steps. `tool` and `onTool` let the
@@ -253,7 +226,6 @@ export function ToolSteps({
   onTool?: (tool: SourceToolId) => void;
 }) {
   const [own, setOwn] = useState<SourceToolId>("grafana");
-  const name = useId();
   const currentId = tool ?? own;
   const offered = SOURCE_TOOLS.filter(
     (item) => item.id !== "datadog" || datadogPayload !== undefined,
@@ -268,42 +240,24 @@ export function ToolSteps({
 
   return (
     <div>
-      <fieldset>
-        <legend className="mb-2 text-sm text-ink-muted">Where are the alerts coming from?</legend>
-        <div className="flex flex-wrap gap-1.5">
-          {offered.map((item) => (
-            <label
-              className={`relative cursor-pointer rounded-full border px-3 py-1.5 text-[13px] font-medium transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-white ${
-                item.id === current.id
-                  ? "border-white bg-white text-green"
-                  : "border-line text-ink-muted hover:text-white"
-              }`}
-              key={item.id}
-            >
-              <input
-                checked={item.id === current.id}
-                className="sr-only"
-                name={name}
-                onChange={() => choose(item.id)}
-                type="radio"
-                value={item.id}
-              />
-              {item.name}
-            </label>
-          ))}
-        </div>
-      </fieldset>
+      <p className="mb-1.5 text-small text-fg-muted">Where are the alerts coming from?</p>
+      <Tabs
+        items={offered.map((item) => ({ value: item.id, label: item.name }))}
+        label="Where are the alerts coming from?"
+        onChange={choose}
+        value={current.id}
+      />
 
       <ol aria-label={`Steps for ${current.name}`} className="mt-4 space-y-3.5">
         {steps.map((step, index) => (
           <li
-            className="flex gap-3 text-[15px] text-ink [&_b]:font-medium [&_b]:text-white"
+            className="flex gap-3 text-table text-fg-muted [&_b]:font-medium [&_b]:text-fg"
             // biome-ignore lint/suspicious/noArrayIndexKey: three fixed steps per tool
             key={`${current.id}-${index}`}
           >
             <span
               aria-hidden="true"
-              className="grid size-6 shrink-0 place-items-center rounded-full bg-white/12 text-[12px] font-medium text-white tabular-nums"
+              className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-inner border border-edge-strong bg-control text-micro font-medium text-fg-muted tabular-nums"
             >
               {index + 1}
             </span>
@@ -311,9 +265,9 @@ export function ToolSteps({
           </li>
         ))}
       </ol>
-      <p className="mt-3.5 text-[13px] text-pretty text-ink-faint">
+      <p className="mt-4 text-small text-pretty text-fg-muted">
         {current.note}{" "}
-        <a className="hark-link" href={current.docs} rel="noopener noreferrer" target="_blank">
+        <a className="link" href={current.docs} rel="noopener noreferrer" target="_blank">
           {current.id === "other"
             ? "Hark's docs"
             : `${current.id === "pagerduty" ? "Alertmanager" : current.name}'s docs`}

@@ -5,17 +5,11 @@ import type {
   TeamInviteDto,
 } from "@hark/contracts";
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import {
-  Badge,
-  EmptyState,
-  ErrorText,
   formatDateTime,
   LIST_PANEL,
   nameList,
-  PageHeader,
-  PersonAvatar,
-  PersonStack,
   relativeFuture,
   relativeTime,
   SectionTitle,
@@ -23,19 +17,45 @@ import {
 } from "../../components/DashboardKit";
 import { LadderSummary } from "../../components/dashboard/EscalationLadder";
 import { PhoneStrip } from "../../components/dashboard/GetTheApp";
-import { CheckIcon } from "../../components/dashboard/icons";
 import {
   fullTime,
-  OpenPageCard,
+  PAGE_STATUS,
   PageStatusBadge,
+  pageNext,
   pageOwner,
   pageTiming,
 } from "../../components/dashboard/pages";
-import { primaryButtonSmall, textLink } from "../../components/ui";
 import { api } from "../../lib/api";
 import { useDashboard } from "../../lib/dashboard";
-import { useTeam } from "../../lib/teams";
+import { errorMessage, shortRelativeTime } from "../../lib/format";
+import { type PageAction, useTeam } from "../../lib/teams";
+import {
+  Avatar,
+  AvatarStack,
+  Badge,
+  Button,
+  buttonStyles,
+  EmptyState,
+  FormError,
+  PageHeader,
+  StatusDot,
+  Table,
+  TableCell,
+  type TableColumn,
+  TableRow,
+  TableSkeleton,
+} from "../../ui";
 import { OncallSetup, type OncallSetupData, oncallSetupState, openInvites } from "./setup/Oncall";
+
+const OPEN_COLUMNS: TableColumn[] = [
+  { key: "page", header: "Page" },
+  { key: "status", header: "Status", width: 132, wide: true },
+  { key: "who", header: "Who", width: 218, wide: true },
+  { key: "sent", header: "Sent", width: 88, wide: true, align: "end" },
+  { key: "action", header: "Action", align: "end", quiet: true },
+];
+
+const OPEN_TABLE_CLASS = "[&_col:last-child]:w-[124px] sm:[&_col:last-child]:w-[216px]";
 
 /**
  * `/dashboard/teams/:teamId`: the team's home. Answers, top to bottom: is
@@ -44,9 +64,24 @@ import { OncallSetup, type OncallSetupData, oncallSetupState, openInvites } from
  */
 export function TeamNow() {
   const team = useTeam();
+  const navigate = useNavigate();
   const now = useNow();
   const { groups, openPages, recentPages } = team;
   const resolved = (recentPages ?? []).filter((page) => page.status === "resolved").slice(0, 3);
+  const [busy, setBusy] = useState<{ id: string; action: PageAction } | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const act = async (page: OncallPageDto, action: PageAction) => {
+    setBusy({ id: page.id, action });
+    setActionError(null);
+    try {
+      await team.actOnPage(page.id, action);
+    } catch (err) {
+      setActionError(errorMessage(err, `Could not ${action} “${page.title}”`));
+    } finally {
+      setBusy(null);
+    }
+  };
 
   return (
     <div>
@@ -64,25 +99,26 @@ export function TeamNow() {
 
       <NowSetup />
 
-      <section aria-labelledby="open-pages-title" className="mt-9">
+      <section aria-labelledby="open-pages-title" className="mt-8">
         <SectionTitle
           action={
-            <Link className={`${textLink} text-sm`} to={`${team.base}/pages`}>
+            <Link className="link text-small" to={`${team.base}/pages`}>
               All pages <span aria-hidden="true">→</span>
             </Link>
           }
           id="open-pages-title"
           title="Open pages"
         />
-        {openPages === null ? <p className="py-3 text-ink-faint">Loading pages…</p> : null}
-        {openPages?.length === 0 ? (
-          <div className="flex items-center gap-3.5 rounded-3xl border border-line bg-white/[0.03] px-5 py-4">
-            <span className="grid size-9 shrink-0 place-items-center rounded-full bg-mint text-green">
-              <CheckIcon />
-            </span>
+        {openPages === null ? (
+          <Table className={OPEN_TABLE_CLASS} columns={OPEN_COLUMNS} label="Open pages" rows={2}>
+            <TableSkeleton columns={OPEN_COLUMNS} rows={2} />
+          </Table>
+        ) : openPages.length === 0 ? (
+          <div className="flex items-center gap-3 rounded-card border border-edge bg-band/40 px-4 py-3.5 sm:px-5">
+            <StatusDot className="size-2" tone="ok" />
             <div className="min-w-0">
-              <p className="font-medium text-white">All quiet</p>
-              <p className="text-sm text-ink-muted">
+              <p className="text-body font-medium text-fg">All quiet</p>
+              <p className="text-small text-fg-muted">
                 {resolved[0]
                   ? `Nothing is open. The last page was resolved ${relativeTime(
                       resolved[0].resolvedAt ?? resolved[0].createdAt,
@@ -93,45 +129,57 @@ export function TeamNow() {
               </p>
             </div>
           </div>
-        ) : null}
-        {openPages && openPages.length > 0 ? (
-          <ul className="space-y-3">
+        ) : (
+          <Table
+            className={OPEN_TABLE_CLASS}
+            columns={OPEN_COLUMNS}
+            label="Open pages"
+            rows={openPages.length}
+          >
             {openPages.map((page) => (
-              <OpenPageCard
+              <OpenPageRow
+                busyAction={busy?.id === page.id ? busy.action : null}
                 key={page.id}
-                onAct={(action) => team.actOnPage(page.id, action)}
+                onAct={(action) => void act(page, action)}
+                onOpen={() => navigate(`${team.base}/pages/${page.id}`)}
                 page={page}
                 to={`${team.base}/pages/${page.id}`}
               />
             ))}
-          </ul>
-        ) : null}
+          </Table>
+        )}
+        <FormError className="mt-3" message={actionError} />
       </section>
 
-      <section aria-labelledby="oncall-title" className="mt-9">
+      <section aria-labelledby="oncall-title" className="mt-8">
         <SectionTitle
           action={
-            <Link className={`${textLink} text-sm`} to={`${team.base}/oncall`}>
+            <Link className="link text-small" to={`${team.base}/oncall`}>
               Schedules <span aria-hidden="true">→</span>
             </Link>
           }
           id="oncall-title"
           title="Who's on call"
         />
-        {groups === null ? <p className="py-3 text-ink-faint">Loading on-call groups…</p> : null}
+        {groups === null ? (
+          <p className="py-3 text-small text-fg-muted">Loading on-call groups…</p>
+        ) : null}
         {groups?.length === 0 ? (
-          <EmptyState title="Nobody is on call yet">
-            {team.manage ? (
-              <>
-                <Link className="hark-link" to={`${team.base}/oncall?new=1`}>
-                  Set up a rotation
-                </Link>{" "}
-                to decide who gets paged and what happens when they don't answer.
-              </>
-            ) : (
-              "A team admin sets up the rotation that decides who gets paged."
-            )}
-          </EmptyState>
+          <EmptyState
+            description={
+              team.manage ? (
+                <>
+                  <Link className="link" to={`${team.base}/oncall?new=1`}>
+                    Set up a rotation
+                  </Link>{" "}
+                  to decide who gets paged and what happens when they don't answer.
+                </>
+              ) : (
+                "A team admin sets up the rotation that decides who gets paged."
+              )
+            }
+            title="Nobody is on call yet"
+          />
         ) : null}
         {groups && groups.length > 0 ? (
           <ul className={LIST_PANEL}>
@@ -143,9 +191,9 @@ export function TeamNow() {
       </section>
 
       {resolved.length > 0 ? (
-        <section aria-labelledby="resolved-title" className="mt-9">
+        <section aria-labelledby="resolved-title" className="mt-8">
           <SectionTitle id="resolved-title" title="Recently resolved" />
-          <ul className={LIST_PANEL}>
+          <ul className="divide-y divide-edge overflow-hidden rounded-card border border-edge bg-band/40">
             {resolved.map((page) => (
               <ResolvedRow
                 key={page.id}
@@ -158,8 +206,114 @@ export function TeamNow() {
         </section>
       ) : null}
 
-      <ErrorText>{team.error}</ErrorText>
+      <FormError className="mt-4" message={team.error} />
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Open page row inside Now's table
+// ---------------------------------------------------------------------------
+
+function OpenPageRow({
+  page,
+  to,
+  busyAction,
+  onOpen,
+  onAct,
+}: {
+  page: OncallPageDto;
+  to: string;
+  busyAction: PageAction | null;
+  onOpen: () => void;
+  onAct: (action: PageAction) => void;
+}) {
+  const state = PAGE_STATUS[page.status];
+  const triggered = page.status === "triggered";
+  const next = pageNext(page);
+  const people: OncallPersonDto[] =
+    page.status === "acknowledged"
+      ? page.acknowledgedBy
+        ? [page.acknowledgedBy]
+        : []
+      : page.notified;
+
+  return (
+    <TableRow onOpen={onOpen}>
+      <TableCell>
+        <div className="flex min-w-0 items-center gap-2">
+          <Link className="min-w-0 truncate font-medium text-fg" to={to}>
+            {page.title}
+          </Link>
+          {page.urgency === "low" ? (
+            <Badge className="hidden sm:inline-flex" dot={false}>
+              Low
+            </Badge>
+          ) : null}
+          {page.repeatCount > 0 ? (
+            <span
+              className="shrink-0 text-small text-fg-muted tabular-nums"
+              title={`Sent ${page.repeatCount + 1} times and merged into this page`}
+            >
+              ×{page.repeatCount + 1}
+            </span>
+          ) : null}
+        </div>
+        <p className="flex min-w-0 items-center gap-1.5 text-small text-fg-muted">
+          <span className="flex shrink-0 items-center gap-1.5 lg:hidden">
+            <StatusDot tone={state.tone} />
+            {state.label} ·
+          </span>
+          <span className="truncate">
+            {page.groupName} · from {page.source}
+            {next ? ` · ${next}` : ""}
+          </span>
+        </p>
+      </TableCell>
+      <TableCell wide>
+        <Badge tone={state.tone}>{state.label}</Badge>
+      </TableCell>
+      <TableCell className="text-fg-muted" wide>
+        <span className="flex min-w-0 items-center gap-2">
+          <AvatarStack max={2} people={people} size="xs" />
+          <span className="truncate">{pageOwner(page)}</span>
+        </span>
+      </TableCell>
+      <TableCell align="end" className="text-fg-muted" wide>
+        <time
+          className="whitespace-nowrap tabular-nums"
+          dateTime={page.createdAt}
+          title={fullTime(page.createdAt)}
+        >
+          {shortRelativeTime(page.createdAt)}
+        </time>
+      </TableCell>
+      <TableCell align="end">
+        <div className="inline-flex items-center justify-end gap-1.5">
+          {triggered ? (
+            <Button
+              disabled={busyAction !== null}
+              loading={busyAction === "acknowledge"}
+              onClick={() => onAct("acknowledge")}
+              size="sm"
+              variant="primary"
+            >
+              Acknowledge
+            </Button>
+          ) : null}
+          <Button
+            className={triggered ? "hidden sm:inline-flex" : undefined}
+            disabled={busyAction !== null}
+            loading={busyAction === "resolve"}
+            onClick={() => onAct("resolve")}
+            size="sm"
+            variant="secondary"
+          >
+            Resolve
+          </Button>
+        </div>
+      </TableCell>
+    </TableRow>
   );
 }
 
@@ -191,20 +345,25 @@ function Summary({ now }: { now: number }) {
     group.rotation.members.some((person) => person.userId === viewer.id),
   );
 
-  const cell = "min-w-0 px-5 py-4 sm:py-5";
-  const label = "text-[13px] text-ink-faint";
-  const value = "mt-1 text-[22px] leading-7 font-medium tracking-[-0.01em] text-white";
-  const note = "mt-0.5 text-sm text-ink-muted";
+  const cell = "min-w-0 px-4 py-3.5 sm:px-5 sm:py-4";
+  const label = "text-small text-fg-muted";
+  const value = "mt-1 text-title font-medium tracking-[-0.01em] text-fg";
+  const note = "mt-0.5 truncate text-small text-fg-muted";
 
   return (
     <section
       aria-label="Right now"
-      className="hark-glass grid divide-y divide-line rounded-3xl sm:grid-cols-3 sm:divide-x sm:divide-y-0"
+      className="grid divide-y divide-edge rounded-card border border-edge bg-band sm:grid-cols-3 sm:divide-x sm:divide-y-0"
     >
       <div className={cell}>
         <p className={label}>Open pages</p>
         <p className={`${value} tabular-nums`}>{openPages === null ? "…" : open}</p>
-        <p className={`mt-0.5 text-sm ${triggered > 0 ? "text-danger" : "text-ink-muted"}`}>
+        <p
+          className={`mt-0.5 flex items-center gap-1.5 text-small ${
+            triggered > 0 ? "text-critical-fg" : "text-fg-muted"
+          }`}
+        >
+          {triggered > 0 ? <StatusDot tone="critical" /> : null}
           {openPages === null
             ? "Loading…"
             : triggered > 0
@@ -228,9 +387,9 @@ function Summary({ now }: { now: number }) {
           </>
         ) : (
           <>
-            <p className={`${value} flex flex-wrap items-center gap-x-2`}>
-              <PersonStack people={onCallNow} />
-              <span className="min-w-0">
+            <p className={`${value} flex min-w-0 items-center gap-2`}>
+              <AvatarStack max={3} people={onCallNow} size="sm" />
+              <span className="min-w-0 truncate">
                 {nameList(
                   onCallNow.map((person) =>
                     person.userId === viewer.id
@@ -255,10 +414,10 @@ function Summary({ now }: { now: number }) {
         ) : myGroups.length > 0 ? (
           <>
             <p className={`${value} flex items-center gap-2`}>
-              <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full bg-mint" />
+              <StatusDot className="size-2" tone="ok" />
               On call
             </p>
-            <p className={note}>
+            <p className={`${note} tabular-nums`}>
               {nameList(
                 myGroups.map((group) => group.name),
                 2,
@@ -269,7 +428,7 @@ function Summary({ now }: { now: number }) {
         ) : (
           <>
             <p className={value}>Not on call</p>
-            <p className={note}>
+            <p className={`${note} tabular-nums`}>
               {myNext
                 ? `Next: ${myNext.groupName}, ${formatDateTime(myNext.startsAt)}`
                 : inRotation
@@ -290,10 +449,12 @@ function Readiness() {
   const settings = oncall?.settings;
   if (!settings) return null;
   if (settings.devices.length === 0) {
-    return <p className="mt-2 text-[13px] text-warn">No iPhone signed in: you can't be paged.</p>;
+    return (
+      <p className="mt-1.5 text-micro text-warning">No iPhone signed in: you can't be paged.</p>
+    );
   }
   return (
-    <p className="mt-2 text-[13px] text-ink-faint">
+    <p className="mt-1.5 truncate text-micro text-fg-muted">
       {settings.devices[0]?.deviceName ?? "iPhone"} ready ·{" "}
       {settings.criticalAlerts === "authorized"
         ? "rings through silent mode"
@@ -315,36 +476,36 @@ function GroupRow({ group, now }: { group: OncallGroupDto; now: number }) {
     <li className="py-4">
       <div className="grid gap-x-5 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">
         <div className="min-w-0 sm:col-span-2 xl:col-span-1">
-          <p className="flex items-center gap-2">
+          <p className="flex min-w-0 items-center gap-2">
             <Link
-              className="truncate font-medium text-white hover:underline hover:underline-offset-4"
+              className="truncate text-table font-medium text-fg t-quick hover:underline hover:underline-offset-4"
               to={to}
             >
               {group.name}
             </Link>
             {group.openPageCount > 0 ? (
-              <Badge tone="danger">{group.openPageCount} open</Badge>
+              <Badge tone="critical">{group.openPageCount} open</Badge>
             ) : null}
           </p>
-          <p className="mt-0.5 text-[13px] text-ink-faint">
+          <p className="mt-0.5 text-small text-fg-muted tabular-nums">
             {group.rotation.period === "daily" ? "Daily" : "Weekly"} rotation ·{" "}
             {group.rotation.members.length}{" "}
             {group.rotation.members.length === 1 ? "person" : "people"}
           </p>
         </div>
         <ShiftCell
-          label="Now"
-          person={current?.person ?? null}
           empty="Nobody"
+          label="Now"
           override={current?.override ?? false}
+          person={current?.person ?? null}
           viewerId={team.viewer.id}
           when={current ? `until ${formatDateTime(current.endsAt)}` : "the whole group is paged"}
         />
         <ShiftCell
-          label="Next"
-          person={next?.person ?? null}
           empty="Nobody scheduled"
+          label="Next"
           override={next?.override ?? false}
+          person={next?.person ?? null}
           viewerId={team.viewer.id}
           when={next ? `${formatDateTime(next.startsAt)} · ${relativeFuture(next.startsAt)}` : ""}
         />
@@ -373,15 +534,15 @@ function ShiftCell({
 }) {
   return (
     <div className="flex min-w-0 items-center gap-2.5">
-      <span className="w-9 shrink-0 text-[13px] text-ink-faint">{label}</span>
-      {person ? <PersonAvatar person={person} /> : null}
+      <span className="w-9 shrink-0 text-small text-fg-muted">{label}</span>
+      {person ? <Avatar image={person.image} name={person.name} size="sm" /> : null}
       <div className="min-w-0">
-        <p className="flex items-center gap-1.5 text-[15px] leading-5 text-white">
+        <p className="flex min-w-0 items-center gap-1.5 text-table text-fg">
           <span className="truncate">{person ? person.name : empty}</span>
-          {person?.userId === viewerId ? <Badge tone="strong">You</Badge> : null}
-          {override ? <Badge tone="outline">Override</Badge> : null}
+          {person?.userId === viewerId ? <Badge tone="info">You</Badge> : null}
+          {override ? <Badge dot={false}>Override</Badge> : null}
         </p>
-        {when ? <p className="truncate text-[13px] text-ink-faint tabular-nums">{when}</p> : null}
+        {when ? <p className="truncate text-small text-fg-muted tabular-nums">{when}</p> : null}
       </div>
     </div>
   );
@@ -389,21 +550,24 @@ function ShiftCell({
 
 function ResolvedRow({ page, to, now }: { page: OncallPageDto; to: string; now: number }) {
   return (
-    <li className="relative flex items-center gap-x-3 py-3">
-      <span className="hidden sm:block">
+    <li className="relative flex items-center gap-x-3 px-4 py-3 t-quick hover:bg-hover sm:px-5">
+      <span className="hidden shrink-0 sm:block">
         <PageStatusBadge status={page.status} />
       </span>
       <p className="min-w-0 flex-1">
-        <Link className="font-medium text-white after:absolute after:inset-0" to={to}>
+        <Link
+          className="block truncate text-table font-medium text-fg after:absolute after:inset-0"
+          to={to}
+        >
           {page.title}
         </Link>
-        <span className="block truncate text-[13px] text-ink-faint">
+        <span className="block truncate text-small text-fg-muted tabular-nums">
           {page.groupName} · {pageOwner(page)} · {pageTiming(page, now).toLowerCase()}
           <span className="sm:hidden"> · {relativeTime(page.resolvedAt ?? page.createdAt)}</span>
         </span>
       </p>
       <time
-        className="hidden shrink-0 text-[13px] text-ink-faint tabular-nums sm:block"
+        className="hidden shrink-0 text-small text-fg-muted tabular-nums sm:block"
         dateTime={page.resolvedAt ?? page.createdAt}
         title={fullTime(page.resolvedAt ?? page.createdAt)}
       >
@@ -441,14 +605,19 @@ function SourceNudge() {
   }, [teamId]);
   if (!team.manage || count !== 0) return null;
   return (
-    <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-3xl border border-line bg-white/[0.03] px-5 py-4">
+    <div className="mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-y border-edge py-3">
       <div className="min-w-0 flex-1 basis-64">
-        <p className="font-medium text-white">Nothing pages {team.team.name} by itself yet</p>
-        <p className="text-sm text-pretty text-ink-muted">
+        <p className="text-table font-medium text-fg">
+          Nothing pages {team.team.name} by itself yet
+        </p>
+        <p className="text-small text-pretty text-fg-muted">
           Connect a source and your monitoring tool pages whoever is on call. It takes one address.
         </p>
       </div>
-      <Link className={primaryButtonSmall} to={`${team.base}/sources?new=1`}>
+      <Link
+        className={buttonStyles({ variant: "secondary", size: "sm" })}
+        to={`${team.base}/sources?new=1`}
+      >
         Connect a source
       </Link>
     </div>
@@ -498,15 +667,12 @@ function NowSetup() {
   return (
     <section aria-labelledby="team-setup-title" className="mt-7">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 className="text-[17px] leading-6 font-medium text-white" id="team-setup-title">
+        <h2 className="text-[15px] leading-5 font-medium text-fg" id="team-setup-title">
           Finish setting up on-call
         </h2>
-        <p className="text-sm text-ink-muted tabular-nums">
+        <p className="text-small text-fg-muted tabular-nums">
           {done} of 4 done ·{" "}
-          <Link
-            className="underline underline-offset-4 hover:text-white"
-            to={`/dashboard/setup/oncall?team=${encodeURIComponent(teamId)}`}
-          >
+          <Link className="link" to={`/dashboard/setup/oncall?team=${encodeURIComponent(teamId)}`}>
             or ask your agent
           </Link>
         </p>

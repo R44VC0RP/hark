@@ -1,24 +1,38 @@
 import type { AppDto } from "@hark/contracts";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import {
-  AppIcon,
-  EmptyState,
-  ErrorText,
   errorMessage,
-  Field,
-  INPUT,
-  LIST_PANEL,
-  PageHeader,
+  PageHeader as KitPageHeader,
   SectionTitle,
 } from "../../components/DashboardKit";
 import { PhoneStrip } from "../../components/dashboard/GetTheApp";
 import { LeaveOrDelete, MembersSection } from "../../components/team/Members";
 import { PagingSettings } from "../../components/team/Oncall";
-import { primaryButtonSmall } from "../../components/ui";
 import { api } from "../../lib/api";
 import { PERSONAL_WORKSPACE, useDashboard, writeWorkspace } from "../../lib/dashboard";
 import { TEAM_NAME_MAX_CHARS, useTeam } from "../../lib/teams";
+import {
+  Avatar,
+  Button,
+  Divider,
+  EmptyState,
+  Field,
+  FormError,
+  Input,
+  PageHeader,
+  Table,
+  TableCell,
+  type TableColumn,
+  TableRow,
+  TableSkeleton,
+} from "../../ui";
+
+const APP_COLUMNS: TableColumn[] = [
+  { key: "app", header: "App" },
+  { key: "origin", header: "Origin", width: 260, wide: true },
+  { key: "addedBy", header: "Added by", width: 180, wide: true },
+];
 
 /** `/dashboard/teams/:teamId/people`: members, roles and invites. `?invite=1` opens the invite dialog. */
 export function TeamPeople() {
@@ -48,12 +62,13 @@ export function TeamPeople() {
         viewerId={team.viewer.id}
       />
       {team.members.length === 1 && team.manage ? (
-        <p className="mt-4 rounded-3xl border border-line bg-white/[0.03] px-5 py-4 text-[15px] text-ink-muted">
+        <p className="mt-4 text-small text-fg-muted">
           It's only you so far. Invite the people who share on-call with you, so a page has someone
           else to go to when you don't answer.
         </p>
       ) : null}
-      <section aria-label="How pages reach you" className="mt-9">
+      <Divider className="my-8" />
+      <section aria-label="How pages reach you">
         <PagingSettings />
       </section>
     </div>
@@ -87,46 +102,63 @@ export function TeamApps() {
 
   return (
     <div>
-      <PageHeader
+      <KitPageHeader
         description="Web apps everyone on the team can open in Hark, each signed in as themselves."
         title="Apps"
       />
-      {apps === null ? <p className="py-4 text-ink-faint">Loading apps…</p> : null}
-      {apps?.length === 0 && !error ? (
-        <EmptyState title="No team apps yet">
-          An agent can add one straight to the team, or share one of{" "}
-          <Link className="hark-link" to="/dashboard/apps">
-            your own apps
-          </Link>{" "}
-          with it.
-        </EmptyState>
-      ) : null}
-      {apps && apps.length > 0 ? (
+      {apps === null ? (
+        <Table columns={APP_COLUMNS} label="Team apps" rows={3}>
+          <TableSkeleton columns={APP_COLUMNS} rows={3} />
+        </Table>
+      ) : apps.length === 0 && !error ? (
+        <EmptyState
+          description={
+            <>
+              An agent can add one straight to the team, or share one of{" "}
+              <Link className="link" to="/dashboard/apps">
+                your own apps
+              </Link>{" "}
+              with it.
+            </>
+          }
+          title="No team apps yet"
+        />
+      ) : apps.length > 0 ? (
         <>
-          <ul className={LIST_PANEL}>
+          <Table columns={APP_COLUMNS} label="Team apps" rows={apps.length}>
             {apps.map((app) => (
-              <li className="flex items-center gap-3 py-3.5" key={app.id}>
-                <AppIcon app={app} />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium text-white">{app.name}</p>
-                  <p className="truncate text-[13px] text-ink-faint">
-                    <span className="font-mono">{app.origin}</span>
-                    {app.addedBy ? ` · added by ${app.addedBy}` : ""}
-                  </p>
-                </div>
-              </li>
+              <TableRow key={app.id}>
+                <TableCell>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Avatar image={app.iconUrl} name={app.name} shape="square" size="sm" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium text-fg">{app.name}</p>
+                      <p className="truncate font-mono text-small text-fg-muted lg:hidden">
+                        {app.origin}
+                        {app.addedBy ? ` · added by ${app.addedBy}` : ""}
+                      </p>
+                    </div>
+                  </div>
+                </TableCell>
+                <TableCell className="font-mono text-small text-fg-muted" wide>
+                  <span className="block truncate">{app.origin}</span>
+                </TableCell>
+                <TableCell className="text-fg-muted" wide>
+                  <span className="block truncate">{app.addedBy ?? "—"}</span>
+                </TableCell>
+              </TableRow>
             ))}
-          </ul>
-          <p className="mt-3 text-sm text-ink-faint">
+          </Table>
+          <p className="mt-3 text-small text-fg-muted">
             Share one of{" "}
-            <Link className="hark-link" to="/dashboard/apps">
+            <Link className="link" to="/dashboard/apps">
               your own apps
             </Link>{" "}
             to add it here. What each app learns about you is set under Personal › Apps.
           </p>
         </>
       ) : null}
-      <ErrorText>{error}</ErrorText>
+      <FormError className="mt-3" message={error} />
     </div>
   );
 }
@@ -136,6 +168,7 @@ export function TeamSettings() {
   const team = useTeam();
   const navigate = useNavigate();
   const { refreshTeams } = useDashboard();
+  const inputId = useId();
   const [name, setName] = useState(team.team.name);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -164,11 +197,11 @@ export function TeamSettings() {
       <section aria-labelledby="team-name-title">
         <SectionTitle id="team-name-title" title="Team name" />
         {team.manage ? (
-          <form className="flex flex-wrap items-end gap-3" onSubmit={rename}>
+          <form className="flex flex-wrap items-end gap-2.5" onSubmit={rename}>
             <div className="min-w-0 flex-1 basis-64">
-              <Field label="Name">
-                <input
-                  className={INPUT}
+              <Field htmlFor={inputId} label="Name">
+                <Input
+                  id={inputId}
                   maxLength={TEAM_NAME_MAX_CHARS}
                   onChange={(event) => {
                     setName(event.target.value);
@@ -179,23 +212,26 @@ export function TeamSettings() {
                 />
               </Field>
             </div>
-            <button
-              className={`${primaryButtonSmall} mb-0.5 h-11`}
-              disabled={busy || trimmed.length === 0 || trimmed === team.team.name}
+            <Button
+              disabled={trimmed.length === 0 || trimmed === team.team.name}
+              loading={busy}
               type="submit"
+              variant="primary"
             >
-              {busy ? "Saving…" : "Save"}
-            </button>
+              Save
+            </Button>
           </form>
         ) : (
-          <p className="text-ink-muted">{team.team.name}. An owner or admin can rename the team.</p>
+          <p className="text-body text-fg-muted">
+            {team.team.name}. An owner or admin can rename the team.
+          </p>
         )}
         {saved ? (
-          <p className="mt-2 text-sm text-ink-muted" role="status">
+          <p className="mt-2 text-small text-ok-fg" role="status">
             Saved.
           </p>
         ) : null}
-        <ErrorText>{error}</ErrorText>
+        <FormError className="mt-3" message={error} />
       </section>
 
       <LeaveOrDelete

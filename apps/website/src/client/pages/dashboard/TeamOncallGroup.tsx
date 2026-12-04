@@ -2,8 +2,6 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useConfirm } from "../../components/ConfirmDialog";
 import {
-  Badge,
-  ErrorText,
   errorMessage,
   InlineCode,
   PageHeader,
@@ -32,16 +30,11 @@ import {
   UpcomingShifts,
   usePageOnCall,
 } from "../../components/team/Oncall";
-import {
-  primaryButtonSmall,
-  rowButton,
-  rowDangerButton,
-  secondaryButton,
-} from "../../components/ui";
 import { api } from "../../lib/api";
 import { useTeam } from "../../lib/teams";
+import { Badge, Button, ChevronRightIcon, FormError, IconButton, StatusDot } from "../../ui";
 
-const PANEL = "hark-glass rounded-3xl p-4 sm:p-5";
+const PANEL = "rounded-card border border-edge bg-band/40 p-4 sm:p-5";
 
 /**
  * `/dashboard/teams/:teamId/oncall/:groupId`: one group. Its schedule as a
@@ -68,7 +61,7 @@ export function TeamOncallGroup() {
 
   if (team.groups === null) {
     return (
-      <p className="text-ink-faint" role="status">
+      <p className="py-3 text-small text-fg-muted" role="status">
         Loading group…
       </p>
     );
@@ -117,18 +110,13 @@ export function TeamOncallGroup() {
       <PageHeader
         actions={
           <>
-            <button
-              className={secondaryButton}
-              disabled={test.busy}
-              onClick={() => void test.send(group)}
-              type="button"
-            >
-              {test.busy ? "Sending…" : "Page whoever is on call"}
-            </button>
+            <Button loading={test.busy} onClick={() => void test.send(group)} variant="secondary">
+              Page whoever is on call
+            </Button>
             {team.manage ? (
-              <button className={primaryButtonSmall} onClick={() => setEditing(true)} type="button">
+              <Button onClick={() => setEditing(true)} variant="primary">
                 Edit
-              </button>
+              </Button>
             ) : null}
           </>
         }
@@ -137,7 +125,7 @@ export function TeamOncallGroup() {
         eyebrow={
           group.openPageCount > 0 ? (
             <Link to={`${team.base}/pages?group=${group.id}`}>
-              <Badge tone="danger">
+              <Badge tone="critical">
                 {group.openPageCount} open {group.openPageCount === 1 ? "page" : "pages"}
               </Badge>
             </Link>
@@ -147,11 +135,12 @@ export function TeamOncallGroup() {
       />
 
       {test.status ? (
-        <p className="mb-5 rounded-2xl bg-white/12 px-4 py-2.5 text-sm text-white" role="status">
-          {test.status}
+        <p className="mb-4 flex items-center gap-2 text-small text-fg" role="status">
+          <StatusDot tone="ok" />
+          <span>{test.status}</span>
         </p>
       ) : null}
-      <ErrorText>{test.error ?? error}</ErrorText>
+      <FormError className="mb-4" message={test.error ?? error} />
 
       <dl className="grid gap-3 sm:grid-cols-2">
         <ShiftCell className={PANEL} kind="now" shift={current} viewerId={team.viewer.id} />
@@ -162,39 +151,37 @@ export function TeamOncallGroup() {
         <SectionTitle
           action={
             <div className="flex items-center gap-1.5">
-              <button
-                aria-label="Earlier"
-                className={`${rowButton} px-2.5`}
+              <IconButton
                 disabled={weeks === 0}
+                icon={<ChevronRightIcon className="rotate-180" />}
+                label="Earlier"
                 onClick={() => setWeeks((value) => Math.max(0, value - 1))}
-                type="button"
-              >
-                <span aria-hidden="true">←</span>
-              </button>
-              <button
-                className={rowButton}
+                size="sm"
+                variant="secondary"
+              />
+              <Button
                 disabled={weeks === 0}
                 onClick={() => setWeeks(0)}
-                type="button"
+                size="sm"
+                variant="secondary"
               >
                 Today
-              </button>
-              <button
-                aria-label="Later"
-                className={`${rowButton} px-2.5`}
+              </Button>
+              <IconButton
                 disabled={weeks >= 26}
+                icon={<ChevronRightIcon />}
+                label="Later"
                 onClick={() => setWeeks((value) => value + 1)}
-                type="button"
-              >
-                <span aria-hidden="true">→</span>
-              </button>
+                size="sm"
+                variant="secondary"
+              />
             </div>
           }
           hint={rangeLabel(from, days)}
           id="group-schedule-title"
           title="Schedule"
         />
-        <div className="mt-6">
+        <div className="mt-4">
           <ScheduleTimeline
             days={days}
             from={from}
@@ -265,9 +252,9 @@ export function TeamOncallGroup() {
 
       <section aria-labelledby="page-group-title" className={`${PANEL} mt-5`}>
         <SectionTitle id="page-group-title" title="Page this group" />
-        <p className="text-sm text-ink-muted">
+        <p className="text-small text-fg-muted">
           Sources page this group by its ID, <InlineCode>{group.id}</InlineCode>.{" "}
-          <Link className="hark-link" to={`${team.base}/sources?group=${group.id}`}>
+          <Link className="link" to={`${team.base}/sources?group=${group.id}`}>
             See how to connect a source
           </Link>
           .
@@ -275,15 +262,10 @@ export function TeamOncallGroup() {
       </section>
 
       {team.manage ? (
-        <div className="mt-9 border-t border-line pt-6">
-          <button
-            className={`${rowDangerButton} h-9 px-4 text-sm`}
-            disabled={busy}
-            onClick={() => void remove()}
-            type="button"
-          >
+        <div className="mt-8 border-t border-edge pt-6">
+          <Button loading={busy} onClick={() => void remove()} variant="danger">
             Delete group
-          </button>
+          </Button>
         </div>
       ) : null}
 

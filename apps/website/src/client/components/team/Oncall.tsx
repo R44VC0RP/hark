@@ -20,22 +20,26 @@ import {
   ONCALL_RING_MAX_REPEATS_LIMIT,
   TEAM_NAME_MAX_CHARS,
 } from "../../lib/teams";
-import { useConfirm } from "../ConfirmDialog";
 import {
+  Avatar,
   Badge,
-  ErrorText,
-  errorMessage,
+  Button,
+  ChevronDownIcon,
+  Chip,
+  CloseIcon,
+  Dialog,
+  DialogFooter,
   Field,
-  formatDateTime,
-  INPUT,
-  Modal,
-  PersonAvatar,
-  Segmented,
+  FormError,
+  IconButton,
+  Input,
+  SegmentedControl,
   Select,
   Switch,
-} from "../DashboardKit";
+} from "../../ui";
+import { useConfirm } from "../ConfirmDialog";
+import { errorMessage, formatDateTime } from "../DashboardKit";
 import { intervalLabel } from "../dashboard/EscalationLadder";
-import { primaryButtonSmall, rowButton, rowDangerButton, secondaryButton } from "../ui";
 
 type EscalationTarget = OncallEscalationStep["target"];
 type EscalationMode = NonNullable<OncallGroupDto["escalationMode"]>;
@@ -120,22 +124,24 @@ export function usePageOnCall({
 /** The next few shifts as a list: the text version of the timeline. */
 export function UpcomingShifts({ group }: { group: OncallGroupDto }) {
   if (group.upcoming.length === 0) {
-    return <p className="text-sm text-ink-muted">No shifts scheduled.</p>;
+    return <p className="text-small text-fg-muted">No shifts scheduled.</p>;
   }
   return (
-    <ol className="divide-y divide-line">
+    <ol className="divide-y divide-edge">
       {group.upcoming.map((shift, index) => (
         <li
-          className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 py-2"
+          className="flex flex-wrap items-center gap-x-2.5 gap-y-1 py-2.5"
           key={`${shift.startsAt}-${shift.person.userId}`}
         >
-          <PersonAvatar person={shift.person} size="sm" />
-          <span className="min-w-0 flex-1 truncate text-[15px] text-white">
-            {shift.person.name}
-          </span>
-          {shift.override ? <Badge tone="outline">Override</Badge> : null}
+          <Avatar image={shift.person.image} name={shift.person.name} size="sm" />
+          <span className="min-w-0 flex-1 truncate text-table text-fg">{shift.person.name}</span>
+          {shift.override ? (
+            <Badge dot={false} tone="neutral">
+              Override
+            </Badge>
+          ) : null}
           {index === 0 && group.current ? <Badge tone="ok">Now</Badge> : null}
-          <span className="w-full pl-[34px] text-[13px] text-ink-faint tabular-nums sm:w-auto sm:pl-0 sm:text-right">
+          <span className="w-full pl-[34px] text-small text-fg-muted tabular-nums sm:w-auto sm:pl-0 sm:text-right">
             {formatDateTime(shift.startsAt)} – {formatDateTime(shift.endsAt)}
           </span>
         </li>
@@ -143,6 +149,7 @@ export function UpcomingShifts({ group }: { group: OncallGroupDto }) {
     </ol>
   );
 }
+
 /** `YYYY-MM-DDTHH:MM` in local time, for datetime-local inputs. */
 function toLocalInput(date: Date): string {
   const pad = (value: number) => String(value).padStart(2, "0");
@@ -177,6 +184,8 @@ export function Overrides({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const formId = useId();
+  const fromId = useId();
+  const toId = useId();
 
   const add = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -217,24 +226,24 @@ export function Overrides({
   return (
     <div>
       {overrides && overrides.length > 0 ? (
-        <ul className="mt-2 divide-y divide-line">
+        <ul className="mt-2 divide-y divide-edge">
           {overrides.map((override) => (
-            <li className="flex flex-wrap items-center gap-x-2.5 gap-y-1 py-2" key={override.id}>
-              <PersonAvatar person={override.person} size="sm" />
-              <span className="min-w-0 flex-1 truncate text-[15px] text-white">
+            <li className="flex flex-wrap items-center gap-x-2.5 gap-y-1 py-2.5" key={override.id}>
+              <Avatar image={override.person.image} name={override.person.name} size="sm" />
+              <span className="min-w-0 flex-1 truncate text-table text-fg">
                 {override.person.name}
               </span>
-              <span className="order-last w-full pl-[34px] text-[13px] text-ink-faint tabular-nums sm:order-none sm:w-auto sm:pl-0">
+              <span className="order-last w-full pl-[34px] text-small text-fg-muted tabular-nums sm:order-none sm:w-auto sm:pl-0">
                 {formatDateTime(override.startsAt)} – {formatDateTime(override.endsAt)}
               </span>
-              <button
-                className={rowDangerButton}
+              <Button
                 disabled={busy}
                 onClick={() => void remove(override)}
-                type="button"
+                size="sm"
+                variant="danger"
               >
                 Remove
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
@@ -246,7 +255,11 @@ export function Overrides({
         onSubmit={add}
       >
         <Field label="Who">
-          <Select onChange={(event) => setUserId(event.target.value)} value={userId}>
+          <Select
+            className="w-full"
+            onChange={(event) => setUserId(event.target.value)}
+            value={userId}
+          >
             {members.map((member) => (
               <option key={member.userId} value={member.userId}>
                 {member.name}
@@ -254,18 +267,20 @@ export function Overrides({
             ))}
           </Select>
         </Field>
-        <Field label="From">
-          <input
-            className={`${INPUT} [color-scheme:dark]`}
+        <Field htmlFor={fromId} label="From">
+          <Input
+            className="[color-scheme:dark]"
+            id={fromId}
             onChange={(event) => setStartsAt(event.target.value)}
             required
             type="datetime-local"
             value={startsAt}
           />
         </Field>
-        <Field label="To">
-          <input
-            className={`${INPUT} [color-scheme:dark]`}
+        <Field htmlFor={toId} label="To">
+          <Input
+            className="[color-scheme:dark]"
+            id={toId}
             onChange={(event) => setEndsAt(event.target.value)}
             required
             type="datetime-local"
@@ -273,12 +288,12 @@ export function Overrides({
           />
         </Field>
         <div className="sm:col-span-3">
-          <button className={secondaryButton} disabled={busy} type="submit">
-            {busy ? "Adding…" : "Add override"}
-          </button>
+          <Button loading={busy} type="submit" variant="secondary">
+            Add override
+          </Button>
         </div>
       </form>
-      <ErrorText>{error}</ErrorText>
+      <FormError className="mt-3" message={error} />
     </div>
   );
 }
@@ -351,6 +366,9 @@ export function GroupModal({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const formId = useId();
+  const nameId = useId();
+  const handoffId = useId();
   const zones = useMemo(() => timeZones(timezone), [timezone]);
   const byId = new Map(members.map((member) => [member.userId, member]));
   const available = members.filter((member) => !rotation.includes(member.userId));
@@ -402,19 +420,35 @@ export function GroupModal({
   };
 
   return (
-    <Modal
+    <Dialog
       busy={busy}
       description="Who takes turns being on call, when shifts change, and who is paged if nobody answers."
+      footer={
+        <DialogFooter>
+          <Button disabled={busy} onClick={onClose} variant="secondary">
+            Cancel
+          </Button>
+          <Button
+            disabled={name.trim().length === 0 || rotation.length === 0}
+            form={formId}
+            loading={busy}
+            type="submit"
+            variant="primary"
+          >
+            {group ? "Save changes" : "Create group"}
+          </Button>
+        </DialogFooter>
+      }
       onClose={onClose}
-      onSubmit={submit}
+      open
+      size="lg"
       title={group ? `Edit ${group.name}` : "New on-call group"}
-      wide
     >
-      <div className="space-y-6">
-        <Field label="Name">
-          <input
-            className={INPUT}
+      <form className="space-y-6" id={formId} onSubmit={submit}>
+        <Field htmlFor={nameId} label="Name">
+          <Input
             data-autofocus
+            id={nameId}
             maxLength={TEAM_NAME_MAX_CHARS}
             onChange={(event) => setName(event.target.value)}
             placeholder="Platform on-call"
@@ -424,46 +458,49 @@ export function GroupModal({
         </Field>
 
         <fieldset>
-          <legend className="mb-1.5 text-sm text-ink-muted">Rotation order</legend>
+          <legend className="mb-1.5 text-small font-medium text-fg">Rotation order</legend>
           {rotation.length === 0 ? (
-            <p className="rounded-2xl border border-dashed border-line-strong px-4 py-3 text-sm text-ink-muted">
+            <p className="rounded-control border border-dashed border-edge-strong bg-pit px-4 py-3 text-small text-fg-muted">
               Nobody in the rotation yet.
             </p>
           ) : (
-            <ol className="divide-y divide-line rounded-2xl bg-panel px-3">
+            <ol className="sunk divide-y divide-edge rounded-control bg-pit px-3">
               {rotation.map((userId, index) => {
                 const member = byId.get(userId);
                 const label = member?.name ?? "Former member";
                 return (
                   <li className="flex items-center gap-2.5 py-2" key={userId}>
-                    <span className="w-5 text-right text-[13px] text-ink-faint tabular-nums">
+                    <span className="w-5 text-right text-small text-fg-muted tabular-nums">
                       {index + 1}
                     </span>
-                    {member ? <PersonAvatar person={member} size="sm" /> : null}
-                    <span className="min-w-0 flex-1 truncate text-[15px] text-white">{label}</span>
+                    {member ? <Avatar image={member.image} name={member.name} size="sm" /> : null}
+                    <span className="min-w-0 flex-1 truncate text-table text-fg">{label}</span>
                     <div className="flex gap-1">
                       <IconButton
                         disabled={index === 0}
+                        icon={<ChevronDownIcon className="rotate-180" />}
                         label={`Move ${label} up`}
                         onClick={() => move(index, -1)}
-                      >
-                        <path d="m4 10 4-4 4 4" />
-                      </IconButton>
+                        size="sm"
+                        variant="ghost"
+                      />
                       <IconButton
                         disabled={index === rotation.length - 1}
+                        icon={<ChevronDownIcon />}
                         label={`Move ${label} down`}
                         onClick={() => move(index, 1)}
-                      >
-                        <path d="m4 6 4 4 4-4" />
-                      </IconButton>
+                        size="sm"
+                        variant="ghost"
+                      />
                       <IconButton
+                        icon={<CloseIcon />}
                         label={`Remove ${label} from the rotation`}
                         onClick={() =>
                           setRotation((current) => current.filter((id) => id !== userId))
                         }
-                      >
-                        <path d="m4.5 4.5 7 7m0-7-7 7" />
-                      </IconButton>
+                        size="sm"
+                        variant="ghost"
+                      />
                     </div>
                   </li>
                 );
@@ -474,11 +511,12 @@ export function GroupModal({
             <div className="mt-2 w-full sm:w-64">
               <Select
                 aria-label="Add a person to the rotation"
-                compact
+                className="w-full"
                 onChange={(event) => {
                   const value = event.target.value;
                   if (value) setRotation((current) => [...current, value]);
                 }}
+                size="sm"
                 value=""
               >
                 <option value="">Add a person…</option>
@@ -493,23 +531,21 @@ export function GroupModal({
         </fieldset>
 
         <div className="grid gap-4 sm:grid-cols-[auto_8.5rem_minmax(0,1fr)]">
-          <div>
-            <span className="mb-1.5 block text-sm text-ink-muted">Shift length</span>
-            <div className="flex h-[46px] items-center">
-              <Segmented
-                label="Shift length"
-                onChange={setPeriod}
-                options={[
-                  { value: "daily", label: "Daily" },
-                  { value: "weekly", label: "Weekly" },
-                ]}
-                value={period}
-              />
-            </div>
-          </div>
-          <Field label="Handoff time">
-            <input
-              className={`${INPUT} [color-scheme:dark]`}
+          <Field label="Shift length">
+            <SegmentedControl
+              label="Shift length"
+              onChange={setPeriod}
+              options={[
+                { value: "daily", label: "Daily" },
+                { value: "weekly", label: "Weekly" },
+              ]}
+              value={period}
+            />
+          </Field>
+          <Field htmlFor={handoffId} label="Handoff time">
+            <Input
+              className="[color-scheme:dark]"
+              id={handoffId}
               onChange={(event) => setHandoffAt(event.target.value)}
               pattern="[0-2][0-9]:[0-5][0-9]"
               required
@@ -518,7 +554,11 @@ export function GroupModal({
             />
           </Field>
           <Field label="Time zone">
-            <Select onChange={(event) => setTimezone(event.target.value)} value={timezone}>
+            <Select
+              className="w-full"
+              onChange={(event) => setTimezone(event.target.value)}
+              value={timezone}
+            >
               {zones.map((zone) => (
                 <option key={zone} value={zone}>
                   {zone.replaceAll("_", " ")}
@@ -543,59 +583,50 @@ export function GroupModal({
         />
 
         <fieldset>
-          <legend className="mb-1.5 text-sm text-ink-muted">Repeat alerts</legend>
-          <p className="mb-2 text-[13px] text-ink-faint">
+          <legend className="mb-1.5 text-small font-medium text-fg">Repeat alerts</legend>
+          <p className="mb-2 text-small text-fg-muted">
             Whoever is being paged gets the alert again until someone acknowledges. Repeats replace
             the alert instead of stacking. 0 alerts once.
           </p>
-          <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-panel px-3 py-2 text-[15px] text-ink">
-            <span className="text-ink-muted">Repeat every</span>
-            <input
+          <div className="sunk flex flex-wrap items-center gap-2 rounded-control bg-pit px-3 py-2 text-small text-fg-muted">
+            <span>Repeat every</span>
+            <Input
               aria-label="Seconds between repeat alerts"
-              className="hark-field h-8 w-20 rounded-full px-3 text-center text-[15px] tabular-nums"
+              className="w-20 text-center tabular-nums"
               max={ONCALL_RING_INTERVAL_MAX_SECONDS}
               min={ONCALL_RING_INTERVAL_MIN_SECONDS}
               onChange={(event) => setRingInterval(event.target.value)}
               required
+              size="sm"
               step={1}
               type="number"
               value={ringInterval}
             />
-            <span className="text-ink-muted">seconds, up to</span>
-            <input
+            <span>seconds, up to</span>
+            <Input
               aria-label="Repeat alerts per person"
-              className="hark-field h-8 w-16 rounded-full px-3 text-center text-[15px] tabular-nums"
+              className="w-16 text-center tabular-nums"
               max={ONCALL_RING_MAX_REPEATS_LIMIT}
               min={0}
               onChange={(event) => setRingRepeats(event.target.value)}
               required
+              size="sm"
               step={1}
               type="number"
               value={ringRepeats}
             />
-            <span className="text-ink-muted">times</span>
+            <span>times</span>
           </div>
-          <p className="mt-2 text-[13px] text-ink-faint">
+          <p className="mt-2 text-micro text-fg-muted">
             {ONCALL_RING_INTERVAL_MIN_SECONDS}–{ONCALL_RING_INTERVAL_MAX_SECONDS} seconds, up to{" "}
             {ONCALL_RING_MAX_REPEATS_LIMIT} repeats. Each person can turn ringing off or pick their
             own interval.
           </p>
         </fieldset>
-      </div>
-      <ErrorText>{error}</ErrorText>
-      <div className="mt-6 flex justify-end gap-2">
-        <button className={secondaryButton} disabled={busy} onClick={onClose} type="button">
-          Cancel
-        </button>
-        <button
-          className={primaryButtonSmall}
-          disabled={busy || name.trim().length === 0 || rotation.length === 0}
-          type="submit"
-        >
-          {busy ? "Saving…" : group ? "Save changes" : "Create group"}
-        </button>
-      </div>
-    </Modal>
+
+        <FormError message={error} />
+      </form>
+    </Dialog>
   );
 }
 
@@ -662,31 +693,31 @@ function EscalationEditor({
 
   return (
     <fieldset>
-      <legend className="mb-1.5 text-sm text-ink-muted">If nobody acknowledges</legend>
-      <p className="mb-2 text-[13px] text-ink-faint">
+      <legend className="mb-1.5 text-small font-medium text-fg">If nobody acknowledges</legend>
+      <p className="mb-2.5 text-small text-fg-muted">
         Each step starts when the one before it isn't acknowledged in time. The first person to
         acknowledge claims the page; everyone else's alert turns into a quiet "Claimed by" notice.
       </p>
       <ol className="space-y-2">
-        <li className="flex flex-wrap items-center gap-2 rounded-2xl bg-panel px-3 py-2 text-[15px] text-ink">
-          <span className="w-14 text-[13px] text-ink-faint tabular-nums">Step 1</span>
-          <span className="text-white">Whoever is on call</span>
-          <span className="text-[13px] text-ink-faint">(the whole group if nobody is)</span>
+        <li className="sunk flex flex-wrap items-center gap-2 rounded-control bg-pit px-3 py-2 text-table text-fg">
+          <Chip className="min-w-[3.25rem] text-micro">Step 1</Chip>
+          <span className="font-medium text-fg">Whoever is on call</span>
+          <span className="text-small text-fg-muted">(the whole group if nobody is)</span>
         </li>
         {steps.map((step, index) => {
           const level = index + 2;
           return (
             <li
-              className="rounded-2xl bg-panel px-3 py-2 text-[15px] text-ink"
+              className="sunk rounded-control bg-pit px-3 py-2 text-small text-fg"
               // biome-ignore lint/suspicious/noArrayIndexKey: steps are positional and have no identity
               key={index}
             >
               <div className="flex flex-wrap items-center gap-2">
-                <span className="w-14 text-[13px] text-ink-faint tabular-nums">Step {level}</span>
-                <span className="text-ink-muted">If not acknowledged in</span>
-                <input
+                <Chip className="min-w-[3.25rem] text-micro">Step {level}</Chip>
+                <span className="text-fg-muted">If not acknowledged in</span>
+                <Input
                   aria-label={`Minutes before step ${level}`}
-                  className="hark-field h-8 w-16 rounded-full px-3 text-center text-[15px] tabular-nums"
+                  className="w-16 text-center tabular-nums"
                   max={1440}
                   min={1}
                   onChange={(event) => {
@@ -697,15 +728,16 @@ function EscalationEditor({
                     replaceStep(index, (current) => ({ ...current, afterMinutes }));
                   }}
                   required
+                  size="sm"
                   type="number"
                   value={step.afterMinutes}
                 />
-                <span className="text-ink-muted">min, page</span>
+                <span className="text-fg-muted">min, page</span>
                 <Select
                   aria-label={`Who step ${level} pages`}
                   className="w-56"
-                  compact
                   onChange={(event) => setTarget(index, event.target.value as EscalationTarget)}
+                  size="sm"
                   value={step.target}
                 >
                   {(Object.keys(TARGET_LABELS) as EscalationTarget[]).map((target) => (
@@ -718,8 +750,8 @@ function EscalationEditor({
                   <Select
                     aria-label={`Group step ${level} pages`}
                     className="w-44"
-                    compact
                     onChange={(event) => setGroup(index, event.target.value)}
+                    size="sm"
                     value={step.groupId ?? ""}
                   >
                     <option value="">in this group</option>
@@ -735,13 +767,14 @@ function EscalationEditor({
                 ) : null}
                 <span className="flex-1" />
                 <IconButton
+                  icon={<CloseIcon />}
                   label={`Remove step ${level}`}
                   onClick={() =>
                     onSteps((current) => current.filter((_, position) => position !== index))
                   }
-                >
-                  <path d="m4.5 4.5 7 7m0-7-7 7" />
-                </IconButton>
+                  size="sm"
+                  variant="ghost"
+                />
               </div>
               {step.target === "people" ? (
                 <PeoplePicker
@@ -756,42 +789,41 @@ function EscalationEditor({
         })}
       </ol>
       {steps.length < MAX_ESCALATION_STEPS ? (
-        <button
-          className={`${rowButton} mt-2`}
+        <Button
+          className="mt-2"
           onClick={() =>
             onSteps((current) => [
               ...current,
               { afterMinutes: 10, target: current.length === 0 ? "next" : "group" },
             ])
           }
-          type="button"
+          size="sm"
+          variant="secondary"
         >
           Add a step
-        </button>
+        </Button>
       ) : (
-        <p className="mt-2 text-[13px] text-ink-faint">Up to {MAX_ESCALATION_STEPS + 1} steps.</p>
+        <p className="mt-2 text-micro text-fg-muted">Up to {MAX_ESCALATION_STEPS + 1} steps.</p>
       )}
 
       <div className="mt-4 grid gap-4 sm:grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)]">
-        <div>
-          <span className="mb-1.5 block text-sm text-ink-muted">When a new step starts</span>
-          <div className="flex h-[46px] items-center">
-            <Segmented
-              label="When a new step starts"
-              onChange={onMode}
-              options={[
-                { value: "fan_out", label: "Keep ringing" },
-                { value: "hand_off", label: "Hand over" },
-              ]}
-              value={mode}
-            />
-          </div>
-        </div>
+        <Field label="When a new step starts">
+          <SegmentedControl
+            label="When a new step starts"
+            onChange={onMode}
+            options={[
+              { value: "fan_out", label: "Keep ringing" },
+              { value: "hand_off", label: "Hand over" },
+            ]}
+            value={mode}
+          />
+        </Field>
         <Field label="After the last step">
           <Select
+            className="w-full"
             disabled={steps.length === 0}
             onChange={(event) => onLoops(Number(event.target.value))}
-            value={steps.length === 0 ? 0 : loops}
+            value={String(steps.length === 0 ? 0 : loops)}
           >
             {LOOP_LABELS.slice(0, MAX_ESCALATION_LOOPS + 1).map((label, value) => (
               <option key={label} value={value}>
@@ -802,6 +834,7 @@ function EscalationEditor({
         </Field>
         <Field label="Finally page">
           <Select
+            className="w-full"
             onChange={(event) => onFinal(event.target.value as EscalationFinal)}
             value={final}
           >
@@ -813,7 +846,7 @@ function EscalationEditor({
           </Select>
         </Field>
       </div>
-      <p className="mt-2 text-[13px] text-ink-faint">
+      <p className="mt-2 text-micro text-fg-muted">
         {mode === "fan_out"
           ? "Keep ringing: people paged at earlier steps keep ringing as new ones join."
           : "Hand over: a new step silences the steps before it."}{" "}
@@ -843,23 +876,24 @@ function PeoplePicker({
   const byId = new Map(members.map((member) => [member.userId, member]));
   const available = members.filter((member) => !userIds.includes(member.userId));
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-1.5 sm:pl-16">
+    <div className="mt-2 flex flex-wrap items-center gap-1.5 sm:pl-[3.75rem]">
       {userIds.map((userId) => {
         const member = byId.get(userId);
         const name = member?.name ?? "Former member";
         return (
           <span
-            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white/8 pr-0.5 pl-1"
+            className="raised inline-flex h-8 items-center gap-1.5 rounded-badge pr-0.5 pl-1.5"
             key={userId}
           >
-            {member ? <PersonAvatar person={member} size="sm" /> : null}
-            <span className="max-w-40 truncate text-[13px] text-white">{name}</span>
+            {member ? <Avatar image={member.image} name={member.name} size="xs" /> : null}
+            <span className="max-w-40 truncate text-small text-fg">{name}</span>
             <IconButton
+              icon={<CloseIcon />}
               label={`Remove ${name} from ${label}`}
               onClick={() => onChange(userIds.filter((id) => id !== userId))}
-            >
-              <path d="m4.5 4.5 7 7m0-7-7 7" />
-            </IconButton>
+              size="sm"
+              variant="ghost"
+            />
           </span>
         );
       })}
@@ -867,11 +901,12 @@ function PeoplePicker({
         <div className="w-full sm:w-48">
           <Select
             aria-label={`Add a person to ${label}`}
-            compact
+            className="w-full"
             onChange={(event) => {
               const value = event.target.value;
               if (value) onChange([...userIds, value]);
             }}
+            size="sm"
             value=""
           >
             <option value="">Add a person…</option>
@@ -884,7 +919,7 @@ function PeoplePicker({
         </div>
       ) : null}
       {userIds.length === 0 ? (
-        <span className="text-[13px] text-ink-faint">Choose who this step pages.</span>
+        <span className="text-small text-fg-muted">Choose who this step pages.</span>
       ) : null}
     </div>
   );
@@ -894,33 +929,38 @@ const PERSONAL_INTERVALS = [30, 60, 120, 300] as const;
 
 const CRITICAL_ALERTS: Record<
   CriticalAlertState | "unknown",
-  { label: string; tone: "ok" | "outline"; detail: string }
+  { label: string; tone: "ok" | "neutral"; dot: boolean; detail: string }
 > = {
   authorized: {
     label: "Critical Alerts on",
     tone: "ok",
+    dot: true,
     detail: "Pages ring through silent mode and Focus.",
   },
   denied: {
     label: "Critical Alerts off",
-    tone: "outline",
+    tone: "neutral",
+    dot: false,
     detail:
       "Turned off in iOS Settings. Pages are time-sensitive with the alarm sound, so keep the ringer on.",
   },
   notDetermined: {
     label: "Not set up",
-    tone: "outline",
+    tone: "neutral",
+    dot: false,
     detail: "Hark hasn't asked yet. Pages are time-sensitive with the alarm sound.",
   },
   unavailable: {
     label: "Not available",
-    tone: "outline",
+    tone: "neutral",
+    dot: false,
     detail:
       "This build doesn't have Critical Alerts yet. Pages are time-sensitive with the alarm sound.",
   },
   unknown: {
     label: "Unknown",
-    tone: "outline",
+    tone: "neutral",
+    dot: false,
     detail:
       "Update Hark on this iPhone to report it. Pages are time-sensitive with the alarm sound.",
   },
@@ -972,16 +1012,19 @@ export function PagingSettings() {
       : PERSONAL_INTERVALS;
 
   return (
-    <article aria-labelledby={headingId} className="hark-glass rounded-3xl p-4 sm:p-5">
-      <h3 className="text-[17px] font-medium text-white" id={headingId}>
+    <article
+      aria-labelledby={headingId}
+      className="rounded-card border border-edge bg-band/40 p-4 sm:p-5"
+    >
+      <h3 className="text-[16px] leading-6 font-medium text-fg" id={headingId}>
         Your paging
       </h3>
-      <p className="mt-0.5 text-[13px] text-ink-faint">
+      <p className="mt-0.5 text-small text-fg-muted">
         How pages reach you, in every on-call group.
       </p>
       {settings === null ? (
         error ? null : (
-          <p className="mt-3 text-sm text-ink-faint">Loading your paging settings…</p>
+          <p className="mt-3 text-small text-fg-muted">Loading your paging settings…</p>
         )
       ) : (
         <>
@@ -995,13 +1038,14 @@ export function PagingSettings() {
             <div className="w-full sm:w-48">
               <Select
                 aria-label="Repeat interval"
-                compact
+                className="w-full"
                 disabled={busy || !settings.ringUntilAcknowledged}
                 onChange={(event) =>
                   void update({
                     ringIntervalSeconds: event.target.value ? Number(event.target.value) : null,
                   })
                 }
+                size="sm"
                 value={interval === null ? "" : String(interval)}
               >
                 <option value="">Group default</option>
@@ -1013,30 +1057,32 @@ export function PagingSettings() {
               </Select>
             </div>
           </div>
-          <p className="mt-2 text-[13px] text-ink-faint">
+          <p className="mt-2 text-small text-fg-muted">
             {settings.ringUntilAcknowledged
               ? "Pages repeat until someone acknowledges, up to each group's limit."
               : "You get one alert per page. Escalation still moves on if nobody acknowledges."}
           </p>
 
-          <h4 className="mt-5 text-[15px] font-medium text-white">Critical Alerts</h4>
+          <h4 className="mt-5 text-body font-medium text-fg">Critical Alerts</h4>
           {settings.devices.length === 0 ? (
-            <p className="mt-2 text-sm text-ink-muted">
+            <p className="mt-2 text-small text-fg-muted">
               No iPhone yet. Install Hark and sign in to get pages.
             </p>
           ) : (
-            <ul className="mt-2 divide-y divide-line">
+            <ul className="mt-2 divide-y divide-edge">
               {settings.devices.map((device) => {
                 const state = CRITICAL_ALERTS[device.criticalAlerts ?? "unknown"];
                 return (
-                  <li className="py-2" key={device.id}>
+                  <li className="py-2.5" key={device.id}>
                     <div className="flex items-center gap-2.5">
-                      <span className="min-w-0 flex-1 truncate text-[15px] text-white">
+                      <span className="min-w-0 flex-1 truncate text-table text-fg">
                         {device.deviceName ?? "iPhone"}
                       </span>
-                      <Badge tone={state.tone}>{state.label}</Badge>
+                      <Badge dot={state.dot} tone={state.tone}>
+                        {state.label}
+                      </Badge>
                     </div>
-                    <p className="mt-0.5 text-[13px] text-ink-faint">{state.detail}</p>
+                    <p className="mt-0.5 text-small text-fg-muted">{state.detail}</p>
                   </li>
                 );
               })}
@@ -1044,43 +1090,7 @@ export function PagingSettings() {
           )}
         </>
       )}
-      <ErrorText>{error}</ErrorText>
+      <FormError className="mt-3" message={error} />
     </article>
-  );
-}
-
-function IconButton({
-  label,
-  disabled,
-  onClick,
-  children,
-}: {
-  label: string;
-  disabled?: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      aria-label={label}
-      className="grid size-8 place-items-center rounded-full text-ink-muted transition-colors hover:bg-surface-hover hover:text-white disabled:opacity-35 disabled:hover:bg-transparent"
-      disabled={disabled}
-      onClick={onClick}
-      title={label}
-      type="button"
-    >
-      <svg
-        aria-hidden="true"
-        className="size-4"
-        fill="none"
-        stroke="currentColor"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth="1.5"
-        viewBox="0 0 16 16"
-      >
-        {children}
-      </svg>
-    </button>
   );
 }

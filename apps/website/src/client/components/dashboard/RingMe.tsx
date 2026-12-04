@@ -2,10 +2,8 @@ import type { OncallPageDto } from "@hark/contracts";
 import { useCallback, useRef, useState } from "react";
 import { api } from "../../lib/api";
 import { usePoll } from "../../lib/dashboard";
+import { Button, Spinner, StatusDot } from "../../ui";
 import { durationLabel, errorMessage } from "../DashboardKit";
-import { secondaryButton } from "../ui";
-import { Listening } from "./GetTheApp";
-import { CheckIcon } from "./icons";
 
 /**
  * "Ring me": a test page that rings only the person who asked for it, to
@@ -109,27 +107,36 @@ export function RingStatus({
   if (ring.stage === "idle") return null;
   if (ring.stage === "ringing") {
     return (
-      <div className="rounded-2xl bg-white/[0.06] p-4 ring-1 ring-line-strong ring-inset">
-        <p className="font-medium text-white">Your iPhone is ringing</p>
-        <p className="mt-0.5 text-sm text-pretty text-ink-muted">
+      <div className="sunk min-h-10 rounded-control bg-pit p-4 t-quick">
+        <p className="flex items-center gap-2 text-body font-medium text-fg">
+          <StatusDot tone="warning" />
+          Your iPhone is ringing
+        </p>
+        <p className="mt-1 text-small text-pretty text-fg-muted">
           It's a test page from {groupName}, and only you get it. Acknowledge it on the iPhone to
           finish.
         </p>
         {ring.reached === false ? (
-          <p className="mt-2 text-sm text-pretty text-warn" role="alert">
+          <p className="mt-2 text-small text-pretty text-warning" role="alert">
             Hark had no iPhone it could ring for your account. Open Hark on your iPhone, check that
             you're signed in and that notifications are allowed, then ring again.
           </p>
         ) : null}
-        <Listening className="mt-3">Waiting for you to acknowledge it…</Listening>
-        <button
-          className={`${secondaryButton} mt-3`}
-          disabled={busy}
-          onClick={onStop}
-          type="button"
-        >
-          {busy ? "Stopping…" : "Stop ringing"}
-        </button>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+          <p className="flex items-center gap-2 text-small text-fg-muted" role="status">
+            <Spinner className="size-3.5 text-fg-muted" />
+            Waiting for you to acknowledge it…
+          </p>
+          <Button
+            className="min-w-[7.25rem]"
+            loading={busy}
+            onClick={onStop}
+            size="sm"
+            variant="secondary"
+          >
+            Stop ringing
+          </Button>
+        </div>
       </div>
     );
   }
@@ -142,21 +149,25 @@ export function RingStatus({
     const took = elapsed >= 1000 ? durationLabel(elapsed) : null;
     return (
       <p
-        className="flex items-center gap-2.5 rounded-2xl bg-mint/10 px-4 py-3 text-[15px] text-white ring-1 ring-mint/35 ring-inset"
+        className="flex min-h-10 items-center gap-2.5 rounded-control border border-edge bg-ok-wash px-3.5 py-2.5 text-small text-fg t-quick"
         role="status"
       >
-        <span className="grid size-6 shrink-0 place-items-center rounded-full bg-mint text-green">
-          <CheckIcon />
-        </span>
-        You acknowledged it{took ? ` after ${took}` : ""}. Hark reaches you.
+        <StatusDot tone="ok" />
+        <span>You acknowledged it{took ? ` after ${took}` : ""}. Hark reaches you.</span>
       </p>
     );
   }
   return (
-    <p className="text-sm text-pretty text-ink-muted" role="status">
-      {ring.here
-        ? "Stopped. It counts once you acknowledge a ring on your iPhone."
-        : "That test page closed before you acknowledged it. Ring again when your iPhone is with you."}
+    <p
+      className="flex min-h-10 items-center gap-2 text-small text-pretty text-fg-muted t-quick"
+      role="status"
+    >
+      <StatusDot tone="neutral" />
+      <span>
+        {ring.here
+          ? "Stopped. It counts once you acknowledge a ring on your iPhone."
+          : "That test page closed before you acknowledged it. Ring again when your iPhone is with you."}
+      </span>
     </p>
   );
 }

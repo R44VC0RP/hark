@@ -2,27 +2,35 @@ import type { OncallPageDto, OncallPersonDto } from "@hark/contracts";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import {
-  Badge,
   durationLabel,
-  ErrorText,
   errorMessage,
   formatDateTime,
   formatTimeOrDate,
-  InlineCode,
   PageHeader,
-  PersonAvatar,
-  PersonStack,
   SectionTitle,
   useNow,
 } from "../../components/DashboardKit";
 import { EscalationLadder } from "../../components/dashboard/EscalationLadder";
-import { CheckIcon, ExternalIcon } from "../../components/dashboard/icons";
 import { fullTime, PageStatusBadge, timelineEntry } from "../../components/dashboard/pages";
-import { primaryButtonSmall, secondaryButton } from "../../components/ui";
 import { ApiRequestError, api } from "../../lib/api";
 import { type PageAction, useTeam } from "../../lib/teams";
+import {
+  ArrowUpRightIcon,
+  Avatar,
+  AvatarStack,
+  Badge,
+  Button,
+  buttonStyles,
+  CheckIcon,
+  FormError,
+  KeyValueList,
+  KeyValueRow,
+  Timeline,
+  TimelineItem,
+  type Tone,
+} from "../../ui";
 
-const PANEL = "hark-glass rounded-3xl p-4 sm:p-5";
+const PANEL = "rounded-card border border-edge bg-band/40 p-4 sm:p-5";
 
 /**
  * `/dashboard/teams/:teamId/pages/:pageId`: one page. What it is, where it
@@ -78,7 +86,7 @@ export function TeamPageDetail() {
         title="Page not found"
       />
     ) : (
-      <p className="text-ink-faint" role="status">
+      <p className="py-4 text-small text-fg-muted" role="status">
         Loading page…
       </p>
     );
@@ -99,6 +107,7 @@ export function TeamPageDetail() {
 
   const group = team.groups?.find((item) => item.id === page.groupId) ?? null;
   const groupLink = `${team.base}/oncall/${page.groupId}`;
+  const ringing = page.status === "triggered" && page.urgency !== "low";
 
   return (
     <div>
@@ -107,43 +116,47 @@ export function TeamPageDetail() {
           open ? (
             <>
               {page.status === "triggered" ? (
-                <button
-                  className={primaryButtonSmall}
+                <Button
                   disabled={busy !== null}
+                  loading={busy === "acknowledge"}
                   onClick={() => void act("acknowledge")}
-                  type="button"
+                  variant="primary"
                 >
-                  {busy === "acknowledge" ? "Acknowledging…" : "Acknowledge"}
-                </button>
+                  Acknowledge
+                </Button>
               ) : null}
-              <button
-                className={secondaryButton}
+              <Button
                 disabled={busy !== null}
+                loading={busy === "escalate"}
                 onClick={() => void act("escalate")}
                 title="Page the next step now instead of waiting"
-                type="button"
+                variant="secondary"
               >
-                {busy === "escalate" ? "Escalating…" : "Escalate now"}
-              </button>
-              <button
-                className={secondaryButton}
+                Escalate now
+              </Button>
+              <Button
                 disabled={busy !== null}
+                loading={busy === "resolve"}
                 onClick={() => void act("resolve")}
-                type="button"
+                variant="secondary"
               >
-                {busy === "resolve" ? "Resolving…" : "Resolve"}
-              </button>
+                Resolve
+              </Button>
             </>
           ) : null
         }
         back={back}
         description={
           <>
-            <Link className="hark-link" to={groupLink}>
+            <Link className="link" to={groupLink}>
               {page.groupName}
             </Link>{" "}
             · from {page.source} ·{" "}
-            <time dateTime={page.createdAt} title={fullTime(page.createdAt)}>
+            <time
+              className="tabular-nums"
+              dateTime={page.createdAt}
+              title={fullTime(page.createdAt)}
+            >
               {formatDateTime(page.createdAt)}
             </time>
           </>
@@ -151,40 +164,40 @@ export function TeamPageDetail() {
         eyebrow={
           <>
             <PageStatusBadge status={page.status} />
-            <Badge tone="outline">{page.urgency === "low" ? "Low urgency" : "High urgency"}</Badge>
+            <Badge dot={false}>{page.urgency === "low" ? "Low urgency" : "High urgency"}</Badge>
             {page.repeatCount > 0 ? (
-              <Badge tone="outline">Sent {page.repeatCount + 1} times</Badge>
+              <Badge dot={false}>Sent {page.repeatCount + 1} times</Badge>
             ) : null}
           </>
         }
         title={page.title}
       />
-      <ErrorText>{error}</ErrorText>
+      <FormError className="mb-4" message={error} />
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_21rem] xl:items-start">
         <div className="min-w-0 space-y-5">
           {page.body || page.url || page.app ? (
-            <section className={PANEL}>
+            <section
+              className={`sunk rounded-card bg-pit p-4 sm:p-5 ${ringing ? "border-edge-strong" : ""}`}
+            >
               {page.body ? (
-                <p className="text-[15px] leading-relaxed whitespace-pre-wrap text-ink">
-                  {page.body}
-                </p>
+                <p className="text-body leading-relaxed whitespace-pre-wrap text-fg">{page.body}</p>
               ) : null}
               {page.url || page.app ? (
-                <div className={`flex flex-wrap gap-2 ${page.body ? "mt-4" : ""}`}>
+                <div className={`flex flex-wrap items-center gap-2 ${page.body ? "mt-4" : ""}`}>
                   {page.url ? (
                     <a
-                      className={secondaryButton}
+                      className={buttonStyles({ variant: "secondary", size: "sm" })}
                       href={page.url}
                       rel="noopener noreferrer"
                       target="_blank"
                     >
                       {linkLabel(page)}
-                      <ExternalIcon />
+                      <ArrowUpRightIcon />
                     </a>
                   ) : null}
                   {page.app && !page.url ? (
-                    <span className="text-sm text-ink-muted">
+                    <span className="text-small text-fg-muted">
                       Opens {page.app.name} in the Hark app.
                     </span>
                   ) : null}
@@ -199,18 +212,23 @@ export function TeamPageDetail() {
 
           <section aria-labelledby="timeline-title" className={PANEL}>
             <SectionTitle id="timeline-title" title="Timeline" />
-            <Timeline page={page} />
+            <PageTimeline page={page} />
           </section>
         </div>
 
         <aside className="min-w-0 space-y-5">
-          <section aria-labelledby="next-title" className={PANEL}>
+          <section
+            aria-labelledby="next-title"
+            className={`rounded-card border p-4 sm:p-5 ${
+              ringing ? "border-edge-strong bg-band" : "border-edge bg-band/40"
+            }`}
+          >
             <SectionTitle
               id="next-title"
               title={page.status === "triggered" ? "What happens next" : "Where it stands"}
             />
             {page.status === "resolved" ? (
-              <p className="text-sm text-ink-muted">
+              <p className="text-small text-fg-muted">
                 {page.resolvedVia
                   ? `${page.resolvedVia} reported that the problem is over, which resolved this`
                   : page.resolvedBy
@@ -224,16 +242,16 @@ export function TeamPageDetail() {
                 . Nobody is being paged.
               </p>
             ) : page.status === "acknowledged" ? (
-              <p className="text-sm text-ink-muted">
+              <p className="text-small text-fg-muted">
                 {page.acknowledgedBy ? `${page.acknowledgedBy.name} has this` : "Someone has this"}.
                 Ringing has stopped and nobody else will be paged. It stays open until someone
                 resolves it.
               </p>
             ) : page.urgency === "low" ? (
-              <p className="text-sm text-ink-muted">
+              <p className="text-small text-fg-muted">
                 Low urgency pages alert whoever is on call once. They don't ring and don't move on
-                to anyone else. <span className="text-ink">Escalate now</span> turns this into a
-                high urgency page.
+                to anyone else. <span className="text-fg">Escalate now</span> turns this into a high
+                urgency page.
               </p>
             ) : group ? (
               <EscalationLadder
@@ -245,17 +263,17 @@ export function TeamPageDetail() {
                 now={now}
               />
             ) : (
-              <p className="text-sm text-ink-muted">
+              <p className="text-small text-fg-muted">
                 Unacknowledged pages move through the group's steps until someone answers.
               </p>
             )}
             {page.status === "triggered" && page.ringing && page.ringing.length > 0 ? (
-              <ul className="mt-4 space-y-2 border-t border-line pt-4">
+              <ul className="mt-4 space-y-2 border-t border-edge pt-4">
                 {page.ringing.map((ring) => (
-                  <li className="flex items-center gap-2.5 text-sm" key={ring.person.userId}>
-                    <PersonAvatar person={ring.person} size="sm" />
-                    <span className="min-w-0 flex-1 truncate text-white">{ring.person.name}</span>
-                    <span className="shrink-0 text-[13px] text-warn tabular-nums">
+                  <li className="flex items-center gap-2.5 text-small" key={ring.person.userId}>
+                    <Avatar image={ring.person.image} name={ring.person.name} size="sm" />
+                    <span className="min-w-0 flex-1 truncate text-fg">{ring.person.name}</span>
+                    <span className="shrink-0 text-micro text-warning tabular-nums">
                       rings again {formatTimeOrDate(ring.nextRingAt)}
                     </span>
                   </li>
@@ -266,32 +284,58 @@ export function TeamPageDetail() {
 
           <section aria-labelledby="details-title" className={PANEL}>
             <SectionTitle id="details-title" title="Details" />
-            <dl className="space-y-2.5 text-sm">
-              <Detail label="Group">
-                <Link className="hark-link" to={groupLink}>
-                  {page.groupName}
-                </Link>
-              </Detail>
-              <Detail label="Source">{page.source}</Detail>
-              <Detail label="People paged">
-                {page.notified.length > 0 ? (
-                  <span className="flex items-center gap-2">
-                    <PersonStack people={page.notified} />
-                    {page.notified.length}
-                  </span>
-                ) : (
-                  "Nobody yet"
-                )}
-              </Detail>
+            <KeyValueList className="border-b-0">
+              <KeyValueRow
+                className="sm:grid-cols-[104px_minmax(0,1fr)]"
+                label="Group"
+                value={
+                  <Link className="link block truncate" to={groupLink}>
+                    {page.groupName}
+                  </Link>
+                }
+              />
+              <KeyValueRow
+                className="sm:grid-cols-[104px_minmax(0,1fr)]"
+                label="Source"
+                value={<span className="block truncate">{page.source}</span>}
+              />
+              <KeyValueRow
+                className="sm:grid-cols-[104px_minmax(0,1fr)]"
+                label="People paged"
+                value={
+                  page.notified.length > 0 ? (
+                    <span className="inline-flex items-center gap-2 tabular-nums">
+                      <AvatarStack max={4} people={page.notified} size="xs" />
+                      {page.notified.length}
+                    </span>
+                  ) : (
+                    <span className="text-fg-muted">Nobody yet</span>
+                  )
+                }
+              />
               {page.dedupKey ? (
-                <Detail label="Dedup key">
-                  <InlineCode>{page.dedupKey}</InlineCode>
-                </Detail>
+                <KeyValueRow
+                  className="sm:grid-cols-[104px_minmax(0,1fr)]"
+                  label="Dedup key"
+                  mono
+                  value={
+                    <span className="block truncate" title={page.dedupKey}>
+                      {page.dedupKey}
+                    </span>
+                  }
+                />
               ) : null}
-              <Detail label="Page ID">
-                <InlineCode>{page.id}</InlineCode>
-              </Detail>
-            </dl>
+              <KeyValueRow
+                className="sm:grid-cols-[104px_minmax(0,1fr)]"
+                label="Page ID"
+                mono
+                value={
+                  <span className="block truncate" title={page.id}>
+                    {page.id}
+                  </span>
+                }
+              />
+            </KeyValueList>
           </section>
         </aside>
       </div>
@@ -306,15 +350,6 @@ function linkLabel(page: OncallPageDto): string {
   } catch {
     return "Open link";
   }
-}
-
-function Detail({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-baseline justify-between gap-4">
-      <dt className="shrink-0 text-ink-faint">{label}</dt>
-      <dd className="min-w-0 truncate text-right text-ink">{children}</dd>
-    </div>
-  );
 }
 
 /** Triggered → Acknowledged → Resolved, with when each happened and who did it. */
@@ -374,33 +409,41 @@ function StatusSteps({ page, now }: { page: OncallPageDto; now: number }) {
             {index < steps.length - 1 ? (
               <span
                 aria-hidden="true"
-                className={`absolute top-[13px] right-1 left-9 h-px ${nextDone ? "bg-white" : "bg-line-strong"}`}
+                className={`absolute top-[11px] right-1 left-7 h-px ${
+                  nextDone ? "bg-edge-focus" : "bg-edge"
+                }`}
               />
             ) : null}
             <span
               aria-hidden="true"
-              className={`relative grid size-7 place-items-center rounded-full ${
+              className={`relative grid size-6 place-items-center rounded-full border ${
                 step.done
-                  ? "bg-white text-green"
-                  : "text-ink-faint ring-1 ring-line-strong ring-inset"
+                  ? "border-primary bg-primary text-primary-fg"
+                  : "border-edge-strong bg-pit text-fg-disabled"
               }`}
             >
-              {step.done ? <CheckIcon /> : <span className="size-1.5 rounded-full bg-current" />}
+              {step.done ? (
+                <CheckIcon className="size-3.5" />
+              ) : (
+                <span className="size-1.5 rounded-full bg-current" />
+              )}
             </span>
             <p
-              className={`mt-2 text-[15px] leading-5 font-medium ${step.done ? "text-white" : "text-ink-muted"}`}
+              className={`mt-2 truncate text-small font-medium sm:text-table ${
+                step.done ? "text-fg" : "text-fg-muted"
+              }`}
             >
               {step.label}
               <span className="sr-only">{step.done ? "" : " (not yet)"}</span>
             </p>
             {step.at ? (
-              <p className="text-[13px] text-ink-muted tabular-nums">
+              <p className="text-micro text-fg-muted tabular-nums sm:text-small">
                 <time dateTime={step.at} title={fullTime(step.at)}>
                   {formatTimeOrDate(step.at)}
                 </time>
               </p>
             ) : null}
-            <p className="text-[13px] text-ink-faint">
+            <p className="text-micro text-fg-muted">
               {step.person && step.done ? `${step.person.name}, ` : ""}
               {step.note}
             </p>
@@ -411,11 +454,17 @@ function StatusSteps({ page, now }: { page: OncallPageDto; now: number }) {
   );
 }
 
-function Timeline({ page }: { page: OncallPageDto }) {
+function eventTone(kind: NonNullable<OncallPageDto["timeline"]>[number]["kind"]): Tone {
+  if (kind === "resolved") return "ok";
+  if (kind === "acknowledged") return "warning";
+  return "neutral";
+}
+
+function PageTimeline({ page }: { page: OncallPageDto }) {
   const events = page.timeline ?? [];
   if (events.length === 0) {
     return (
-      <p className="text-sm text-ink-muted">
+      <p className="text-small text-fg-muted">
         {page.notified.length > 0
           ? `Paged ${page.notified.map((person) => person.name).join(", ")}.`
           : "Nobody has been paged yet."}
@@ -423,46 +472,31 @@ function Timeline({ page }: { page: OncallPageDto }) {
     );
   }
   return (
-    <ol>
+    <Timeline>
       {events.map((event, index) => {
         const bySource = event.kind === "resolved" && Boolean(page.resolvedVia);
         const entry = timelineEntry(event, page.resolvedVia);
-        const last = index === events.length - 1;
         return (
-          <li
-            className="relative grid grid-cols-[4.75rem_1rem_minmax(0,1fr)] gap-x-2.5 sm:grid-cols-[8.5rem_1rem_minmax(0,1fr)]"
+          <TimelineItem
+            detail={entry.detail}
             // biome-ignore lint/suspicious/noArrayIndexKey: events are append-only and can share a timestamp
             key={`${event.at}-${index}`}
-          >
-            <time
-              className="pt-0.5 text-right text-[13px] text-ink-faint tabular-nums"
-              dateTime={event.at}
-              title={fullTime(event.at)}
-            >
-              {formatTimeOrDate(event.at)}
-            </time>
-            <span aria-hidden="true" className="relative flex justify-center">
-              {last ? null : <span className="absolute top-4 bottom-0 w-px bg-line-strong" />}
-              <span
-                className={`mt-[7px] size-2 rounded-full ${
-                  event.kind === "paged"
-                    ? "bg-white/45"
-                    : event.kind === "resolved"
-                      ? "bg-mint"
-                      : "bg-warn"
-                }`}
-              />
-            </span>
-            <div className={`min-w-0 ${last ? "" : "pb-4"}`}>
-              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px] leading-6 text-white">
-                {entry.title}
-                {bySource ? null : <PersonStack people={event.people} />}
-              </p>
-              {entry.detail ? <p className="text-[13px] text-ink-faint">{entry.detail}</p> : null}
-            </div>
-          </li>
+            last={index === events.length - 1}
+            meta={
+              <time dateTime={event.at} title={fullTime(event.at)}>
+                {formatTimeOrDate(event.at)}
+              </time>
+            }
+            title={
+              <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span>{entry.title}</span>
+                {bySource ? null : <AvatarStack max={4} people={event.people} size="xs" />}
+              </span>
+            }
+            tone={eventTone(event.kind)}
+          />
         );
       })}
-    </ol>
+    </Timeline>
   );
 }

@@ -3,10 +3,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, Outlet, useLocation, useParams } from "react-router";
 import { errorMessage, PageHeader } from "../../components/DashboardKit";
 import { sortOpenPages } from "../../components/dashboard/pages";
-import { primaryButton } from "../../components/ui";
 import { ApiRequestError, api } from "../../lib/api";
 import { PERSONAL_WORKSPACE, useDashboard, writeWorkspace } from "../../lib/dashboard";
 import { canManage, type PageAction, TeamContext, type TeamData } from "../../lib/teams";
+import { buttonStyles } from "../../ui";
 import { TeamPagesPlaceholder } from "./TeamPages";
 
 type LoadState =
@@ -197,7 +197,7 @@ function TeamWorkspace({ teamId }: { teamId: string }) {
           description="It may have been deleted, or you're no longer a member. Ask a team admin for a new invite."
           title="Team not found"
         />
-        <Link className={primaryButton} to="/dashboard">
+        <Link className={buttonStyles({ variant: "primary" })} to="/dashboard">
           Back to your dashboard
         </Link>
       </div>

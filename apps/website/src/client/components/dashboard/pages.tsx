@@ -7,25 +7,20 @@ import type {
 import { useState } from "react";
 import { Link } from "react-router";
 import type { PageAction } from "../../lib/teams";
+import { Badge, Button, buttonStyles, cn, FormError, type Tone } from "../../ui";
 import {
-  Badge,
   durationLabel,
-  ErrorText,
   errorMessage,
   nameList,
   relativeFuture,
   relativeTime,
 } from "../DashboardKit";
-import { primaryButtonSmall, secondaryButton } from "../ui";
 
 /** Words and helpers for pages, shared by Now, Pages and the page screen. */
 
-export const PAGE_STATUS: Record<
-  OncallPageStatus,
-  { label: string; tone: "danger" | "warn" | "ok" }
-> = {
-  triggered: { label: "Triggered", tone: "danger" },
-  acknowledged: { label: "Acknowledged", tone: "warn" },
+export const PAGE_STATUS: Record<OncallPageStatus, { label: string; tone: Tone }> = {
+  triggered: { label: "Triggered", tone: "critical" },
+  acknowledged: { label: "Acknowledged", tone: "warning" },
   resolved: { label: "Resolved", tone: "ok" },
 };
 
@@ -114,8 +109,8 @@ export function fullTime(iso: string): string {
 }
 
 /**
- * An open page as a card with its actions: the first thing on Now. Triggered
- * pages are red, acknowledged ones amber; both are flat fills.
+ * An open page as a flat bordered card with its inline actions. Ringing pages
+ * use a crisper edge and critical status badge without loud solid red fills.
  */
 export function OpenPageCard({
   page,
@@ -133,13 +128,7 @@ export function OpenPageCard({
   const [busy, setBusy] = useState<PageAction | null>(null);
   const [error, setError] = useState<string | null>(null);
   const triggered = page.status === "triggered";
-  // Red is for pages that are ringing someone. A low urgency page waits quietly.
-  const tone =
-    page.status === "acknowledged"
-      ? "bg-warn/[0.08] ring-warn/35"
-      : page.urgency === "low"
-        ? "bg-white/[0.05] ring-line-strong"
-        : "bg-danger-panel ring-danger-line";
+  const ringing = triggered && page.urgency !== "low";
   const next = pageNext(page);
 
   const act = async (action: PageAction) => {
@@ -155,65 +144,70 @@ export function OpenPageCard({
   };
 
   return (
-    <li className={`rounded-3xl p-4 ring-1 ring-inset sm:p-5 ${tone}`}>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[13px]">
+    <li
+      className={cn(
+        "rounded-card border p-4 t-quick sm:p-5",
+        ringing ? "border-edge-strong bg-band" : "border-edge bg-band/40",
+      )}
+    >
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-small">
         <PageStatusBadge status={page.status} />
-        {page.urgency === "low" ? <Badge tone="outline">Low urgency</Badge> : null}
-        <span className="text-ink-muted">
+        {page.urgency === "low" ? <Badge dot={false}>Low urgency</Badge> : null}
+        <span className="min-w-0 truncate text-fg-muted">
           {[context, page.groupName, `from ${page.source}`].filter(Boolean).join(" · ")}
         </span>
         <time
-          className="ml-auto shrink-0 text-ink-faint tabular-nums"
+          className="ml-auto shrink-0 text-fg-muted tabular-nums"
           dateTime={page.createdAt}
           title={fullTime(page.createdAt)}
         >
           {relativeTime(page.createdAt)}
         </time>
       </div>
-      <h3 className="mt-2.5 text-[19px] leading-snug font-medium text-pretty text-white">
-        <Link className="rounded-sm hover:underline hover:underline-offset-4" to={to}>
+      <h3 className="mt-2.5 text-[16px] leading-snug font-medium text-pretty text-fg">
+        <Link className="t-quick hover:underline hover:underline-offset-4" to={to}>
           {page.title}
         </Link>
         {page.repeatCount > 0 ? (
           <span
-            className="ml-2 text-sm font-normal text-ink-faint"
+            className="ml-2 text-small font-normal text-fg-muted tabular-nums"
             title={`Sent ${page.repeatCount + 1} times and merged into this page`}
           >
             ×{page.repeatCount + 1}
           </span>
         ) : null}
       </h3>
-      {page.body ? (
-        <p className="mt-1 line-clamp-2 text-[15px] text-ink-muted">{page.body}</p>
-      ) : null}
-      <p className="mt-2.5 text-sm text-ink">
+      {page.body ? <p className="mt-1 line-clamp-2 text-small text-fg-muted">{page.body}</p> : null}
+      <p className="mt-2.5 text-small text-fg">
         {pageOwner(page)}
-        {next ? <span className="text-ink-muted"> · {next}</span> : null}
+        {next ? <span className="text-fg-muted"> · {next}</span> : null}
       </p>
-      <div className="mt-4 flex flex-wrap gap-2">
+      <div className="mt-4 flex flex-wrap items-center gap-2">
         {triggered ? (
-          <button
-            className={primaryButtonSmall}
+          <Button
             disabled={busy !== null}
+            loading={busy === "acknowledge"}
             onClick={() => void act("acknowledge")}
-            type="button"
+            size="sm"
+            variant="primary"
           >
-            {busy === "acknowledge" ? "Acknowledging…" : "Acknowledge"}
-          </button>
+            Acknowledge
+          </Button>
         ) : null}
-        <button
-          className={secondaryButton}
+        <Button
           disabled={busy !== null}
+          loading={busy === "resolve"}
           onClick={() => void act("resolve")}
-          type="button"
+          size="sm"
+          variant="secondary"
         >
-          {busy === "resolve" ? "Resolving…" : "Resolve"}
-        </button>
-        <Link className={secondaryButton} to={to}>
+          Resolve
+        </Button>
+        <Link className={buttonStyles({ variant: "ghost", size: "sm" })} to={to}>
           Details
         </Link>
       </div>
-      <ErrorText>{error}</ErrorText>
+      <FormError className="mt-3" message={error} />
     </li>
   );
 }

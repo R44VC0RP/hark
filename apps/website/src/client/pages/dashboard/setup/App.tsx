@@ -5,8 +5,6 @@ import {
   AppIcon,
   ErrorText,
   errorMessage,
-  Field,
-  INPUT,
   relativeTime,
   Select,
 } from "../../../components/DashboardKit";
@@ -17,9 +15,9 @@ import {
   RecipePage,
   RecipeSteps,
 } from "../../../components/dashboard/Recipe";
-import { primaryButtonSmall, secondaryButton } from "../../../components/ui";
 import { ApiRequestError, api } from "../../../lib/api";
 import { useDashboard, usePoll } from "../../../lib/dashboard";
+import { Button, buttonStyles, Field, Input } from "../../../ui";
 
 /** "status.example.com" -> "Status": the name to suggest when the site doesn't give one. */
 function nameFromUrl(value: string): string {
@@ -65,7 +63,7 @@ export function AppRecipe() {
     >
       <PhoneStrip quietWhenReady />
       {apps === null ? (
-        <p className="text-ink-faint" role="status">
+        <p className="text-small text-fg-muted" role="status">
           Loading your apps…
         </p>
       ) : (
@@ -100,23 +98,23 @@ export function AppRecipe() {
               result: opened ? `Opened ${relativeTime(opened)}, signed in as you.` : null,
               content: app ? (
                 <div>
-                  <p className="text-[15px] text-pretty text-ink">
+                  <p className="text-table text-pretty text-fg-muted">
                     {hasPhone && justAdded(app) ? (
                       <>
                         Your iPhone just got a notification:{" "}
-                        <span className="font-medium text-white">“{app.name} is ready”</span>. Tap
-                        it to open the app in Hark, and approve sign-in when it asks.
+                        <span className="font-medium text-fg">“{app.name} is ready”</span>. Tap it
+                        to open the app in Hark, and approve sign-in when it asks.
                       </>
                     ) : (
                       <>
                         Open Hark on your iPhone, go to Apps and tap{" "}
-                        <span className="font-medium text-white">{app.name}</span>. Approve sign-in
+                        <span className="font-medium text-fg">{app.name}</span>. Approve sign-in
                         when it asks.
                       </>
                     )}
                   </p>
                   {hasPhone && justAdded(app) ? (
-                    <p className="mt-1.5 text-sm text-ink-muted">
+                    <p className="mt-1.5 text-small text-fg-muted">
                       No notification? Open Hark, go to Apps and tap {app.name}.
                     </p>
                   ) : null}
@@ -130,13 +128,13 @@ export function AppRecipe() {
 
       {app && opened ? (
         <RecipeDone title={`${app.name} is on your iPhone`}>
-          <Link className={secondaryButton} to="/dashboard/apps">
+          <Link className={buttonStyles({ variant: "secondary" })} to="/dashboard/apps">
             See your apps
           </Link>
-          <Link className={secondaryButton} to="/dashboard/setup/app?new=1">
+          <Link className={buttonStyles({ variant: "secondary" })} to="/dashboard/setup/app?new=1">
             Add another app
           </Link>
-          <Link className={secondaryButton} to="/dashboard/setup">
+          <Link className={buttonStyles({ variant: "secondary" })} to="/dashboard/setup">
             Set up something else
           </Link>
         </RecipeDone>
@@ -244,10 +242,10 @@ function AddApp({ onAdded }: { onAdded: (app: AppDto) => void }) {
   return (
     <form onSubmit={add}>
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-        <Field label="Address">
-          <input
+        <Field htmlFor="app-address" label="Address">
+          <Input
             autoComplete="off"
-            className={INPUT}
+            id="app-address"
             inputMode="url"
             onChange={(event) => setUrl(event.target.value)}
             placeholder="https://status.example.com"
@@ -256,9 +254,9 @@ function AddApp({ onAdded }: { onAdded: (app: AppDto) => void }) {
             value={url}
           />
         </Field>
-        <Field label="Name">
-          <input
-            className={INPUT}
+        <Field htmlFor="app-name" label="Name">
+          <Input
+            id="app-name"
             maxLength={60}
             onChange={(event) => setTypedName(event.target.value)}
             placeholder="Status"
@@ -269,11 +267,11 @@ function AddApp({ onAdded }: { onAdded: (app: AppDto) => void }) {
 
       {valid ? (
         <>
-          <div className="mt-4 flex items-center gap-3 rounded-2xl bg-panel p-3.5">
+          <div className="sunk mt-4 flex items-center gap-3 rounded-control bg-pit p-3">
             <AppIcon app={{ name: appName, iconUrl }} />
             <div className="min-w-0 flex-1">
-              <p className="truncate font-medium text-white">{appName}</p>
-              <p className="text-[13px] text-pretty text-ink-faint" role="status">
+              <p className="truncate text-body font-medium text-fg">{appName}</p>
+              <p className="text-small text-pretty text-fg-muted" role="status">
                 {lookup.state === "failed"
                   ? lookup.message
                   : lookup.state === "found"
@@ -289,15 +287,13 @@ function AddApp({ onAdded }: { onAdded: (app: AppDto) => void }) {
           <div className="mt-3">
             <Field
               hint="A square image at an https address. Leave it empty to show the first letter."
-              label={
-                <>
-                  Icon <span className="font-normal">(optional)</span>
-                </>
-              }
+              htmlFor="app-icon"
+              label="Icon"
+              optional
             >
-              <input
+              <Input
                 autoComplete="off"
-                className={INPUT}
+                id="app-icon"
                 inputMode="url"
                 onChange={(event) => setTypedIcon(event.target.value)}
                 placeholder="https://status.example.com/icon.png"
@@ -307,17 +303,18 @@ function AddApp({ onAdded }: { onAdded: (app: AppDto) => void }) {
             </Field>
           </div>
           <div className="mt-4">
-            <button
-              className={primaryButtonSmall}
-              disabled={busy || lookup.state === "looking" || lookup.state === "idle"}
+            <Button
+              disabled={lookup.state === "looking" || lookup.state === "idle"}
+              loading={busy}
               type="submit"
+              variant="primary"
             >
-              {busy ? "Adding…" : `Add ${appName}`}
-            </button>
+              Add {appName}
+            </Button>
           </div>
         </>
       ) : (
-        <p className="mt-3 text-[13px] text-ink-faint">
+        <p className="mt-3 text-small text-fg-muted">
           {/^http:\/\//i.test(trimmed)
             ? "An app needs an https address, so it can be opened safely on your iPhone."
             : "Paste the address and Hark reads the app's name and icon from the site."}
@@ -327,6 +324,7 @@ function AddApp({ onAdded }: { onAdded: (app: AppDto) => void }) {
     </form>
   );
 }
+
 function AddedResult({
   app,
   own,
@@ -339,7 +337,8 @@ function AddedResult({
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
       <span>
-        <span className="text-ink">{app.name}</span> was added {relativeTime(app.createdAt)}
+        <span className="font-medium text-fg">{app.name}</span> was added{" "}
+        {relativeTime(app.createdAt)}
         {app.createdBy ? ` by ${app.createdBy}` : ""}.
       </span>
       {own.length > 1 ? (

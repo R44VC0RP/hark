@@ -1,8 +1,7 @@
 import type { InboxActivityDto } from "@hark/contracts";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
-import { InlineCode, nameList, relativeTime, Segmented } from "../../../components/DashboardKit";
-import { CopyLine } from "../../../components/DashboardParts";
+import { InlineCode, nameList, relativeTime } from "../../../components/DashboardKit";
 import { Listening, PhoneStrip } from "../../../components/dashboard/GetTheApp";
 import {
   AskAgent,
@@ -10,9 +9,9 @@ import {
   RecipePage,
   RecipeSteps,
 } from "../../../components/dashboard/Recipe";
-import { secondaryButton } from "../../../components/ui";
 import { api } from "../../../lib/api";
 import { useDashboard, usePoll } from "../../../lib/dashboard";
+import { buttonStyles, CopyField, SegmentedControl } from "../../../ui";
 import { agentNames, isAgentNotification } from "./progress";
 
 const TEST_PROMPT = "Send me a test notification with Hark.";
@@ -77,8 +76,8 @@ export function AgentRecipe() {
               ) : null,
               content: (
                 <div>
-                  <p className="mb-2 text-sm text-ink-muted">Say this to your agent:</p>
-                  <CopyLine label="prompt" value={TEST_PROMPT} />
+                  <p className="mb-2 text-small text-fg-muted">Say this to your agent:</p>
+                  <CopyField value={TEST_PROMPT} />
                   <Listening className="mt-4">Listening for its first notification…</Listening>
                 </div>
               ),
@@ -86,17 +85,17 @@ export function AgentRecipe() {
           ]}
         />
       ) : (
-        <p className="text-ink-faint" role="status">
+        <p className="text-small text-fg-muted" role="status">
           Loading your agents…
         </p>
       )}
 
       {connected && notification ? (
         <RecipeDone title="Your agent can reach you">
-          <Link className={secondaryButton} to="/dashboard/agents">
+          <Link className={buttonStyles({ variant: "secondary" })} to="/dashboard/agents">
             See connected agents
           </Link>
-          <Link className={secondaryButton} to="/dashboard/setup">
+          <Link className={buttonStyles({ variant: "secondary" })} to="/dashboard/setup">
             Set up something else
           </Link>
         </RecipeDone>
@@ -114,7 +113,7 @@ function ConnectAgent() {
   const [method, setMethod] = useState<"mcp" | "cli">("mcp");
   return (
     <div>
-      <Segmented
+      <SegmentedControl
         label="How to connect"
         onChange={setMethod}
         options={[
@@ -126,19 +125,19 @@ function ConnectAgent() {
       <div className="mt-3">
         {method === "mcp" ? (
           <>
-            <CopyLine label="MCP server URL" value={`${window.location.origin}/mcp`} />
-            <p className="mt-2 text-[13px] text-pretty text-ink-faint">
+            <CopyField label="MCP server URL" value={`${window.location.origin}/mcp`} />
+            <p className="mt-2 text-small text-pretty text-fg-muted">
               Add it as a remote MCP server in Claude Code, OpenCode, Cursor or any MCP client. It
               opens a page here that asks for your approval.
             </p>
           </>
         ) : (
           <>
-            <div className="space-y-2">
-              <CopyLine label="install command" value="npm install -g harkctl" />
-              <CopyLine label="sign-in command" value="harkctl auth login" />
+            <div className="space-y-3">
+              <CopyField label="Install command" value="npm install -g harkctl" />
+              <CopyField label="Sign-in command" value="harkctl auth login" />
             </div>
-            <p className="mt-2 text-[13px] text-pretty text-ink-faint">
+            <p className="mt-2 text-small text-pretty text-fg-muted">
               <InlineCode>harkctl auth login</InlineCode> opens a page here that asks for your
               approval. Agents that can run commands can then use <InlineCode>harkctl</InlineCode>.
             </p>

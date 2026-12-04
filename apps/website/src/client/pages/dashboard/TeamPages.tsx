@@ -54,6 +54,31 @@ const COLUMNS: TableColumn[] = [
   { key: "action", header: "Action", width: 120, align: "end", quiet: true },
 ];
 
+const SEARCH_DEBOUNCE_MS = 250;
+const SEARCH_MAX_CHARS = 200;
+
+interface SearchState {
+  teamId: string;
+  scope: "open" | "all";
+  query: string;
+  pages: OncallPageDto[];
+  cursor: string | null;
+}
+
+/** Combine two lists of pages without duplicates, keeping the first occurrence's order. */
+function mergePages(primary: OncallPageDto[], secondary: OncallPageDto[]): OncallPageDto[] {
+  if (secondary.length === 0) return primary;
+  const seen = new Set(primary.map((item) => item.id));
+  const merged = [...primary];
+  for (const item of secondary) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      merged.push(item);
+    }
+  }
+  return merged;
+}
+
 /** How many rows fit this window. Decided once, so the table keeps one height for the visit. */
 function rowsThatFit(): number {
   const chrome = window.innerWidth < 640 ? 430 : 336;
@@ -64,7 +89,9 @@ function rowsThatFit(): number {
  * `/dashboard/teams/:teamId/pages`: every page sent to the team. The status,
  * group and urgency filters live in the address, so a filtered list can be
  * linked. Open pages come from the team's live data; resolved ones are
- * fetched here, newest first, a batch at a time.
+ * fetched here, newest first, a batch at a time. Searching filters loaded rows
+ * immediately and queries the server after a short debounce so older pages
+ * beyond the first batch are also found.
  */
 export function TeamPages() {
   return <PagesView team={useTeam()} />;
@@ -85,19 +112,33 @@ function PagesView({ team }: { team: TeamData | null }) {
   const urgency =
     params.get("urgency") === "low" ? "low" : params.get("urgency") === "high" ? "high" : "";
   const history = status === "resolved" || status === "all";
+  const apiStatus: "open" | "all" = history ? "all" : "open";
 
   const [rows] = useState(rowsThatFit);
   const [query, setQuery] = useState("");
+  const trimmedQuery = query.trim();
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [page, setPage] = useState(1);
   const [older, setOlder] = useState<OncallPageDto[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
+  const [searchState, setSearchState] = useState<SearchState | null>(null);
+  const [settledSearchKey, setSettledSearchKey] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const teamId = team?.team.id ?? null;
   const openPages = team?.openPages ?? null;
-  // The open list changes when someone acts; refetch history then, so both stay in step.
+  // The open list changes when someone acts; refetch history and active search then.
   const openKey = (openPages ?? []).map((item) => `${item.id}:${item.status}`).join(",");
+
+  useEffect(() => {
+    if (!trimmedQuery) {
+      setDebouncedQuery("");
+      return;
+    }
+    const timer = window.setTimeout(() => setDebouncedQuery(trimmedQuery), SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [trimmedQuery]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: openKey refetches after a page changes status
   useEffect(() => {
@@ -121,20 +162,90 @@ function PagesView({ team }: { team: TeamData | null }) {
     };
   }, [history, teamId, openKey]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: openKey refetches search hits after a page changes status
+  useEffect(() => {
+    if (!debouncedQuery || !teamId) return;
+    let cancelled = false;
+    const key = `${teamId}:${apiStatus}:${debouncedQuery}`;
+    api
+      .listTeamPages(teamId, {
+        status: apiStatus,
+        limit: 50,
+        q: debouncedQuery.slice(0, SEARCH_MAX_CHARS),
+      })
+      .then((response) => {
+        if (cancelled) return;
+        setSearchState({
+          teamId,
+          scope: apiStatus,
+          query: debouncedQuery,
+          pages: response.pages,
+          cursor: response.nextCursor,
+        });
+        setSettledSearchKey(key);
+        setError(null);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setSettledSearchKey(key);
+        setError(errorMessage(err, "Could not search pages"));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [debouncedQuery, apiStatus, teamId, openKey]);
+
+  const scopedSearch =
+    searchState && searchState.teamId === teamId && searchState.scope === apiStatus
+      ? searchState
+      : null;
+  const exactSearch =
+    trimmedQuery && scopedSearch && scopedSearch.query === trimmedQuery ? scopedSearch : null;
+  const activeCursor = trimmedQuery ? (exactSearch?.cursor ?? null) : history ? cursor : null;
+
   const loadMore = useCallback(async () => {
-    if (!cursor || !teamId) return;
+    if (!activeCursor || !teamId) return;
     setLoadingMore(true);
     try {
-      const response = await api.listTeamPages(teamId, { status: "all", limit: 50, cursor });
-      setOlder((current) => [...(current ?? []), ...response.pages]);
-      setCursor(response.nextCursor);
+      if (trimmedQuery && exactSearch) {
+        const activeQuery = exactSearch.query;
+        const response = await api.listTeamPages(teamId, {
+          status: apiStatus,
+          limit: 50,
+          cursor: activeCursor,
+          q: activeQuery.slice(0, SEARCH_MAX_CHARS),
+        });
+        setSearchState((current) => {
+          if (
+            !current ||
+            current.teamId !== teamId ||
+            current.scope !== apiStatus ||
+            current.query !== activeQuery
+          ) {
+            return current;
+          }
+          return {
+            ...current,
+            pages: mergePages(current.pages, response.pages),
+            cursor: response.nextCursor,
+          };
+        });
+      } else {
+        const response = await api.listTeamPages(teamId, {
+          status: "all",
+          limit: 50,
+          cursor: activeCursor,
+        });
+        setOlder((current) => mergePages(current ?? [], response.pages));
+        setCursor(response.nextCursor);
+      }
       setPage((value) => value + 1);
     } catch (err) {
       setError(errorMessage(err, "Could not load more pages"));
     } finally {
       setLoadingMore(false);
     }
-  }, [cursor, teamId]);
+  }, [activeCursor, apiStatus, exactSearch, teamId, trimmedQuery]);
 
   const act = async (item: OncallPageDto, action: PageAction) => {
     if (!team) return;
@@ -149,16 +260,30 @@ function PagesView({ team }: { team: TeamData | null }) {
     }
   };
 
-  const source = history ? older : openPages;
-  const words = query.trim().toLowerCase();
+  const localSource = history ? older : openPages;
+  const source: OncallPageDto[] | null = trimmedQuery
+    ? exactSearch
+      ? mergePages(exactSearch.pages, localSource ?? [])
+      : localSource === null && scopedSearch === null
+        ? null
+        : mergePages(localSource ?? [], scopedSearch?.pages ?? [])
+    : localSource;
+
+  const words = trimmedQuery.toLowerCase();
   const matches = (item: OncallPageDto) =>
     (status === "open" || status === "all" || item.status === status) &&
     (!groupId || item.groupId === groupId) &&
     (!urgency || (item.urgency ?? "high") === urgency) &&
-    (!words || `${item.title} ${item.source} ${item.groupName}`.toLowerCase().includes(words));
+    (!words ||
+      `${item.title} ${item.body ?? ""} ${item.source} ${item.groupName}`
+        .toLowerCase()
+        .includes(words));
   const filtered = source?.filter(matches) ?? null;
   const list = filtered && !history ? sortOpenPages(filtered) : filtered;
   const filtering = Boolean(groupId || urgency || words);
+  const searching = Boolean(
+    trimmedQuery && teamId && settledSearchKey !== `${teamId}:${apiStatus}:${trimmedQuery}`,
+  );
   const pageCount = Math.max(1, Math.ceil((list?.length ?? 0) / rows));
   const current = Math.min(page, pageCount);
   const shown = list?.slice((current - 1) * rows, current * rows) ?? null;
@@ -250,6 +375,7 @@ function PagesView({ team }: { team: TeamData | null }) {
               setQuery("");
               setFilter({ group: "", urgency: "" });
             }}
+            searching={searching}
             status={status}
           />
         ) : (
@@ -275,7 +401,7 @@ function PagesView({ team }: { team: TeamData | null }) {
         </p>
         <Pagination
           nextLoading={loadingMore}
-          onNext={history && cursor ? () => void loadMore() : undefined}
+          onNext={activeCursor ? () => void loadMore() : undefined}
           onPage={setPage}
           page={current}
           pageCount={pageCount}
@@ -381,6 +507,7 @@ function PageRow({
 function NoPages({
   status,
   filtering,
+  searching,
   hasGroups,
   manage,
   base,
@@ -388,11 +515,15 @@ function NoPages({
 }: {
   status: StatusFilter;
   filtering: boolean;
+  searching: boolean;
   hasGroups: boolean;
   manage: boolean;
   base: string;
   onClear: () => void;
 }) {
+  if (searching) {
+    return <TableEmpty columns={COLUMNS} title="Searching…" />;
+  }
   if (filtering) {
     return (
       <TableEmpty columns={COLUMNS} title="No pages match">

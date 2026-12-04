@@ -36,7 +36,7 @@ import { OAuthConsent } from "./pages/OAuthConsent";
 import { Unsubscribe } from "./pages/Unsubscribe";
 
 // Development only: the component gallery. The import is dropped from production builds.
-const Gallery = import.meta.env.DEV ? lazy(() => import("./dev/Gallery")) : null;
+const Gallery = import.meta.env?.DEV ? lazy(() => import("./dev/Gallery")) : null;
 
 export function App() {
   return (

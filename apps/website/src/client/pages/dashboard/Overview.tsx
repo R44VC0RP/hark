@@ -1,12 +1,17 @@
 import type { EventDto, OncallPageDto } from "@hark/contracts";
 import { Link, Navigate } from "react-router";
-import { EmptyState, formatDateTime, LIST_PANEL } from "../../components/DashboardKit";
+import {
+  EmptyState,
+  formatDateTime,
+  LIST_PANEL,
+  PageHeader,
+  SECTION,
+  SectionHeading,
+} from "../../components/DashboardKit";
 import { ActivityItem, isFailedEvent, phoneSince } from "../../components/DashboardParts";
 import { PhoneStrip } from "../../components/dashboard/GetTheApp";
-import { CheckIcon } from "../../components/dashboard/icons";
 import { PendingInvites } from "../../components/dashboard/PendingInvites";
 import { OpenPageCard } from "../../components/dashboard/pages";
-import { rowButton, textLink } from "../../components/ui";
 import { api } from "../../lib/api";
 import {
   openPages,
@@ -16,6 +21,7 @@ import {
   teamOpenCount,
   useDashboard,
 } from "../../lib/dashboard";
+import { buttonStyles, CheckIcon, ChevronRightIcon, StatusDot } from "../../ui";
 import { RecipeCards } from "./Setup";
 import { agentNames, byWhatIsNext, recipeProgress, useSetupFacts } from "./setup/progress";
 
@@ -29,7 +35,7 @@ export function DashboardHome() {
   const { teams } = data;
   if (teams === null) {
     return (
-      <p className="text-ink-faint" role="status">
+      <p className="text-small text-fg-muted" role="status">
         Loading…
       </p>
     );
@@ -69,20 +75,20 @@ function Overview() {
 
   return (
     <div className="max-w-[56rem]">
-      <div className="mb-7">
-        <h1 className="text-[28px] leading-[1.15] font-medium tracking-[-0.015em] text-balance text-white">
-          {untouched
-            ? `Welcome to Hark${firstName ? `, ${firstName}` : ""}`
-            : `${greeting()}${firstName ? `, ${firstName}` : ""}`}
-        </h1>
-        <p className="mt-1.5 text-pretty text-ink-muted">
-          {!loaded
+      <PageHeader
+        description={
+          !loaded
             ? "Loading your account…"
             : untouched
               ? "What do you want to set up first? Pick any one. Each takes a few steps and ends on your iPhone."
-              : "Here's how Hark is doing."}
-        </p>
-      </div>
+              : "Here's how Hark is doing."
+        }
+        title={
+          untouched
+            ? `Welcome to Hark${firstName ? `, ${firstName}` : ""}`
+            : `${greeting()}${firstName ? `, ${firstName}` : ""}`
+        }
+      />
 
       <PendingInvites className="mb-5" />
 
@@ -104,18 +110,19 @@ function Overview() {
             {hasPhone ? <StatusStrip /> : null}
             <UpcomingShift />
             {unfinished.length > 0 ? (
-              <section aria-labelledby="keep-going-heading" className="mt-9">
-                <div className="mb-3 flex items-center justify-between gap-4">
-                  <h2
-                    className="text-[17px] leading-6 font-medium text-white"
-                    id="keep-going-heading"
-                  >
-                    Set up more
-                  </h2>
-                  <Link className={`${textLink} text-sm`} to="/dashboard/setup">
-                    Everything you can set up <span aria-hidden="true">→</span>
-                  </Link>
-                </div>
+              <section aria-labelledby="keep-going-heading" className={SECTION}>
+                <SectionHeading
+                  action={
+                    <Link
+                      className="inline-flex items-center gap-1 text-small text-fg-muted t-quick hover:text-fg"
+                      to="/dashboard/setup"
+                    >
+                      Everything you can set up <span aria-hidden="true">→</span>
+                    </Link>
+                  }
+                  id="keep-going-heading"
+                  title="Set up more"
+                />
                 <RecipeCards headingLevel={3} recipes={unfinished} />
               </section>
             ) : null}
@@ -182,20 +189,28 @@ function StatusStrip() {
   const warn = failures > 0;
 
   return (
-    <div className="hark-glass flex items-center gap-3.5 rounded-3xl px-4 py-3.5 sm:px-5">
+    <div className="flex items-center gap-3.5 rounded-card border border-edge bg-band px-4 py-3.5 sm:px-5">
       <span
         aria-hidden="true"
-        className={`grid size-9 shrink-0 place-items-center rounded-full text-green ${warn ? "bg-warn" : "bg-mint"}`}
+        className={
+          warn
+            ? "grid size-8 shrink-0 place-items-center rounded-full border border-warning/30 bg-track text-warning"
+            : "grid size-8 shrink-0 place-items-center rounded-full border border-ok/30 bg-ok-wash text-ok-fg"
+        }
       >
-        {warn ? <span className="text-[15px] font-semibold">!</span> : <CheckIcon />}
+        {warn ? (
+          <span className="text-small leading-none font-semibold">!</span>
+        ) : (
+          <CheckIcon className="size-4" />
+        )}
       </span>
       <div className="min-w-0 flex-1">
-        <p className="font-medium text-white">
+        <p className="text-body font-medium text-fg tabular-nums">
           {warn
             ? `${failures} ${failures === 1 ? "delivery" : "deliveries"} failed today`
             : "Everything's working"}
         </p>
-        <p className="text-sm text-ink-muted">
+        <p className="text-small text-pretty text-fg-muted tabular-nums">
           {[
             `${active?.deviceName ?? "Your iPhone"} is receiving`,
             `${serviceCount} ${serviceCount === 1 ? "webhook" : "webhooks"}`,
@@ -204,7 +219,10 @@ function StatusStrip() {
         </p>
       </div>
       {warn ? (
-        <Link className={`${rowButton} shrink-0`} to="/dashboard/notifications">
+        <Link
+          className={buttonStyles({ variant: "secondary", size: "sm" })}
+          to="/dashboard/notifications"
+        >
           Review
         </Link>
       ) : null}
@@ -220,30 +238,22 @@ function UpcomingShift() {
   const onNow = new Date(shift.startsAt).getTime() <= now && new Date(shift.endsAt).getTime() > now;
   return (
     <Link
-      className="hark-glass group mt-4 flex items-center gap-3.5 rounded-3xl px-5 py-4 transition-[filter] hover:brightness-110"
+      className="group mt-3 flex items-center gap-3.5 rounded-card border border-edge bg-band px-4 py-3.5 t-quick hover:border-edge-strong hover:bg-track sm:px-5"
       to={`/dashboard/teams/${encodeURIComponent(shift.teamId)}/oncall/${shift.groupId}`}
     >
-      <span
-        aria-hidden="true"
-        className={`size-2.5 shrink-0 rounded-full ${onNow ? "bg-mint" : "bg-white/35"}`}
-      />
+      <StatusDot className="size-2" tone={onNow ? "ok" : "neutral"} />
       <span className="min-w-0 flex-1">
-        <span className="block font-medium text-white">
+        <span className="block truncate text-body font-medium text-fg">
           {onNow ? "You're on call" : "Your next shift"} · {shift.groupName}
         </span>
-        <span className="block truncate text-sm text-ink-muted">
+        <span className="block truncate text-small text-fg-muted tabular-nums">
           {shift.teamName} ·{" "}
           {onNow
             ? `until ${formatDateTime(shift.endsAt)}`
             : `${formatDateTime(shift.startsAt)} – ${formatDateTime(shift.endsAt)}`}
         </span>
       </span>
-      <span
-        aria-hidden="true"
-        className="shrink-0 text-ink-muted transition-transform group-hover:translate-x-0.5"
-      >
-        →
-      </span>
+      <ChevronRightIcon className="size-4 shrink-0 text-fg-muted t-quick group-hover:text-fg" />
     </Link>
   );
 }
@@ -253,22 +263,30 @@ function RecentActivity() {
   const recent: EventDto[] = (events ?? []).slice(0, 5);
   const since = phoneSince(devices);
   return (
-    <section aria-labelledby="recent-heading" className="mt-9">
-      <div className="mb-3 flex items-center justify-between gap-4">
-        <h2 className="text-[17px] leading-6 font-medium text-white" id="recent-heading">
-          Recent activity
-        </h2>
-        {recent.length > 0 ? (
-          <Link className={`${textLink} text-sm`} to="/dashboard/notifications">
-            View all <span aria-hidden="true">→</span>
-          </Link>
-        ) : null}
-      </div>
-      {events === null ? <p className="py-4 text-ink-faint">Loading activity…</p> : null}
+    <section aria-labelledby="recent-heading" className={SECTION}>
+      <SectionHeading
+        action={
+          recent.length > 0 ? (
+            <Link
+              className="inline-flex items-center gap-1 text-small text-fg-muted t-quick hover:text-fg"
+              to="/dashboard/notifications"
+            >
+              View all <span aria-hidden="true">→</span>
+            </Link>
+          ) : null
+        }
+        id="recent-heading"
+        title="Recent activity"
+      />
+      {events === null ? (
+        <p className="py-4 text-small text-fg-muted" role="status">
+          Loading activity…
+        </p>
+      ) : null}
       {events?.length === 0 ? (
         <EmptyState title="Nothing has been sent yet">
           Requests to your webhooks show up here.{" "}
-          <Link className="hark-link" to="/dashboard/setup/webhook">
+          <Link className="link" to="/dashboard/setup/webhook">
             Send the first one
           </Link>
           .

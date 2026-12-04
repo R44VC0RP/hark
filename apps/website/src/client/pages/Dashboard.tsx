@@ -9,11 +9,10 @@ import type {
   ServiceDto,
   TeamDto,
 } from "@hark/contracts";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { AppsSection } from "../components/AppsSection";
 import { useConfirm } from "../components/ConfirmDialog";
-import { CopyField } from "../components/CopyField";
 import {
   Badge,
   EmptyState,
@@ -28,13 +27,6 @@ import { AppFrame } from "../components/dashboard/AppFrame";
 import { PhoneStrip } from "../components/dashboard/GetTheApp";
 import { UseAsSourceModal } from "../components/dashboard/UseAsSource";
 import { McpClientsSection } from "../components/McpClientsSection";
-import {
-  closeButton,
-  primaryButtonSmall,
-  rowButton,
-  rowDangerButton,
-  secondaryButton,
-} from "../components/ui";
 import { api, isMissingRoute, type OncallMeResponse } from "../lib/api";
 import { useSession } from "../lib/auth";
 import {
@@ -44,7 +36,20 @@ import {
   useDashboard,
 } from "../lib/dashboard";
 import { oauthApi } from "../lib/oauth-api";
-import { useModalFocus } from "../ui/focus";
+import {
+  Avatar,
+  Button,
+  buttonStyles,
+  Card,
+  CardTitle,
+  CheckIcon,
+  CopyField,
+  Dialog,
+  DialogFooter,
+  Field,
+  FormError,
+  Input,
+} from "../ui";
 import { TeamPagesPlaceholder } from "./dashboard/TeamPages";
 
 function agentPrompt(webhookUrl: string, devices: DeviceDto[]): string {
@@ -418,10 +423,49 @@ export function DashboardNotFound() {
         description="The link may be old, or the address has a typo."
         title="This screen doesn't exist"
       />
-      <Link className={primaryButtonSmall} to="/dashboard">
+      <Link className={buttonStyles({ variant: "primary" })} to="/dashboard">
         Back to your dashboard
       </Link>
     </div>
+  );
+}
+
+/** Label pair in a single grid cell so toggling to "Copied" never shifts row widths. */
+function StableCopyLabel({
+  copied,
+  label,
+  copiedLabel = "Copied",
+}: {
+  copied: boolean;
+  label: string;
+  copiedLabel?: string;
+}) {
+  return (
+    <span className="grid">
+      <span
+        aria-hidden="true"
+        className="invisible col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5"
+      >
+        <CheckIcon className="shrink-0" />
+        {copiedLabel}
+      </span>
+      <span
+        aria-hidden="true"
+        className="invisible col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5"
+      >
+        {label}
+      </span>
+      <span className="col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5">
+        {copied ? (
+          <>
+            <CheckIcon className="shrink-0" />
+            {copiedLabel}
+          </>
+        ) : (
+          label
+        )}
+      </span>
+    </span>
   );
 }
 
@@ -438,9 +482,9 @@ export function NotificationsTab() {
     <div className="max-w-[56rem]">
       <PageHeader
         actions={
-          <button className={primaryButtonSmall} onClick={createService} type="button">
+          <Button onClick={createService} variant="primary">
             New webhook
-          </button>
+          </Button>
         }
         description={
           deliveryDeviceCount === null
@@ -453,7 +497,7 @@ export function NotificationsTab() {
       />
       <section aria-label="Webhooks">
         <ServiceList services={services} />
-        <p className="mt-3 text-[13px] text-ink-faint">
+        <p className="mt-3 text-small text-fg-muted">
           The API and <InlineCode>harkctl</InlineCode> call a webhook a service.
         </p>
       </section>
@@ -471,7 +515,7 @@ export function AgentsTab() {
     <div className="max-w-[56rem]">
       <PageHeader
         actions={
-          <Link className={primaryButtonSmall} to="/dashboard/setup/agent">
+          <Link className={buttonStyles({ variant: "primary" })} to="/dashboard/setup/agent">
             Connect an agent
           </Link>
         }
@@ -481,10 +525,10 @@ export function AgentsTab() {
       <ConnectAgentSection />
       <McpClientsSection onChange={setMcpClients} />
       <AgentTokens
-        tokens={apiTokens}
         onRevoked={(id) =>
           setApiTokens((current) => current?.filter((token) => token.id !== id) ?? current)
         }
+        tokens={apiTokens}
       />
     </div>
   );
@@ -496,7 +540,7 @@ export function AppsTab() {
     <div className="max-w-[56rem]">
       <PageHeader
         actions={
-          <Link className={primaryButtonSmall} to="/dashboard/setup/app?new=1">
+          <Link className={buttonStyles({ variant: "primary" })} to="/dashboard/setup/app?new=1">
             Add an app
           </Link>
         }
@@ -543,23 +587,23 @@ function ConnectAgentSection() {
   return (
     <section aria-label="Ways to connect">
       <div className="grid gap-4 sm:grid-cols-2">
-        <div className="hark-glass flex flex-col rounded-3xl p-5">
-          <h3 className="font-medium text-white">MCP server</h3>
-          <p className="mt-1 mb-4 flex-1 text-sm text-ink-muted">
+        <Card className="flex flex-col p-5">
+          <CardTitle>MCP server</CardTitle>
+          <p className="mt-1 mb-4 flex-1 text-small text-fg-muted">
             Add this URL as a remote MCP server. Hark asks for your approval here first.
           </p>
           <CopyLine label="MCP server URL" value={mcpUrl} />
-        </div>
-        <div className="hark-glass flex flex-col rounded-3xl p-5">
-          <h3 className="font-medium text-white">Command line</h3>
-          <p className="mt-1 mb-4 flex-1 text-sm text-ink-muted">
+        </Card>
+        <Card className="flex flex-col p-5">
+          <CardTitle>Command line</CardTitle>
+          <p className="mt-1 mb-4 flex-1 text-small text-fg-muted">
             Install <InlineCode>harkctl</InlineCode>, then sign in once from your terminal.
           </p>
-          <div className="space-y-2">
-            <CopyLine label="install command" value="npm install -g harkctl" />
-            <CopyLine label="sign-in command" value="harkctl auth login" />
+          <div className="space-y-2.5">
+            <CopyLine label="Install command" value="npm install -g harkctl" />
+            <CopyLine label="Sign-in command" value="harkctl auth login" />
           </div>
-        </div>
+        </Card>
       </div>
     </section>
   );
@@ -609,11 +653,11 @@ function AgentTokens({
         id="tokens-heading"
         title="Command-line agents"
       />
-      {tokens === null ? <p className="py-4 text-ink-faint">Loading tokens…</p> : null}
+      {tokens === null ? <p className="py-4 text-small text-fg-muted">Loading tokens…</p> : null}
       {tokens !== null && activeTokens.length === 0 ? (
         <EmptyState title="No command-line agents yet">
           Run <InlineCode>harkctl auth login</InlineCode> and approve it here, or follow{" "}
-          <Link className="hark-link" to="/dashboard/setup/agent">
+          <Link className="link" to="/dashboard/setup/agent">
             the steps
           </Link>
           .
@@ -622,13 +666,19 @@ function AgentTokens({
       {activeTokens.length > 0 ? (
         <ul className={LIST_PANEL}>
           {activeTokens.map((token) => (
-            <li key={token.id} className="flex items-center gap-3 py-3.5">
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-panel font-mono text-xs text-mint ring-1 ring-white/15">
+            <li className="flex items-center gap-3 py-3.5" key={token.id}>
+              <div
+                aria-hidden="true"
+                className="flex size-9 shrink-0 items-center justify-center rounded-control border border-edge-strong bg-control font-mono text-micro text-ok-fg select-none"
+              >
                 ❯_
               </div>
               <div className="min-w-0 flex-1">
-                <p className="truncate font-medium text-white">{token.name}</p>
-                <p className="truncate text-[13px] text-ink-faint" title={token.scopes.join(", ")}>
+                <p className="truncate text-table font-medium text-fg">{token.name}</p>
+                <p
+                  className="truncate text-small text-fg-muted tabular-nums"
+                  title={token.scopes.join(", ")}
+                >
                   {token.prefix}… · {token.scopes.length}{" "}
                   {token.scopes.length === 1 ? "scope" : "scopes"} · last used{" "}
                   {token.lastUsedAt ? relativeTime(token.lastUsedAt) : "never"}
@@ -637,23 +687,20 @@ function AgentTokens({
                     : ""}
                 </p>
               </div>
-              <button
-                type="button"
-                disabled={busyId === token.id}
+              <Button
+                className="shrink-0"
+                loading={busyId === token.id}
                 onClick={() => void revoke(token)}
-                className={`${rowDangerButton} shrink-0`}
+                size="sm"
+                variant="danger"
               >
                 Revoke
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
       ) : null}
-      {error ? (
-        <p className="mt-3 text-sm text-danger" role="alert">
-          {error}
-        </p>
-      ) : null}
+      <FormError className="mt-3" message={error} />
       {dialog}
     </section>
   );
@@ -686,37 +733,35 @@ function WebhookReveal({
   };
 
   return (
-    <section className="hark-glass mb-8 max-w-[56rem] rounded-3xl p-5">
+    <Card className="mb-8 max-w-[56rem] p-5">
       <div className="mb-1 flex items-center justify-between gap-4">
-        <h2 className="text-lg font-medium text-white">
+        <h2 className="min-w-0 truncate text-body font-medium text-fg">
           {reveal.kind === "created"
             ? `“${reveal.service.title}” is ready`
             : `New webhook URL for “${reveal.service.title}”`}
         </h2>
-        <button
-          type="button"
-          onClick={onDismiss}
-          className="text-[15px] text-ink-muted transition-colors hover:text-white"
-        >
+        <Button onClick={onDismiss} size="sm" variant="ghost">
           Done
-        </button>
+        </Button>
       </div>
-      <p className="mb-4 text-sm text-ink-muted">
+      <p className="mb-4 text-small text-fg-muted">
         This URL is encrypted at rest and remains available from the webhook's copy button.
       </p>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0 flex-1 rounded-2xl bg-panel py-1 pr-1 pl-4">
-          <CopyField value={reveal.webhookUrl} />
-        </div>
-        <button
-          type="button"
-          onClick={copyAgentPrompt}
-          className={`${primaryButtonSmall} shrink-0 self-start sm:self-auto`}
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+        <CopyField className="min-w-0 flex-1" value={reveal.webhookUrl} />
+        <Button
+          className="shrink-0 self-start sm:self-auto"
+          onClick={() => void copyAgentPrompt()}
+          variant="primary"
         >
-          {agentPromptCopied ? "Agent prompt copied" : "Copy agent prompt"}
-        </button>
+          <StableCopyLabel
+            copied={agentPromptCopied}
+            copiedLabel="Agent prompt copied"
+            label="Copy agent prompt"
+          />
+        </Button>
       </div>
-    </section>
+    </Card>
   );
 }
 
@@ -734,39 +779,15 @@ function ServiceModal({
   /** Offered on a personal webhook when one of the viewer's teams has an on-call group. */
   onUseAsSource?: () => void;
 }) {
+  const formId = useId();
+  const titleId = useId();
+  const imageUrlId = useId();
+  const urlId = useId();
   const [title, setTitle] = useState(service?.title ?? "");
   const [imageUrl, setImageUrl] = useState(service?.imageUrl ?? "");
   const [url, setUrl] = useState(service?.url ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [closing, setClosing] = useState(false);
-  const titleInputRef = useRef<HTMLInputElement>(null);
-  const panelRef = useRef<HTMLFormElement>(null);
-  useModalFocus(panelRef);
-
-  const close = useCallback(
-    (afterClose: () => void = onCancel) => {
-      if (closing) return;
-      setClosing(true);
-      window.setTimeout(afterClose, 120);
-    },
-    [closing, onCancel],
-  );
-
-  useEffect(() => {
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const focusFrame = window.requestAnimationFrame(() => titleInputRef.current?.focus());
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) close();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.cancelAnimationFrame(focusFrame);
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [busy, close]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -780,10 +801,10 @@ function ServiceModal({
       };
       if (service) {
         const response = await api.updateService(service.id, input);
-        close(() => onUpdated?.(response.service));
+        onUpdated?.(response.service);
       } else {
         const response = await api.createService(input);
-        close(() => onCreated?.(response));
+        onCreated?.(response);
       }
     } catch (err) {
       setError(
@@ -791,100 +812,80 @@ function ServiceModal({
           ? err.message
           : `Could not ${service ? "update" : "create"} the webhook`,
       );
-    } finally {
       setBusy(false);
     }
   };
 
-  const inputClass = "hark-field px-3 py-2.5 text-base sm:text-[15px]";
-
   return (
-    <div className={`hark-modal-backdrop ${closing ? "is-closing" : ""}`}>
-      {/* Clicking outside closes; the keyboard has the × button and Escape. */}
-      <button
-        aria-hidden="true"
-        className="hark-modal-dismiss"
-        disabled={busy}
-        onClick={() => close()}
-        tabIndex={-1}
-        type="button"
-      />
-      <form
-        aria-labelledby="service-form-title"
-        aria-modal="true"
-        className="hark-modal-panel hark-glass hark-glass-strong"
-        onSubmit={submit}
-        ref={panelRef}
-        role="dialog"
-        tabIndex={-1}
-      >
-        <div className="mb-6 flex items-start justify-between gap-6">
-          <div>
-            <h2 id="service-form-title" className="text-xl font-medium text-white">
-              {service ? "Edit webhook" : "New webhook"}
-            </h2>
-            <p className="mt-1 text-[15px] text-ink-muted">
-              {service ? "Update this webhook's defaults." : "Set the defaults for this webhook."}
-            </p>
-          </div>
-          <button
-            aria-label="Close"
-            className={closeButton}
-            disabled={busy}
-            onClick={() => close()}
-            type="button"
+    <Dialog
+      busy={busy}
+      description={
+        service ? "Update this webhook's defaults." : "Set the defaults for this webhook."
+      }
+      footer={
+        <DialogFooter>
+          <Button disabled={busy} onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button
+            disabled={title.trim().length === 0}
+            form={formId}
+            loading={busy}
+            type="submit"
+            variant="primary"
           >
-            ×
-          </button>
-        </div>
-        <div className="space-y-4">
-          <label className="block">
-            <span className="mb-1.5 block text-sm text-ink-muted">Title (sender name)</span>
-            <input
-              className={inputClass}
-              ref={titleInputRef}
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Acme CRM"
-              maxLength={80}
-              required
-            />
-          </label>
-          <label className="block">
-            <span className="mb-1.5 block text-sm text-ink-muted">
-              Avatar image URL <span className="font-normal">(optional)</span>
-            </span>
-            <input
-              className={inputClass}
-              type="url"
-              value={imageUrl}
-              onChange={(e) => setImageUrl(e.target.value)}
-              placeholder="https://example.com/logo.png"
-            />
-          </label>
-          <label className="block">
-            <span className="mb-1.5 block text-sm text-ink-muted">
-              Destination URL <span className="font-normal">(optional, opened on tap)</span>
-            </span>
-            <input
-              className={inputClass}
-              type="url"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://example.com/dashboard"
-            />
-            <span className="mt-1.5 block text-[13px] text-ink-faint">
-              Supports web URLs, app deep links, and shortcuts://run-shortcut URLs.
-            </span>
-          </label>
-        </div>
+            {service ? "Save changes" : "Create webhook"}
+          </Button>
+        </DialogFooter>
+      }
+      onClose={onCancel}
+      open
+      title={service ? "Edit webhook" : "New webhook"}
+    >
+      <form className="space-y-4" id={formId} onSubmit={submit}>
+        <Field htmlFor={titleId} label="Title (sender name)">
+          <Input
+            data-autofocus
+            id={titleId}
+            maxLength={80}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Acme CRM"
+            required
+            value={title}
+          />
+        </Field>
+        <Field htmlFor={imageUrlId} label="Avatar image URL" optional>
+          <Input
+            id={imageUrlId}
+            mono
+            onChange={(e) => setImageUrl(e.target.value)}
+            placeholder="https://example.com/logo.png"
+            type="url"
+            value={imageUrl}
+          />
+        </Field>
+        <Field
+          hint="Opened on tap. Supports web URLs, app deep links, and shortcuts://run-shortcut URLs."
+          htmlFor={urlId}
+          label="Destination URL"
+          optional
+        >
+          <Input
+            id={urlId}
+            mono
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://example.com/dashboard"
+            type="url"
+            value={url}
+          />
+        </Field>
         {service && !service.oncallGroup && onUseAsSource ? (
-          <p className="mt-5 rounded-2xl bg-panel px-4 py-3 text-sm text-pretty text-ink-muted">
+          <p className="rounded-control border border-edge bg-band/60 px-3.5 py-2.5 text-small text-pretty text-fg-muted">
             This webhook notifies only you. To have it page whoever is on call in a team instead,{" "}
             <button
-              className="text-white underline underline-offset-4"
+              className="link disabled:cursor-default disabled:text-fg-disabled"
               disabled={busy}
-              onClick={() => close(onUseAsSource)}
+              onClick={onUseAsSource}
               type="button"
             >
               use it as a source
@@ -893,43 +894,35 @@ function ServiceModal({
           </p>
         ) : null}
         {service?.oncallGroup ? (
-          <p className="mt-5 rounded-2xl bg-panel px-4 py-3 text-sm text-pretty text-ink-muted">
+          <p className="rounded-control border border-edge bg-band/60 px-3.5 py-2.5 text-small text-pretty text-fg-muted">
             This is a source: what arrives pages {service.oncallGroup.name} in{" "}
             {service.oncallGroup.teamName}.
           </p>
         ) : null}
-        {error ? (
-          <p className="mt-3 text-sm text-danger" role="alert">
-            {error}
-          </p>
-        ) : null}
-        <div className="mt-6 flex justify-end gap-2">
-          <button type="button" disabled={busy} onClick={() => close()} className={secondaryButton}>
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={busy || title.trim().length === 0}
-            className={primaryButtonSmall}
-          >
-            {busy
-              ? service
-                ? "Saving…"
-                : "Creating…"
-              : service
-                ? "Save changes"
-                : "Create webhook"}
-          </button>
-        </div>
+        <FormError message={error} />
       </form>
-    </div>
+    </Dialog>
   );
 }
 
 function Devices({ devices, onRemoved }: { devices: DeviceDto[] | null; onRemoved: () => void }) {
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { confirm, dialog } = useConfirm();
+
+  const copyId = async (deviceId: string) => {
+    try {
+      await navigator.clipboard.writeText(deviceId);
+      setCopiedId(deviceId);
+      window.setTimeout(
+        () => setCopiedId((current) => (current === deviceId ? null : current)),
+        1600,
+      );
+    } catch {
+      // Clipboard access can be unavailable outside a secure context.
+    }
+  };
 
   const remove = async (device: DeviceDto) => {
     const confirmed = await confirm({
@@ -953,7 +946,7 @@ function Devices({ devices, onRemoved }: { devices: DeviceDto[] | null; onRemove
 
   return (
     <section aria-label="Your devices">
-      {devices === null ? <p className="py-4 text-ink-faint">Loading devices…</p> : null}
+      {devices === null ? <p className="py-4 text-small text-fg-muted">Loading devices…</p> : null}
       {devices !== null && !devices.some((device) => device.active) ? (
         <div className={devices.length > 0 ? "mb-5" : ""}>
           <PhoneStrip />
@@ -967,7 +960,7 @@ function Devices({ devices, onRemoved }: { devices: DeviceDto[] | null; onRemove
               key={device.id}
             >
               <div className="min-w-0 flex-1">
-                <p className="flex items-center gap-2 font-medium text-white">
+                <p className="flex items-center gap-2 text-table font-medium text-fg">
                   <span className="truncate">{device.deviceName ?? "iPhone"}</span>
                   {device.active ? (
                     <Badge tone="ok">Active</Badge>
@@ -975,8 +968,8 @@ function Devices({ devices, onRemoved }: { devices: DeviceDto[] | null; onRemove
                     <Badge tone="outline">Inactive</Badge>
                   )}
                 </p>
-                <p className="truncate font-mono text-xs text-ink-faint">{device.id}</p>
-                <p className="mt-0.5 text-[13px] text-ink-faint">
+                <p className="truncate font-mono text-micro text-fg-muted">{device.id}</p>
+                <p className="mt-0.5 text-small text-fg-muted tabular-nums">
                   {device.liveActivitiesCapable
                     ? `Live Activities ready · ${device.liveActivityTokenEnvironment} · refreshed ${new Date(
                         device.liveActivityTokenUpdatedAt ?? device.lastSeenAt,
@@ -985,31 +978,23 @@ function Devices({ devices, onRemoved }: { devices: DeviceDto[] | null; onRemove
                 </p>
               </div>
               <div className="flex shrink-0 gap-2">
-                <button
-                  type="button"
-                  onClick={() => void navigator.clipboard.writeText(device.id)}
-                  className={rowButton}
-                >
-                  Copy ID
-                </button>
-                <button
-                  type="button"
-                  disabled={busyId === device.id}
+                <Button onClick={() => void copyId(device.id)} size="sm">
+                  <StableCopyLabel copied={copiedId === device.id} label="Copy ID" />
+                </Button>
+                <Button
+                  loading={busyId === device.id}
                   onClick={() => void remove(device)}
-                  className={rowDangerButton}
+                  size="sm"
+                  variant="danger"
                 >
                   Remove
-                </button>
+                </Button>
               </div>
             </li>
           ))}
         </ul>
       ) : null}
-      {error ? (
-        <p className="mt-3 text-sm text-danger" role="alert">
-          {error}
-        </p>
-      ) : null}
+      <FormError className="mt-3" message={error} />
       {dialog}
     </section>
   );
@@ -1024,10 +1009,10 @@ function LiveActivities({ activities }: { activities: LiveActivityDto[] | null }
         {activities.map((activity) => (
           <li className="flex items-center justify-between gap-4 py-3.5" key={activity.id}>
             <div className="min-w-0">
-              <p className="truncate font-medium text-white">{activity.props.title}</p>
-              <p className="truncate text-sm text-ink-muted">{activity.props.status}</p>
+              <p className="truncate text-table font-medium text-fg">{activity.props.title}</p>
+              <p className="truncate text-small text-fg-muted">{activity.props.status}</p>
             </div>
-            <p className="shrink-0 font-mono text-xs text-ink-faint">
+            <p className="shrink-0 font-mono text-micro text-fg-muted tabular-nums">
               seq {activity.sequence} · {activity.status}
             </p>
           </li>
@@ -1049,19 +1034,21 @@ function ActivityLog({
     <section aria-labelledby="activity-heading" className="mt-9">
       <SectionTitle
         action={
-          <button type="button" onClick={() => void onRefresh()} className={rowButton}>
+          <Button onClick={() => void onRefresh()} size="sm">
             Refresh
-          </button>
+          </Button>
         }
         hint="The latest requests to your webhooks, and whether an iPhone got them."
         id="activity-heading"
         title="Deliveries"
       />
-      {events === null ? <p className="py-4 text-ink-faint">Loading deliveries…</p> : null}
+      {events === null ? (
+        <p className="py-4 text-small text-fg-muted">Loading deliveries…</p>
+      ) : null}
       {events?.length === 0 ? (
         <EmptyState title="No requests yet">
           A request shows up here the moment a webhook receives it.{" "}
-          <Link className="hark-link" to="/dashboard/setup/webhook">
+          <Link className="link" to="/dashboard/setup/webhook">
             Send the first one
           </Link>
           .
@@ -1080,18 +1067,18 @@ function ActivityLog({
 
 function ServiceList({ services }: { services: ServiceDto[] | null }) {
   const { editService, revealRotated, refresh } = useDashboard();
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busy, setBusy] = useState<{ id: string; kind: "rotate" | "remove" } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const { confirm, dialog } = useConfirm();
 
   if (services === null) {
-    return <p className="py-4 text-ink-faint">Loading webhooks…</p>;
+    return <p className="py-4 text-small text-fg-muted">Loading webhooks…</p>;
   }
   if (services.length === 0) {
     return (
       <EmptyState title="No webhooks yet">
         A webhook is a secret URL you can POST to from CI, a cron job or anything else.{" "}
-        <Link className="hark-link" to="/dashboard/setup/webhook">
+        <Link className="link" to="/dashboard/setup/webhook">
           Create your first one
         </Link>{" "}
         and send it a request.
@@ -1106,11 +1093,11 @@ function ServiceList({ services }: { services: ServiceDto[] | null }) {
       confirmLabel: "Rotate token",
     });
     if (!confirmed) return;
-    setBusyId(svc.id);
+    setBusy({ id: svc.id, kind: "rotate" });
     try {
       revealRotated(await api.rotateServiceToken(svc.id));
     } finally {
-      setBusyId(null);
+      setBusy(null);
     }
   };
 
@@ -1122,12 +1109,12 @@ function ServiceList({ services }: { services: ServiceDto[] | null }) {
       destructive: true,
     });
     if (!confirmed) return;
-    setBusyId(svc.id);
+    setBusy({ id: svc.id, kind: "remove" });
     try {
       await api.deleteService(svc.id);
       void refresh();
     } finally {
-      setBusyId(null);
+      setBusy(null);
     }
   };
 
@@ -1149,76 +1136,60 @@ function ServiceList({ services }: { services: ServiceDto[] | null }) {
     <>
       <ul className={LIST_PANEL}>
         {services.map((svc) => (
-          <li key={svc.id} className="flex flex-wrap items-center gap-x-3 gap-y-2.5 py-3.5">
-            {svc.imageUrl ? (
-              <img
-                src={svc.imageUrl}
-                alt=""
-                className="size-9 shrink-0 rounded-full object-cover ring-1 ring-white/15"
-              />
-            ) : (
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-white text-sm font-medium text-green">
-                {svc.title.slice(0, 1).toUpperCase()}
-              </div>
-            )}
+          <li className="flex flex-wrap items-center gap-x-3 gap-y-2.5 py-3.5" key={svc.id}>
+            <Avatar image={svc.imageUrl} name={svc.title} size="md" />
             <div className="min-w-0 flex-1">
-              <p className="truncate font-medium text-white">{svc.title}</p>
+              <p className="truncate text-table font-medium text-fg">{svc.title}</p>
               {svc.oncallGroup ? (
-                <p className="truncate text-[13px] text-ink-faint">
+                <p className="truncate text-small text-fg-muted">
                   A source: pages {svc.oncallGroup.name} in {svc.oncallGroup.teamName} ·{" "}
                   <Link
-                    className="hark-link"
+                    className="link"
                     to={`/dashboard/teams/${encodeURIComponent(svc.oncallGroup.teamId)}/sources/${svc.id}`}
                   >
                     open the source
                   </Link>
                 </p>
               ) : (
-                <p className="truncate text-[13px] text-ink-faint">
+                <p className="truncate text-small text-fg-muted tabular-nums">
                   {svc.url ?? "No destination URL"} · created{" "}
                   {new Date(svc.createdAt).toLocaleDateString()}
                 </p>
               )}
             </div>
             <div className="flex w-full flex-wrap gap-2 pl-12 sm:w-auto sm:shrink-0 sm:justify-end sm:pl-0">
-              <button
-                type="button"
+              <Button
                 disabled={!svc.webhookUrl}
+                onClick={() => void copy(svc)}
+                size="sm"
                 title={
                   svc.webhookUrl
                     ? "Copy webhook URL"
                     : "Rotate this legacy token once to make its URL copyable"
                 }
-                onClick={() => void copy(svc)}
-                className={rowButton}
               >
-                {copiedId === svc.id ? "Copied" : "Copy webhook"}
-              </button>
-              <button
-                type="button"
-                disabled={busyId === svc.id}
-                onClick={() => editService(svc)}
-                className={rowButton}
-              >
+                <StableCopyLabel copied={copiedId === svc.id} label="Copy webhook" />
+              </Button>
+              <Button disabled={busy?.id === svc.id} onClick={() => editService(svc)} size="sm">
                 Edit
-              </button>
-
-              <button
-                type="button"
-                disabled={busyId === svc.id}
+              </Button>
+              <Button
+                disabled={busy?.id === svc.id}
+                loading={busy?.id === svc.id && busy.kind === "rotate"}
                 onClick={() => void rotate(svc)}
-                className={rowButton}
+                size="sm"
               >
                 Rotate token
-              </button>
-              <button
-                type="button"
-                disabled={busyId === svc.id}
+              </Button>
+              <Button
+                disabled={busy?.id === svc.id}
+                loading={busy?.id === svc.id && busy.kind === "remove"}
                 onClick={() => void remove(svc)}
-                className={rowDangerButton}
+                size="sm"
+                variant="danger"
               >
                 Delete
-              </button>
+              </Button>
             </div>
           </li>
         ))}

@@ -1,7 +1,6 @@
 import type { DeviceDto, TeamInvitePreviewDto, TeamJoinResponse } from "@hark/contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
-import { AppleButton } from "../components/AppleButton";
 import { TeamMark } from "../components/DashboardKit";
 import {
   GetTheApp,
@@ -9,14 +8,21 @@ import {
   Listening,
   useSignInProvider,
 } from "../components/dashboard/GetTheApp";
-import { CheckIcon } from "../components/dashboard/icons";
-import { GoogleButton } from "../components/GoogleButton";
-import { APP_STORE_URL, Brand } from "../components/SiteChrome";
-import { primaryButton, secondaryButton, textLink } from "../components/ui";
+import { APP_STORE_URL } from "../components/SiteChrome";
 import { ApiRequestError, api } from "../lib/api";
 import { signInWithApple, signInWithGoogle, signOut, useSession } from "../lib/auth";
 import { usePoll } from "../lib/dashboard";
-import { withArticle } from "../lib/teams";
+import { ROLE_LABELS, withArticle } from "../lib/teams";
+import {
+  Button,
+  buttonStyles,
+  CheckIcon,
+  FormError,
+  KeyValueList,
+  KeyValueRow,
+  Spinner,
+  StatusDot,
+} from "../ui";
 
 type Preview =
   | { kind: "loading" }
@@ -28,8 +34,6 @@ type Outcome =
   | { kind: "idle" }
   | { kind: "joined"; response: TeamJoinResponse }
   | { kind: "error"; message: string };
-
-const TITLE = "text-[26px] leading-[1.15] font-medium tracking-[-0.015em] text-balance text-white";
 
 /**
  * `/join/:code`: a team invite. On an iPhone or iPad it hands over to the
@@ -50,6 +54,13 @@ export function Join() {
   // The invite reads differently for each account, so it is looked up again when the account changes.
   const viewerId = session?.user.id ?? null;
   const loadedCode = useRef<string | null>(null);
+
+  useLayoutEffect(() => {
+    document.documentElement.dataset.ui = "dark";
+    return () => {
+      delete document.documentElement.dataset.ui;
+    };
+  }, []);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: viewerId is a trigger; the request carries the session itself
   useEffect(() => {
@@ -101,30 +112,47 @@ export function Join() {
   const alreadyIn = Boolean(viewer && (viewer.member || viewer.acceptedByViewer) && viewer.teamId);
 
   return (
-    <div className="flex min-h-dvh flex-col">
-      <header className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between gap-4 px-6">
-        <Brand />
-        {session ? (
-          <span className="max-w-56 truncate text-sm text-ink-faint">{session.user.email}</span>
-        ) : null}
-      </header>
+    <div
+      className="scroll-area flex h-dvh flex-col bg-shell font-ui text-body text-fg"
+      data-ui="dark"
+    >
+      <main className="mx-auto flex w-full max-w-lg flex-1 items-center px-4 py-10 sm:px-6">
+        <section
+          aria-live="polite"
+          className="sunk w-full rounded-well border border-edge-strong bg-well p-6 sm:p-8"
+        >
+          <header className="mb-6 flex items-center justify-between gap-4 border-b border-edge pb-4">
+            <Link
+              className="inline-flex shrink-0 items-center gap-2 text-body font-medium text-fg t-quick hover:text-primary-hover"
+              to="/"
+            >
+              <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-brand" />
+              Hark
+            </Link>
+            {session ? (
+              <span className="min-w-0 max-w-56 truncate text-small text-fg-muted">
+                {session.user.email}
+              </span>
+            ) : null}
+          </header>
 
-      <main className="mx-auto flex w-full max-w-lg flex-1 items-center px-4 pb-20 sm:px-6">
-        <section aria-live="polite" className="hark-glass w-full rounded-3xl p-5 sm:p-8">
           {preview.kind === "loading" ? (
-            <p className="text-[15px] text-ink-faint" role="status">
+            <p className="inline-flex items-center gap-2.5 text-body text-fg-muted" role="status">
+              <Spinner />
               Checking your invite…
             </p>
           ) : null}
 
           {preview.kind === "invalid" ? (
             <>
-              <h1 className={TITLE}>This invite link doesn't work</h1>
-              <p className="mt-3 text-[15px] leading-relaxed text-ink-muted">
+              <h1 className="text-title font-medium text-balance text-fg">
+                This invite link doesn't work
+              </h1>
+              <p className="mt-2.5 text-body text-fg-muted">
                 It may have expired, been revoked or already been used. Ask the person who invited
                 you for a new link.
               </p>
-              <Link className={`${secondaryButton} mt-6 h-11`} to="/">
+              <Link className={buttonStyles({ variant: "secondary" }, "mt-6")} to="/">
                 Go to Hark
               </Link>
             </>
@@ -132,8 +160,10 @@ export function Join() {
 
           {preview.kind === "error" ? (
             <>
-              <h1 className={TITLE}>Couldn't load this invite</h1>
-              <p className="mt-3 text-[15px] leading-relaxed text-ink-muted">
+              <h1 className="text-title font-medium text-balance text-fg">
+                Couldn't load this invite
+              </h1>
+              <p className="mt-2.5 text-body text-fg-muted">
                 Something went wrong on our side. Refresh the page to try again.
               </p>
             </>
@@ -162,29 +192,38 @@ export function Join() {
               <InviteSummary invite={preview.invite} />
 
               {outcome.kind === "error" ? (
-                <div
-                  className="mt-5 rounded-2xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-danger"
-                  role="alert"
-                >
-                  {outcome.message}
-                </div>
+                <FormError className="mt-4" message={outcome.message} />
               ) : null}
 
               {onAppleMobile ? (
                 <OpenInApp code={code} email={session?.user.email ?? null} />
               ) : isPending ? (
-                <p className="mt-6 text-[15px] text-ink-faint">Checking your session…</p>
+                <p className="mt-6 text-small text-fg-muted">Checking your session…</p>
               ) : !session ? (
                 <div className="mt-6">
-                  <p className="mb-1 text-[15px] text-white">Sign in to accept the invite.</p>
-                  <p className="mb-4 text-sm text-pretty text-ink-muted">
+                  <p className="text-body font-medium text-fg">Sign in to accept the invite.</p>
+                  <p className="mt-1 mb-4 text-small text-pretty text-fg-muted">
                     {preview.invite.emailHint
                       ? `This invite is for ${preview.invite.emailHint}, so sign in with the Apple or Google account that has that address. Use the same one in the Hark app on your iPhone.`
                       : "Use the Apple or Google account you'll use in the Hark app on your iPhone. The team is added to that account."}
                   </p>
-                  <div className="flex flex-wrap gap-3">
-                    <AppleButton onClick={() => void signInWithApple(callbackURL)} />
-                    <GoogleButton onClick={() => void signInWithGoogle(callbackURL)} />
+                  <div className="flex flex-col gap-2.5 sm:flex-row">
+                    <Button
+                      className="h-10 w-full sm:flex-1"
+                      onClick={() => void signInWithApple(callbackURL)}
+                      variant="primary"
+                    >
+                      <AppleMark />
+                      Sign in with Apple
+                    </Button>
+                    <Button
+                      className="h-10 w-full sm:flex-1"
+                      onClick={() => void signInWithGoogle(callbackURL)}
+                      variant="secondary"
+                    >
+                      <GoogleMark />
+                      Sign in with Google
+                    </Button>
                   </div>
                 </div>
               ) : viewer?.emailMatches === false ? (
@@ -208,25 +247,54 @@ export function Join() {
   );
 }
 
+function AppleMark() {
+  return (
+    <svg aria-hidden="true" fill="currentColor" height="16" viewBox="0 0 17 19" width="14">
+      <path d="M13.97 10.08c-.02-2.23 1.82-3.32 1.9-3.37a4.08 4.08 0 0 0-3.2-1.73c-1.35-.14-2.66.81-3.35.81-.7 0-1.77-.8-2.92-.77a4.25 4.25 0 0 0-3.58 2.19c-1.55 2.68-.4 6.62 1.09 8.8.74 1.07 1.6 2.26 2.75 2.22 1.12-.05 1.54-.71 2.89-.71 1.34 0 1.74.71 2.9.68 1.2-.02 1.95-1.07 2.66-2.15a8.8 8.8 0 0 0 1.22-2.48 3.86 3.86 0 0 1-2.36-3.5ZM11.8 3.55A3.9 3.9 0 0 0 12.7.7a4 4 0 0 0-2.6 1.35 3.72 3.72 0 0 0-.92 2.74 3.3 3.3 0 0 0 2.62-1.24Z" />
+    </svg>
+  );
+}
+
+function GoogleMark() {
+  return (
+    <svg aria-hidden="true" fill="currentColor" height="15" viewBox="0 0 18 18" width="15">
+      <path d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.92a8.78 8.78 0 0 0 2.68-6.62Z" />
+      <path d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.26c-.8.54-1.84.86-3.04.86-2.34 0-4.32-1.58-5.03-3.7H.96v2.32A9 9 0 0 0 9 18Z" />
+      <path d="M3.97 10.72a5.41 5.41 0 0 1 0-3.44V4.96H.96a9 9 0 0 0 0 8.08l3.01-2.32Z" />
+      <path d="M9 3.58c1.32 0 2.5.45 3.44 1.35l2.58-2.59A9 9 0 0 0 .96 4.96l3.01 2.32C4.68 5.16 6.66 3.58 9 3.58Z" />
+    </svg>
+  );
+}
+
 function InviteSummary({ invite }: { invite: TeamInvitePreviewDto }) {
   return (
     <>
       <div className="flex items-center gap-3.5">
         <TeamMark name={invite.teamName} size="lg" />
         <div className="min-w-0">
-          <h1 className={TITLE}>Join {invite.teamName}</h1>
-          <p className="mt-1 text-[15px] text-ink-muted">
+          <h1 className="break-words text-title font-medium text-balance text-fg">
+            Join {invite.teamName}
+          </h1>
+          <p className="mt-0.5 text-small text-fg-muted tabular-nums">
             {invite.memberCount} {invite.memberCount === 1 ? "member" : "members"} on Hark
           </p>
         </div>
       </div>
-      <p className="mt-5 text-[15px] leading-relaxed text-pretty text-ink-muted">
+      <p className="mt-4 text-small text-pretty text-fg-muted">
         {invite.invitedBy} invited you to join as {`${withArticle(invite.role)}.`} You'll get the
         team's apps in Hark and can take a turn on call.
       </p>
-      <p className="mt-2 text-[13px] text-ink-faint">
-        Invite expires {new Date(invite.expiresAt).toLocaleDateString()}.
-      </p>
+      <KeyValueList className="mt-5">
+        <KeyValueRow label="Invited by" value={invite.invitedBy} />
+        <KeyValueRow label="Role" value={ROLE_LABELS[invite.role]} />
+        {invite.emailHint ? <KeyValueRow label="For" mono value={invite.emailHint} /> : null}
+        <KeyValueRow
+          label="Expires"
+          value={
+            <span className="tabular-nums">{new Date(invite.expiresAt).toLocaleDateString()}</span>
+          }
+        />
+      </KeyValueList>
     </>
   );
 }
@@ -238,25 +306,28 @@ function InviteSummary({ invite }: { invite: TeamInvitePreviewDto }) {
 function OpenInApp({ code, email }: { code: string; email: string | null }) {
   return (
     <div className="mt-6">
-      <div className="flex flex-col gap-3">
-        <a className={`${primaryButton} w-full`} href={`hark://join/${encodeURIComponent(code)}`}>
+      <div className="flex flex-col gap-2.5">
+        <a
+          className={buttonStyles({ variant: "primary" }, "h-10 w-full")}
+          href={`hark://join/${encodeURIComponent(code)}`}
+        >
           Open in Hark
         </a>
         <a
-          className={`${secondaryButton} h-11 w-full`}
+          className={buttonStyles({ variant: "secondary" }, "h-10 w-full")}
           href={APP_STORE_URL}
           rel="noopener noreferrer"
         >
           Get Hark on the App Store
         </a>
       </div>
-      <p className="mt-4 text-sm text-pretty text-ink-muted">
+      <p className="mt-4 text-small text-pretty text-fg-muted">
         You join in the Hark app, where you sign in once. Don't have it yet? Get it from the App
         Store, sign in, then open this link again.
       </p>
       {email ? (
-        <p className="mt-2 text-sm text-pretty text-ink-muted">
-          You're signed in on this site as <span className="text-white">{email}</span>. Use the same
+        <p className="mt-2 text-small text-pretty text-fg-muted">
+          You're signed in on this site as <span className="text-fg">{email}</span>. Use the same
           account in the app.
         </p>
       ) : null}
@@ -269,26 +340,29 @@ function WrongAccount({ email, hint }: { email: string; hint: string }) {
   const [switching, setSwitching] = useState(false);
   return (
     <div className="mt-6">
-      <div className="rounded-2xl bg-warn/[0.07] px-4 py-3 ring-1 ring-warn/35 ring-inset">
-        <p className="text-[15px] text-pretty text-white">This invite is for {hint}.</p>
-        <p className="mt-1 text-sm text-pretty text-ink-muted">
-          You're signed in as <span className="text-white">{email}</span>, so it can't be used from
+      <div className="rounded-control border border-edge bg-band/60 px-4 py-3">
+        <p className="flex items-center gap-2 text-body font-medium text-pretty text-fg">
+          <StatusDot tone="warning" />
+          <span>This invite is for {hint}.</span>
+        </p>
+        <p className="mt-1 text-small text-pretty text-fg-muted">
+          You're signed in as <span className="text-fg">{email}</span>, so it can't be used from
           this account. Sign in with the account that has that address, or ask for an invite to this
           one.
         </p>
       </div>
-      <button
-        className={`${primaryButton} mt-4 w-full`}
-        disabled={switching}
+      <Button
+        className="mt-4 h-10 w-full"
+        loading={switching}
         onClick={() => {
           setSwitching(true);
           // Signing out leaves this page in place, now offering both sign-in buttons.
           void signOut().finally(() => setSwitching(false));
         }}
-        type="button"
+        variant="primary"
       >
-        {switching ? "Signing out…" : "Use another account"}
-      </button>
+        Use another account
+      </Button>
     </div>
   );
 }
@@ -309,12 +383,12 @@ function AcceptAs({
   const [switching, setSwitching] = useState(false);
   return (
     <div className="mt-6">
-      <div className="rounded-2xl bg-panel px-4 py-3">
-        <p className="text-[13px] text-ink-faint">Joining as</p>
+      <div className="rounded-control border border-edge bg-band/60 px-4 py-3">
+        <p className="text-micro text-fg-muted">Joining as</p>
         <p className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-          <span className="min-w-0 truncate font-medium text-white">{email}</span>
+          <span className="min-w-0 truncate font-medium text-fg">{email}</span>
           <button
-            className="text-sm text-ink-muted underline underline-offset-4 hover:text-white disabled:opacity-50"
+            className="link text-small disabled:cursor-default disabled:text-fg-disabled"
             disabled={busy || switching}
             onClick={() => {
               setSwitching(true);
@@ -326,19 +400,20 @@ function AcceptAs({
             {switching ? "Signing out…" : "Use another account"}
           </button>
         </p>
-        <p className="mt-1.5 text-[13px] text-pretty text-ink-faint">
+        <p className="mt-1.5 text-micro text-pretty text-fg-muted">
           {provider ? `Signed in with ${provider}. ` : ""}Sign in to the Hark app on your iPhone
           with this same account, or the team won't be there.
         </p>
       </div>
-      <button
-        className={`${primaryButton} mt-4 w-full`}
-        disabled={busy || switching}
+      <Button
+        className="mt-4 h-10 w-full"
+        disabled={switching}
+        loading={busy}
         onClick={onAccept}
-        type="button"
+        variant="primary"
       >
-        {busy ? "Joining…" : `Join ${teamName}`}
-      </button>
+        Join {teamName}
+      </Button>
     </div>
   );
 }
@@ -379,37 +454,38 @@ function Joined({
       <div className="flex items-center gap-3.5">
         <TeamMark name={teamName} size="lg" />
         <div className="min-w-0">
-          <h1 className={TITLE}>
+          <h1 className="break-words text-title font-medium text-balance text-fg">
             {joined ? `You're in ${teamName}` : `You're already in ${teamName}`}
           </h1>
-          <p className="mt-1 text-[15px] text-ink-muted">
+          <p className="mt-0.5 text-small text-fg-muted">
             {phone ? "And you can be paged." : "One thing left before you can be paged."}
           </p>
         </div>
       </div>
 
       {devices === null ? (
-        <p className="mt-6 text-[15px] text-ink-faint" role="status">
+        <p className="mt-6 inline-flex items-center gap-2.5 text-small text-fg-muted" role="status">
+          <Spinner />
           Checking for your iPhone…
         </p>
       ) : phone ? (
-        <div className="mt-6 flex items-center gap-3 rounded-2xl bg-mint/10 px-4 py-3 ring-1 ring-mint/35 ring-inset">
-          <span className="grid size-8 shrink-0 place-items-center rounded-full bg-mint text-green">
+        <div className="mt-6 flex items-center gap-3 border-y border-edge py-3.5">
+          <span className="grid size-7 shrink-0 place-items-center rounded-control border border-edge-strong bg-ok-wash text-ok-fg">
             <CheckIcon />
           </span>
-          <p className="min-w-0 text-[15px] text-ink">
-            <span className="font-medium text-white">{phone.deviceName ?? "Your iPhone"}</span> is
+          <p className="min-w-0 text-small text-fg-muted">
+            <span className="font-medium text-fg">{phone.deviceName ?? "Your iPhone"}</span> is
             signed in. Pages and the team's apps arrive there.
           </p>
         </div>
       ) : (
-        <div className="mt-6">
-          <h2 className="text-[17px] font-medium text-white">Get Hark on your iPhone</h2>
-          <p className="mt-1 mb-4 text-sm text-pretty text-ink-muted">
+        <div className="mt-6 border-t border-edge pt-5">
+          <h2 className="text-body font-medium text-fg">Get Hark on your iPhone</h2>
+          <p className="mt-1 mb-4 text-small text-pretty text-fg-muted">
             Pages ring your iPhone, so the team can't reach you until the app is signed in.
           </p>
           <GetTheApp email={email} />
-          <p className="mt-4 text-sm text-pretty text-ink-muted">
+          <p className="mt-4 text-small text-pretty text-fg-muted">
             When Hark asks, allow notifications, and Critical Alerts so pages ring through silent
             mode.
           </p>
@@ -417,7 +493,10 @@ function Joined({
         </div>
       )}
 
-      <Link className={`${textLink} mt-6`} to={`/dashboard/teams/${encodeURIComponent(teamId)}`}>
+      <Link
+        className="link mt-6 inline-flex items-center gap-1 text-small"
+        to={`/dashboard/teams/${encodeURIComponent(teamId)}`}
+      >
         Open {teamName} <span aria-hidden="true">→</span>
       </Link>
     </>

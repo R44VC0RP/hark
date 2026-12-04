@@ -1,14 +1,7 @@
 import type { OncallGroupDto } from "@hark/contracts";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import {
-  Badge,
-  ErrorText,
-  PageHeader,
-  SectionTitle,
-  useNarrowScreen,
-  useNow,
-} from "../../components/DashboardKit";
+import { SectionTitle, useNarrowScreen, useNow } from "../../components/DashboardKit";
 import { LadderSummary } from "../../components/dashboard/EscalationLadder";
 import {
   personTones,
@@ -19,8 +12,18 @@ import {
 import { ShiftCell } from "../../components/dashboard/ShiftCell";
 import { addLocalDays, shiftsBetween, startOfLocalDay } from "../../components/dashboard/schedule";
 import { GroupModal, rotationSummary, usePageOnCall } from "../../components/team/Oncall";
-import { primaryButtonSmall, rowButton, secondaryButton } from "../../components/ui";
 import { useTeam } from "../../lib/teams";
+import {
+  Badge,
+  Button,
+  buttonStyles,
+  EmptyState,
+  FormError,
+  PageHeader,
+  StatusDot,
+} from "../../ui";
+
+const PANEL = "rounded-card border border-edge bg-band/40 p-4 sm:p-5";
 
 /**
  * `/dashboard/teams/:teamId/oncall`: every group on one timeline, then each
@@ -54,58 +57,55 @@ export function TeamOncall() {
       <PageHeader
         actions={
           team.manage && (groups?.length ?? 0) > 0 ? (
-            <button className={primaryButtonSmall} onClick={() => setCreating(true)} type="button">
+            <Button onClick={() => setCreating(true)} variant="primary">
               New group
-            </button>
+            </Button>
           ) : null
         }
         description="Who is on call, and who gets paged when they don't answer."
         title="On call"
       />
 
-      {groups === null ? <p className="py-3 text-ink-faint">Loading on-call groups…</p> : null}
+      {groups === null ? (
+        <p className="py-3 text-small text-fg-muted">Loading on-call groups…</p>
+      ) : null}
 
       {groups?.length === 0 ? (
-        <div className="rounded-3xl border border-line bg-white/[0.03] px-6 py-9">
-          <div className="mx-auto max-w-md text-center">
-            <p className="text-[19px] font-medium text-white">Nobody is on call yet</p>
-            <p className="mt-2 text-pretty text-ink-muted">
-              A group is the people who take turns being on call. Pages go to whoever's turn it is,
-              then to the next person if they don't answer.
-            </p>
-            {team.manage ? (
-              <button
-                className={`${primaryButtonSmall} mt-5`}
-                onClick={() => setCreating(true)}
-                type="button"
-              >
-                Set up a rotation
-              </button>
+        <EmptyState
+          action={
+            team.manage ? (
+              <div className="flex flex-col items-center gap-3">
+                <Button onClick={() => setCreating(true)} variant="primary">
+                  Set up a rotation
+                </Button>
+                {members.length === 1 ? (
+                  <p className="text-small text-fg-muted">
+                    It's only you for now.{" "}
+                    <Link className="link" to={`${team.base}/people?invite=1`}>
+                      Invite people
+                    </Link>{" "}
+                    first, or start alone and add them later.
+                  </p>
+                ) : null}
+              </div>
             ) : (
-              <p className="mt-4 text-sm text-ink-faint">A team owner or admin sets this up.</p>
-            )}
-            {team.manage && members.length === 1 ? (
-              <p className="mt-4 text-sm text-ink-faint">
-                It's only you for now.{" "}
-                <Link className="hark-link" to={`${team.base}/people?invite=1`}>
-                  Invite people
-                </Link>{" "}
-                first, or start alone and add them later.
-              </p>
-            ) : null}
-          </div>
-        </div>
+              <p className="text-small text-fg-muted">A team owner or admin sets this up.</p>
+            )
+          }
+          description="A group is the people who take turns being on call. Pages go to whoever's turn it is, then to the next person if they don't answer."
+          title="Nobody is on call yet"
+        />
       ) : null}
 
       {groups && groups.length > 0 ? (
         <>
-          <section aria-labelledby="schedule-title" className="hark-glass rounded-3xl p-4 sm:p-5">
+          <section aria-labelledby="schedule-title" className={PANEL}>
             <SectionTitle
               hint={rangeLabel(from, days)}
               id="schedule-title"
               title={`The next ${days} days`}
             />
-            <div className="mt-6">
+            <div className="mt-4">
               <ScheduleTimeline
                 days={days}
                 from={from}
@@ -115,7 +115,7 @@ export function TeamOncall() {
                   name: group.name,
                   label: (
                     <Link
-                      className="hover:underline hover:underline-offset-4"
+                      className="t-quick hover:underline hover:underline-offset-4"
                       to={`${team.base}/oncall/${group.id}`}
                     >
                       {group.name}
@@ -132,7 +132,7 @@ export function TeamOncall() {
             <TimelineLegend overrides={hasOverrides} />
           </section>
 
-          <section aria-labelledby="groups-title" className="mt-9">
+          <section aria-labelledby="groups-title" className="mt-8">
             <SectionTitle id="groups-title" title="Groups" />
             <ul className="grid gap-4 xl:grid-cols-2">
               {groups.map((group) => (
@@ -143,11 +143,11 @@ export function TeamOncall() {
         </>
       ) : null}
 
-      <ErrorText>{team.error}</ErrorText>
+      <FormError className="mt-3" message={team.error} />
 
-      <p className="mt-7 text-sm text-ink-faint">
+      <p className="mt-7 text-small text-fg-muted">
         How pages reach you (ringing, Critical Alerts) is under{" "}
-        <Link className="hark-link" to={`${team.base}/people`}>
+        <Link className="link" to={`${team.base}/people`}>
           People
         </Link>
         .
@@ -182,30 +182,30 @@ function GroupCard({ group, now }: { group: OncallGroupDto; now: number }) {
   const next = group.upcoming.find((shift) => shift.startsAt !== current?.startsAt);
   const to = `${team.base}/oncall/${group.id}`;
   return (
-    <li className="hark-glass flex flex-col rounded-3xl p-4 sm:p-5">
+    <li className={`flex flex-col ${PANEL}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="flex items-center gap-2 text-[17px] font-medium text-white">
-            <Link className="truncate hover:underline hover:underline-offset-4" to={to}>
+          <h3 className="flex items-center gap-2 text-[16px] leading-6 font-medium text-fg">
+            <Link className="truncate t-quick hover:underline hover:underline-offset-4" to={to}>
               {group.name}
             </Link>
             {group.openPageCount > 0 ? (
-              <Badge tone="danger">{group.openPageCount} open</Badge>
+              <Badge tone="critical">{group.openPageCount} open</Badge>
             ) : null}
           </h3>
-          <p className="mt-0.5 text-[13px] text-ink-faint">{rotationSummary(group)}</p>
+          <p className="mt-0.5 text-small text-fg-muted">{rotationSummary(group)}</p>
         </div>
       </div>
 
       <dl className="mt-4 grid gap-3 sm:grid-cols-2">
         <ShiftCell
-          className="rounded-2xl bg-panel p-3.5"
+          className="sunk rounded-control bg-pit p-3.5"
           kind="now"
           shift={current}
           viewerId={team.viewer.id}
         />
         <ShiftCell
-          className="rounded-2xl bg-panel p-3.5"
+          className="sunk rounded-control bg-pit p-3.5"
           kind="next"
           shift={next ?? null}
           viewerId={team.viewer.id}
@@ -213,29 +213,25 @@ function GroupCard({ group, now }: { group: OncallGroupDto; now: number }) {
       </dl>
 
       <div className="mt-4">
-        <p className="mb-2 text-[13px] text-ink-faint">If nobody acknowledges</p>
+        <p className="mb-2 text-small text-fg-muted">If nobody acknowledges</p>
         <LadderSummary group={group} groups={team.groups ?? []} members={team.members} now={now} />
       </div>
 
       <div className="mt-auto flex flex-wrap gap-2 pt-5">
-        <Link className={secondaryButton} to={to}>
+        <Link className={buttonStyles({ variant: "secondary" })} to={to}>
           Schedule and steps
         </Link>
-        <button
-          className={`${rowButton} h-9 px-4 text-sm`}
-          disabled={test.busy}
-          onClick={() => void test.send(group)}
-          type="button"
-        >
-          {test.busy ? "Sending…" : "Page whoever is on call"}
-        </button>
+        <Button loading={test.busy} onClick={() => void test.send(group)} variant="ghost">
+          Page whoever is on call
+        </Button>
       </div>
       {test.status ? (
-        <p className="mt-3 rounded-2xl bg-white/12 px-4 py-2.5 text-sm text-white" role="status">
-          {test.status}
+        <p className="mt-3 flex items-center gap-2 text-small text-fg" role="status">
+          <StatusDot tone="ok" />
+          <span>{test.status}</span>
         </p>
       ) : null}
-      <ErrorText>{test.error}</ErrorText>
+      <FormError className="mt-3" message={test.error} />
       {test.dialog}
     </li>
   );

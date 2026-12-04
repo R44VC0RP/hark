@@ -1,15 +1,7 @@
 import type { EventDto, ServiceDto } from "@hark/contracts";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { CodeBlock } from "../../../components/CodeBlock";
-import {
-  ErrorText,
-  errorMessage,
-  Field,
-  INPUT,
-  relativeTime,
-  Select,
-} from "../../../components/DashboardKit";
+import { ErrorText, errorMessage, relativeTime, Select } from "../../../components/DashboardKit";
 import { activityLabel, curlExample } from "../../../components/DashboardParts";
 import { Listening, PhoneStrip } from "../../../components/dashboard/GetTheApp";
 import {
@@ -19,12 +11,9 @@ import {
   RecipePage,
   RecipeSteps,
 } from "../../../components/dashboard/Recipe";
-import { primaryButtonSmall, secondaryButton } from "../../../components/ui";
 import { api } from "../../../lib/api";
 import { personalWebhooks, useDashboard, usePoll } from "../../../lib/dashboard";
-
-const CODE =
-  "overflow-x-auto rounded-2xl bg-code p-4 font-mono text-[12.5px] leading-relaxed text-code-ink shadow-[inset_0_0_0_1px_rgb(255_255_255/0.08)]";
+import { Button, buttonStyles, CodeBlock, Field, FormError, Input } from "../../../ui";
 
 /**
  * `/dashboard/setup/webhook`: a webhook, then its first request. With
@@ -55,7 +44,7 @@ export function WebhookRecipe() {
     >
       <PhoneStrip quietWhenReady />
       {services === null ? (
-        <p className="text-ink-faint" role="status">
+        <p className="text-small text-fg-muted" role="status">
           Loading your webhooks…
         </p>
       ) : (
@@ -103,13 +92,16 @@ export function WebhookRecipe() {
               : `${service.title} works. It needs your iPhone to deliver to`
           }
         >
-          <Link className={secondaryButton} to="/dashboard/notifications">
+          <Link className={buttonStyles({ variant: "secondary" })} to="/dashboard/notifications">
             See its deliveries
           </Link>
-          <Link className={secondaryButton} to="/dashboard/setup/webhook?new=1">
+          <Link
+            className={buttonStyles({ variant: "secondary" })}
+            to="/dashboard/setup/webhook?new=1"
+          >
             Add another webhook
           </Link>
-          <Link className={secondaryButton} to="/dashboard/setup">
+          <Link className={buttonStyles({ variant: "secondary" })} to="/dashboard/setup">
             Set up something else
           </Link>
         </RecipeDone>
@@ -147,25 +139,21 @@ function CreateWebhook({
   };
 
   return (
-    <form className="flex flex-wrap items-end gap-3" onSubmit={submit}>
-      <div className="min-w-0 flex-1 basis-56">
-        <Field label="Name">
-          <input
-            className={INPUT}
+    <form onSubmit={submit}>
+      <div className="flex flex-wrap items-end gap-2.5">
+        <Field className="min-w-0 flex-1 basis-56" htmlFor="webhook-name" label="Name">
+          <Input
+            id="webhook-name"
             maxLength={80}
             onChange={(event) => setTitle(event.target.value)}
             required
             value={title}
           />
         </Field>
+        <Button disabled={title.trim().length === 0} loading={busy} type="submit" variant="primary">
+          Create webhook
+        </Button>
       </div>
-      <button
-        className={`${primaryButtonSmall} mb-0.5 h-11`}
-        disabled={busy || title.trim().length === 0}
-        type="submit"
-      >
-        {busy ? "Creating…" : "Create webhook"}
-      </button>
       <ErrorText>{error}</ErrorText>
     </form>
   );
@@ -183,7 +171,7 @@ function CreatedResult({
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
       <span>
-        <span className="text-ink">{service.title}</span> was created{" "}
+        <span className="font-medium text-fg">{service.title}</span> was created{" "}
         {relativeTime(service.createdAt)}.
       </span>
       {list.length > 1 ? (
@@ -212,9 +200,9 @@ function SendFirst({ service }: { service: ServiceDto }) {
 
   if (!url) {
     return (
-      <p className="text-sm text-ink-muted">
+      <p className="text-small text-fg-muted">
         This webhook was made before Hark could show URLs again.{" "}
-        <Link className="hark-link" to="/dashboard/notifications">
+        <Link className="link" to="/dashboard/notifications">
           Rotate its token
         </Link>{" "}
         to get a new URL, then come back.
@@ -243,23 +231,19 @@ function SendFirst({ service }: { service: ServiceDto }) {
 
   return (
     <div>
-      <CodeBlock className={CODE} code={curl} language="bash" />
-      <div className="mt-3 flex flex-wrap items-center gap-3">
-        <button
-          className={primaryButtonSmall}
-          disabled={state === "sending"}
-          onClick={() => void send()}
-          type="button"
-        >
-          {state === "sending" ? "Sending…" : "Send it from here"}
-        </button>
+      <CodeBlock code={curl} label="cURL" />
+      <div className="mt-3 flex flex-wrap items-center gap-2.5">
+        <Button loading={state === "sending"} onClick={() => void send()} variant="primary">
+          Send it from here
+        </Button>
         <CopyButton label="Copy the command" value={curl} />
       </div>
-      {state === "error" ? (
-        <p className="mt-3 text-sm text-danger" role="alert">
-          That request didn't go through. Try the command above.
-        </p>
-      ) : null}
+      <FormError
+        className="mt-3"
+        message={
+          state === "error" ? "That request didn't go through. Try the command above." : null
+        }
+      />
       <Listening className="mt-4">Listening for the first request to {service.title}…</Listening>
     </div>
   );
@@ -268,7 +252,7 @@ function SendFirst({ service }: { service: ServiceDto }) {
 function ReceivedResult({ event, hasPhone }: { event: EventDto; hasPhone: boolean }) {
   const undelivered = event.status === "no_devices" || event.status === "failed";
   return (
-    <span className={undelivered && !hasPhone ? "text-warn" : undefined}>
+    <span className={undelivered && !hasPhone ? "text-warning" : undefined}>
       Hark received “{event.body}” {relativeTime(event.createdAt)}.{" "}
       {event.status === "no_devices"
         ? hasPhone

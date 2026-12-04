@@ -7,57 +7,61 @@ import type {
   TeamMemberDto,
   TeamRole,
 } from "@hark/contracts";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { api } from "../../lib/api";
 import { canManage, ROLE_LABELS, withArticle } from "../../lib/teams";
-import { useConfirm } from "../ConfirmDialog";
-import { CopyField } from "../CopyField";
 import {
+  Avatar,
   Badge,
-  ErrorText,
-  errorMessage,
+  Button,
+  CopyField,
+  Dialog,
+  DialogFooter,
   Field,
-  INPUT,
-  LIST_PANEL,
-  Modal,
-  nameList,
+  FormError,
+  Input,
   PageHeader,
-  PersonAvatar,
+  Select,
+  StatusDot,
+  type Tone,
+} from "../../ui";
+import { useConfirm } from "../ConfirmDialog";
+import {
+  errorMessage,
+  LIST_PANEL,
+  nameList,
   relativeFuture,
   relativeTime,
   SECTION,
   SectionHeading,
-  Select,
 } from "../DashboardKit";
+import { QrCode } from "../dashboard/QrCode";
 import { RingStatus, useRingMe } from "../dashboard/RingMe";
-import { primaryButtonSmall, rowButton, rowDangerButton, secondaryButton } from "../ui";
 
 /** Whether a page can reach someone, in a few words; `null` when the server doesn't say. */
 function reach(
   readiness: MemberReadinessDto | undefined,
-): { tone: "ready" | "warn" | "quiet"; label: string; detail: string } | null {
+): { tone: Tone; label: string; detail: string } | null {
   if (!readiness) return null;
   if (readiness.devices === 0) {
-    return { tone: "warn", label: "No iPhone signed in", detail: "A page has nowhere to ring" };
+    return { tone: "warning", label: "No iPhone signed in", detail: "A page has nowhere to ring" };
   }
   if (readiness.criticalAlerts === "denied" || readiness.criticalAlerts === "notDetermined") {
     return {
-      tone: "warn",
+      tone: "warning",
       label: "Critical Alerts are off",
       detail: "A page may not ring through silent mode or a Focus",
     };
   }
   if (readiness.lastTestAcknowledgedAt) {
     return {
-      tone: "ready",
+      tone: "ok",
       label: "Reachable",
       detail: `Acknowledged a test ring ${relativeTime(readiness.lastTestAcknowledgedAt)}`,
     };
   }
-  return { tone: "quiet", label: "iPhone signed in", detail: "No test ring yet" };
+  return { tone: "neutral", label: "iPhone signed in", detail: "No test ring yet" };
 }
-
-const REACH_DOT = { ready: "bg-mint", warn: "bg-warn", quiet: "bg-white/40" };
 
 /**
  * The People screen: members with their roles and whether a page can reach
@@ -186,47 +190,26 @@ export function MembersSection({
       <PageHeader
         actions={
           manage ? (
-            <button className={primaryButtonSmall} onClick={() => setInviting(true)} type="button">
+            <Button onClick={() => setInviting(true)} variant="primary">
               Invite people
-            </button>
+            </Button>
           ) : null
         }
         description={`${members.length} ${members.length === 1 ? "person" : "people"} in ${team.name}. Owners and admins manage invites and on-call.`}
         title="People"
       />
 
-      {reveal ? (
-        <div className="hark-glass mb-5 rounded-3xl p-5">
-          <div className="mb-1 flex items-center justify-between gap-4">
-            <h3 className="text-lg font-medium text-white">
-              {reveal.invite.email ? `Invite for ${reveal.invite.email}` : "Invite link ready"}
-            </h3>
-            <button
-              className="text-[15px] text-ink-muted transition-colors hover:text-white"
-              onClick={() => setReveal(null)}
-              type="button"
-            >
-              Done
-            </button>
-          </div>
-          <p className="mb-4 text-sm text-ink-muted">
-            Copy it now; it's only shown once. It joins {team.name} as{" "}
-            {withArticle(reveal.invite.role)} and expires {relativeFuture(reveal.invite.expiresAt)}.
-          </p>
-          <div className="rounded-2xl bg-panel py-1 pr-1 pl-4">
-            <CopyField label="invite link" value={reveal.url} />
-          </div>
-        </div>
-      ) : null}
-
       {unreachable.length > 0 ? (
-        <p className="mb-4 rounded-3xl bg-warn/[0.07] px-5 py-3.5 text-[15px] text-pretty text-ink ring-1 ring-warn/35 ring-inset">
-          <span className="font-medium text-white">
-            {nameList(unreachable.map((member) => member.name))}
-          </span>{" "}
-          {unreachable.length === 1 ? "has" : "have"} no iPhone signed in, so a page can't ring{" "}
-          {unreachable.length === 1 ? "them" : "any of them"}. They need Hark on their iPhone,
-          signed in with the account that joined this team.
+        <p className="mb-4 flex items-baseline gap-2 text-small text-pretty text-fg-muted">
+          <StatusDot className="translate-y-[-1px]" tone="warning" />
+          <span>
+            <span className="font-medium text-fg">
+              {nameList(unreachable.map((member) => member.name))}
+            </span>{" "}
+            {unreachable.length === 1 ? "has" : "have"} no iPhone signed in, so a page can't ring{" "}
+            {unreachable.length === 1 ? "them" : "any of them"}. They need Hark on their iPhone,
+            signed in with the account that joined this team.
+          </span>
         </p>
       ) : null}
 
@@ -241,76 +224,77 @@ export function MembersSection({
               className="flex flex-wrap items-center gap-x-3 gap-y-2.5 py-3.5"
               key={member.userId}
             >
-              <PersonAvatar person={member} />
+              <Avatar image={member.image} name={member.name} size="md" />
               <div className="min-w-0 flex-1">
-                <p className="flex items-center gap-2">
-                  <span className="truncate font-medium text-white">{member.name}</span>
-                  {self ? <Badge tone="outline">You</Badge> : null}
+                <p className="flex items-center gap-2 text-table">
+                  <span className="truncate font-medium text-fg">{member.name}</span>
+                  {self ? (
+                    <Badge dot={false} tone="neutral">
+                      You
+                    </Badge>
+                  ) : null}
                 </p>
-                <p className="truncate text-[13px] text-ink-faint">{member.email}</p>
+                <p className="truncate text-small text-fg-muted">{member.email}</p>
               </div>
               {state ? (
-                <div className="flex min-w-0 basis-full items-start gap-2 pl-12 sm:basis-60 sm:pl-0">
-                  <span
-                    aria-hidden="true"
-                    className={`mt-[7px] size-2 shrink-0 rounded-full ${REACH_DOT[state.tone]}`}
-                  />
-                  <div className="min-w-0">
-                    <p className={`text-sm ${state.tone === "warn" ? "text-warn" : "text-ink"}`}>
-                      {state.label}
-                    </p>
-                    <p className="text-[13px] text-pretty text-ink-faint">{state.detail}</p>
-                  </div>
+                <div className="min-w-0 basis-full pl-12 sm:basis-64 sm:pl-0">
+                  <Badge tone={state.tone}>{state.label}</Badge>
+                  <p className="mt-1 text-micro text-pretty text-fg-muted">{state.detail}</p>
                 </div>
               ) : null}
               <div className="flex w-full flex-wrap items-center gap-2 pl-12 sm:w-auto sm:shrink-0 sm:justify-end sm:pl-0">
                 {self && ringGroup ? (
-                  <button
-                    className={rowButton}
-                    disabled={ringer.busy || !hasPhone || ringer.ring.stage === "ringing"}
+                  <Button
+                    className="min-w-[5.5rem]"
+                    disabled={!hasPhone || ringer.ring.stage === "ringing"}
+                    loading={ringer.busy}
                     onClick={() => void ringer.start(ringGroup.id)}
+                    size="sm"
                     title={hasPhone ? undefined : "Sign in to Hark on your iPhone first"}
-                    type="button"
+                    variant="secondary"
                   >
                     {ringer.ring.stage === "ringing" ? "Ringing…" : "Ring me"}
-                  </button>
+                  </Button>
                 ) : null}
                 {editable ? (
                   <Select
                     aria-label={`Role for ${member.name}`}
                     className="w-[7.5rem]"
-                    compact
                     disabled={busy}
                     onChange={(event) => void changeRole(member, event.target.value as TeamRole)}
+                    size="sm"
                     value={member.role}
                   >
                     <option value="admin">Admin</option>
                     <option value="member">Member</option>
                   </Select>
                 ) : (
-                  <Badge tone={member.role === "owner" ? "strong" : "quiet"}>
+                  <Badge
+                    dot={member.role === "owner"}
+                    tone={member.role === "owner" ? "info" : "neutral"}
+                  >
                     {ROLE_LABELS[member.role]}
                   </Badge>
                 )}
                 {team.role === "owner" && !self ? (
-                  <button
-                    className={rowButton}
+                  <Button
                     disabled={busy}
                     onClick={() => void transfer(member)}
-                    type="button"
+                    size="sm"
+                    variant="secondary"
                   >
                     Make owner
-                  </button>
+                  </Button>
                 ) : null}
                 {editable ? (
-                  <button
-                    className={rowDangerButton}
+                  <Button
                     disabled={busy}
                     onClick={() => void remove(member)}
-                    type="button"
+                    size="sm"
+                    variant="danger"
                   >
                     Remove
-                  </button>
+                  </Button>
                 ) : null}
               </div>
               {self && ringGroup && (ringer.ring.stage !== "idle" || ringer.error) ? (
@@ -321,7 +305,7 @@ export function MembersSection({
                     onStop={() => void ringer.stop()}
                     ring={ringer.ring}
                   />
-                  <ErrorText>{ringer.error}</ErrorText>
+                  <FormError className="mt-2" message={ringer.error} />
                 </div>
               ) : null}
             </li>
@@ -331,45 +315,71 @@ export function MembersSection({
 
       {manage && invites && invites.length > 0 ? (
         <div className="mt-6">
-          <h3 className="mb-3 text-[17px] font-medium text-white">Pending invites</h3>
+          <h3 className="mb-3 text-[15px] leading-5 font-medium text-fg">Pending invites</h3>
           <ul className={LIST_PANEL}>
             {invites.map((invite) => (
               <li className="flex items-center gap-3 py-3.5" key={invite.id}>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium text-white">
+                  <p className="truncate text-table font-medium text-fg">
                     {invite.email ?? "Invite link, for one person"}
                   </p>
-                  <p className="truncate text-[13px] text-ink-faint">
+                  <p className="truncate text-small text-fg-muted">
                     {ROLE_LABELS[invite.role]} · invited by {invite.invitedBy} · expires{" "}
                     {relativeFuture(invite.expiresAt)}
                   </p>
                 </div>
-                <button
-                  className={rowDangerButton}
-                  disabled={busyId === invite.id}
+                <Button
+                  loading={busyId === invite.id}
                   onClick={() => void revoke(invite)}
-                  type="button"
+                  size="sm"
+                  variant="danger"
                 >
                   Revoke
-                </button>
+                </Button>
               </li>
             ))}
           </ul>
         </div>
       ) : null}
 
-      <ErrorText>{error}</ErrorText>
+      <FormError className="mt-3" message={error} />
+
       {inviting ? (
         <InviteModal
-          team={team}
           onClose={() => setInviting(false)}
           onCreated={(response) => {
             setInviting(false);
             setReveal(response);
             setInvites((current) => [response.invite, ...(current ?? [])]);
           }}
+          team={team}
         />
       ) : null}
+
+      {reveal ? (
+        <Dialog
+          description={`Copy it now; it's only shown once. It joins ${team.name} as ${withArticle(reveal.invite.role)} and expires ${relativeFuture(reveal.invite.expiresAt)}.`}
+          footer={
+            <DialogFooter>
+              <Button onClick={() => setReveal(null)} variant="primary">
+                Done
+              </Button>
+            </DialogFooter>
+          }
+          onClose={() => setReveal(null)}
+          open
+          size="md"
+          title={reveal.invite.email ? `Invite for ${reveal.invite.email}` : "Invite link ready"}
+        >
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+            <QrCode label="QR code for invite link" size={112} value={reveal.url} />
+            <div className="min-w-0 flex-1">
+              <CopyField label="Invite link" value={reveal.url} />
+            </div>
+          </div>
+        </Dialog>
+      ) : null}
+
       {dialog}
     </div>
   );
@@ -388,6 +398,8 @@ function InviteModal({
   const [role, setRole] = useState<"member" | "admin">("member");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const formId = useId();
+  const emailId = useId();
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -405,26 +417,35 @@ function InviteModal({
   };
 
   return (
-    <Modal
+    <Dialog
       busy={busy}
       description="You'll get a join link to send. It expires in 7 days."
+      footer={
+        <DialogFooter>
+          <Button disabled={busy} onClick={onClose} variant="secondary">
+            Cancel
+          </Button>
+          <Button form={formId} loading={busy} type="submit" variant="primary">
+            Create invite
+          </Button>
+        </DialogFooter>
+      }
       onClose={onClose}
-      onSubmit={submit}
+      open
+      size="md"
       title={`Invite to ${team.name}`}
     >
-      <div className="space-y-4">
+      <form className="space-y-4" id={formId} onSubmit={submit}>
         <Field
           hint="If they already use Hark, their iPhone gets a notification too."
-          label={
-            <>
-              Email <span className="font-normal">(optional)</span>
-            </>
-          }
+          htmlFor={emailId}
+          label="Email"
+          optional
         >
-          <input
+          <Input
             autoComplete="off"
-            className={INPUT}
             data-autofocus
+            id={emailId}
             onChange={(event) => setEmail(event.target.value)}
             placeholder="maya@example.com"
             type="email"
@@ -440,6 +461,7 @@ function InviteModal({
           label="Role"
         >
           <Select
+            className="w-full"
             onChange={(event) => setRole(event.target.value as "member" | "admin")}
             value={role}
           >
@@ -447,17 +469,9 @@ function InviteModal({
             <option value="admin">Admin</option>
           </Select>
         </Field>
-      </div>
-      <ErrorText>{error}</ErrorText>
-      <div className="mt-6 flex justify-end gap-2">
-        <button className={secondaryButton} disabled={busy} onClick={onClose} type="button">
-          Cancel
-        </button>
-        <button className={primaryButtonSmall} disabled={busy} type="submit">
-          {busy ? "Creating…" : "Create invite"}
-        </button>
-      </div>
-    </Modal>
+        <FormError message={error} />
+      </form>
+    </Dialog>
   );
 }
 
@@ -506,23 +520,18 @@ export function LeaveOrDelete({
   return (
     <section aria-labelledby="leave-heading" className={SECTION}>
       <SectionHeading
-        id="leave-heading"
-        title={owner ? "Delete team" : "Leave team"}
         description={
           owner
             ? "To leave instead, make someone else the owner first."
             : "You can rejoin later with a new invite."
         }
+        id="leave-heading"
+        title={owner ? "Delete team" : "Leave team"}
       />
-      <button
-        className={`${rowDangerButton} h-9 px-4 text-sm`}
-        disabled={busy}
-        onClick={() => void act()}
-        type="button"
-      >
+      <Button loading={busy} onClick={() => void act()} variant="danger">
         {owner ? "Delete team" : "Leave team"}
-      </button>
-      <ErrorText>{error}</ErrorText>
+      </Button>
+      <FormError className="mt-3" message={error} />
       {dialog}
     </section>
   );

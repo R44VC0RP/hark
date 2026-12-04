@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { api } from "../lib/api";
 import { addedByViewer, canManage } from "../lib/teams";
+import { Badge, Button, DialogFooter } from "../ui";
 import { useConfirm } from "./ConfirmDialog";
 import {
   AppIcon,
@@ -16,7 +17,6 @@ import {
   Select,
   Switch,
 } from "./DashboardKit";
-import { primaryButtonSmall, rowButton, rowDangerButton, secondaryButton, textLink } from "./ui";
 
 interface AppGroup {
   key: string;
@@ -160,21 +160,21 @@ export function AppsSection({
         <div className="flex items-center gap-3">
           <AppIcon app={app} />
           <div className="min-w-0 flex-1">
-            <p className="truncate font-medium text-white">{app.name}</p>
-            <p className="truncate font-mono text-[13px] text-ink-faint" title={app.url}>
+            <p className="truncate text-table font-medium text-fg">{app.name}</p>
+            <p className="truncate font-mono text-small text-fg-muted" title={app.url}>
               {app.origin}
             </p>
           </div>
-          <span
-            className={`shrink-0 rounded-full px-2.5 py-0.5 text-[13px] ${
-              app.consentedAt ? "bg-white/12 text-white" : "border border-line text-ink-faint"
-            }`}
-          >
-            {app.consentedAt ? "Signed in" : "Not signed in"}
-          </span>
+          {app.consentedAt ? (
+            <Badge tone="ok">Signed in</Badge>
+          ) : (
+            <Badge dot={false} tone="neutral">
+              Not signed in
+            </Badge>
+          )}
         </div>
-        <p className="mt-2 text-[13px] text-ink-faint sm:pl-[52px]">{meta.join(" · ")}</p>
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-5 gap-y-3 sm:pl-[52px]">
+        <p className="mt-2 text-small text-fg-muted tabular-nums sm:pl-12">{meta.join(" · ")}</p>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-5 gap-y-3 sm:pl-12">
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
             <Switch
               checked={app.shareName}
@@ -191,42 +191,26 @@ export function AppsSection({
           </div>
           <div className="flex flex-wrap gap-2">
             {!app.team && shareTargets.length > 0 ? (
-              <button
-                className={rowButton}
-                disabled={busy}
-                onClick={() => setSharing(app)}
-                type="button"
-              >
+              <Button disabled={busy} onClick={() => setSharing(app)} size="sm">
                 Share with team
-              </button>
+              </Button>
             ) : null}
             {app.team && mine ? (
-              <button
-                className={rowButton}
-                disabled={busy}
-                onClick={() => void moveToMine(app)}
-                type="button"
-              >
+              <Button disabled={busy} onClick={() => void moveToMine(app)} size="sm">
                 Move to my apps
-              </button>
+              </Button>
             ) : null}
-            <button
-              className={rowButton}
+            <Button
               disabled={busy || app.consentedAt === null}
               onClick={() => void revoke(app)}
-              type="button"
+              size="sm"
             >
               Stop signing in
-            </button>
+            </Button>
             {canRemove ? (
-              <button
-                className={rowDangerButton}
-                disabled={busy}
-                onClick={() => void remove(app)}
-                type="button"
-              >
+              <Button disabled={busy} onClick={() => void remove(app)} size="sm" variant="danger">
                 Remove
-              </button>
+              </Button>
             ) : null}
           </div>
         </div>
@@ -236,11 +220,11 @@ export function AppsSection({
 
   return (
     <section aria-label="Your apps">
-      {apps === null ? <p className="py-4 text-ink-faint">Loading apps…</p> : null}
+      {apps === null ? <p className="py-4 text-small text-fg-muted">Loading apps…</p> : null}
       {apps?.length === 0 ? (
         <EmptyState title="No apps yet">
           Any web page can open in Hark, signed in as you.{" "}
-          <Link className="hark-link" to="/dashboard/setup/app">
+          <Link className="link" to="/dashboard/setup/app">
             Add your first app
           </Link>
           .
@@ -253,7 +237,7 @@ export function AppsSection({
               grouped ? (
                 <div key={group.key}>
                   <AppGroupHeading group={group} />
-                  <p className="rounded-3xl border border-line bg-white/[0.03] px-5 py-4 text-[15px] text-ink-muted">
+                  <p className="rounded-card border border-edge bg-band/40 px-4 py-3.5 text-small text-fg-muted sm:px-5">
                     No personal apps. Apps your agents add without a team land here.
                   </p>
                 </div>
@@ -271,12 +255,12 @@ export function AppsSection({
       {sharing ? (
         <ShareAppModal
           app={sharing}
-          teams={shareTargets}
           onClose={() => setSharing(null)}
           onShared={(app) => {
             setSharing(null);
             onChanged(app);
           }}
+          teams={shareTargets}
         />
       ) : null}
       {dialog}
@@ -288,15 +272,15 @@ function AppGroupHeading({ group }: { group: AppGroup }) {
   return (
     <div className="mb-3 flex items-baseline justify-between gap-4">
       <div className="min-w-0">
-        <h3 className="truncate text-[17px] font-medium text-white">{group.title}</h3>
+        <h3 className="truncate text-[15px] leading-5 font-medium text-fg">{group.title}</h3>
         {group.teamId ? (
-          <p className="mt-0.5 text-[13px] text-ink-faint">
+          <p className="mt-0.5 text-small text-fg-muted">
             Shared with the team. Sign-in and sharing choices below are yours alone.
           </p>
         ) : null}
       </div>
       {group.teamId ? (
-        <Link className={`${textLink} shrink-0 text-sm`} to={`/dashboard/teams/${group.teamId}`}>
+        <Link className="link shrink-0 text-small" to={`/dashboard/teams/${group.teamId}`}>
           Open team <span aria-hidden="true">→</span>
         </Link>
       ) : null}
@@ -357,20 +341,20 @@ function ShareAppModal({
           label={`Notify ${team ? `${team.name} members` : "team members"}`}
           onChange={setNotify}
         />
-        <p className="text-[13px] text-ink-faint">
+        <p className="text-small text-fg-muted">
           Each member approves sign-in and chooses what to share for themselves. You can move it
           back to your apps later.
         </p>
       </div>
       <ErrorText>{error}</ErrorText>
-      <div className="mt-6 flex justify-end gap-2">
-        <button className={secondaryButton} disabled={busy} onClick={onClose} type="button">
+      <DialogFooter className="mt-6">
+        <Button disabled={busy} onClick={onClose}>
           Cancel
-        </button>
-        <button className={primaryButtonSmall} disabled={busy || !teamId} type="submit">
-          {busy ? "Sharing…" : "Share"}
-        </button>
-      </div>
+        </Button>
+        <Button disabled={!teamId} loading={busy} type="submit" variant="primary">
+          Share
+        </Button>
+      </DialogFooter>
     </Modal>
   );
 }

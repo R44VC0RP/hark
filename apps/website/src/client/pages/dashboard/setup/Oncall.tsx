@@ -8,14 +8,11 @@ import type {
 } from "@hark/contracts";
 import { useCallback, useEffect, useState } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
-import { CopyField } from "../../../components/CopyField";
 import {
   durationLabel,
   ErrorText,
   errorMessage,
-  Field,
   formatDateTime,
-  INPUT,
   nameList,
   PersonStack,
   relativeFuture,
@@ -32,10 +29,18 @@ import {
 } from "../../../components/dashboard/Recipe";
 import { RingStatus, useRingMe } from "../../../components/dashboard/RingMe";
 import { GroupModal } from "../../../components/team/Oncall";
-import { primaryButtonSmall, secondaryButton } from "../../../components/ui";
 import { api } from "../../../lib/api";
 import { useDashboard, usePoll } from "../../../lib/dashboard";
 import { canManage, suggestTeamName, TEAM_NAME_MAX_CHARS } from "../../../lib/teams";
+import {
+  Button,
+  buttonStyles,
+  CopyField,
+  Input,
+  KeyValueList,
+  KeyValueRow,
+  StatusDot,
+} from "../../../ui";
 import { teamToSetUp } from "./progress";
 
 const GROUP_NAME = "Primary on-call";
@@ -186,7 +191,7 @@ export function OncallRecipe() {
 
   if (teams === null) {
     return (
-      <p className="text-ink-faint" role="status">
+      <p className="text-small text-fg-muted" role="status">
         Loading…
       </p>
     );
@@ -258,7 +263,7 @@ export function OncallSetup({
 
   if (state.loading) {
     return (
-      <p className="text-ink-faint" role="status">
+      <p className="text-small text-fg-muted" role="status">
         Loading {team?.name ?? "your team"}…
       </p>
     );
@@ -294,7 +299,7 @@ export function OncallSetup({
             team={team}
           />
         ) : (
-          <p className="text-sm text-ink-muted">An owner or admin invites people.</p>
+          <p className="text-small text-fg-muted">An owner or admin invites people.</p>
         )
       ) : null,
     },
@@ -321,7 +326,7 @@ export function OncallSetup({
             viewerId={user.id}
           />
         ) : (
-          <p className="text-sm text-ink-muted">An owner or admin sets the rotation.</p>
+          <p className="text-small text-fg-muted">An owner or admin sets the rotation.</p>
         )
       ) : null,
     },
@@ -349,7 +354,7 @@ export function OncallSetup({
             }}
           />
         ) : team ? (
-          <p className="text-sm text-ink-muted">
+          <p className="text-small text-fg-muted">
             Start the rotation first, so there is a group to ring you from.
           </p>
         ) : null,
@@ -366,15 +371,15 @@ export function OncallSetup({
           title={`${team?.name ?? "Your team"} is on call`}
         >
           <Link
-            className={primaryButtonSmall}
+            className={buttonStyles({ variant: "primary" })}
             to={`${base}/sources?new=1${group ? `&group=${encodeURIComponent(group.id)}` : ""}`}
           >
             Connect a source
           </Link>
-          <Link className={secondaryButton} to={base}>
+          <Link className={buttonStyles({ variant: "secondary" })} to={base}>
             Open Now
           </Link>
-          <Link className={secondaryButton} to="/dashboard/setup">
+          <Link className={buttonStyles({ variant: "secondary" })} to="/dashboard/setup">
             Set up something else
           </Link>
         </RecipeDone>
@@ -422,28 +427,26 @@ function CreateTeamStep() {
   };
 
   return (
-    <form className="flex flex-wrap items-end gap-3" onSubmit={submit}>
-      <div className="min-w-0 flex-1 basis-56">
-        <Field
-          hint="Your company, or the group that shares on-call. You can rename it later."
-          label="Team name"
-        >
-          <input
-            className={INPUT}
-            maxLength={TEAM_NAME_MAX_CHARS}
-            onChange={(event) => setName(event.target.value)}
-            required
-            value={name}
-          />
-        </Field>
+    <form onSubmit={submit}>
+      <label className="block text-small font-medium text-fg" htmlFor="oncall-team-name">
+        Team name
+      </label>
+      <div className="mt-1.5 flex flex-wrap items-center gap-2.5">
+        <Input
+          className="min-w-0 flex-1 basis-56"
+          id="oncall-team-name"
+          maxLength={TEAM_NAME_MAX_CHARS}
+          onChange={(event) => setName(event.target.value)}
+          required
+          value={name}
+        />
+        <Button disabled={name.trim().length === 0} loading={busy} type="submit" variant="primary">
+          Create team
+        </Button>
       </div>
-      <button
-        className={`${primaryButtonSmall} mb-[1.6rem] h-11`}
-        disabled={busy || name.trim().length === 0}
-        type="submit"
-      >
-        {busy ? "Creating…" : "Create team"}
-      </button>
+      <p className="mt-1.5 text-micro text-fg-muted">
+        Your company, or the group that shares on-call. You can rename it later.
+      </p>
       <ErrorText>{error}</ErrorText>
     </form>
   );
@@ -486,42 +489,35 @@ function InviteStep({
         <div className="flex flex-wrap items-center gap-x-5 gap-y-4">
           <QrCode label={`QR code for a link to join ${team.name}`} size={132} value={link.url} />
           <div className="min-w-0 flex-1 basis-60">
-            <p className="text-[15px] text-white">
+            <p className="text-body font-medium text-fg">
               {made > 1
                 ? "Send this new link to the next person."
                 : "Send this link to one teammate."}
             </p>
-            <div className="mt-2 rounded-2xl bg-code py-0.5 pr-0.5 pl-4 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.08)]">
-              <CopyField label="invite link" value={link.url} />
-            </div>
-            <p className="mt-2 text-[13px] text-pretty text-ink-faint">
+            <CopyField className="mt-2" value={link.url} />
+            <p className="mt-2 text-small text-pretty text-fg-muted tabular-nums">
               It lets one person join as a member and expires{" "}
               {relativeFuture(link.invite.expiresAt)}. It's only shown here, so copy it now. Someone
               beside you can scan the code instead.
               {made > 1 ? " The links you made before still work." : ""}
             </p>
-            <button
-              className={`${secondaryButton} mt-3`}
-              disabled={busy}
+            <Button
+              className="mt-3"
+              loading={busy}
               onClick={() => void create()}
-              type="button"
+              variant="secondary"
             >
-              {busy ? "Creating…" : "Create a link for someone else"}
-            </button>
+              Create a link for someone else
+            </Button>
           </div>
         </div>
       ) : (
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            className={primaryButtonSmall}
-            disabled={busy}
-            onClick={() => void create()}
-            type="button"
-          >
-            {busy ? "Creating…" : "Create an invite link"}
-          </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button loading={busy} onClick={() => void create()} variant="primary">
+            Create an invite link
+          </Button>
           <Link
-            className={secondaryButton}
+            className={buttonStyles({ variant: "secondary" })}
             to={`/dashboard/teams/${encodeURIComponent(team.id)}/people?invite=1`}
           >
             Invite by email
@@ -530,18 +526,14 @@ function InviteStep({
       )}
       <ErrorText>{error}</ErrorText>
       {link || invites.length > 0 ? (
-        <Listening className="mt-4">
+        <Listening className="mt-4 tabular-nums">
           {invites.length > 1 ? `${invites.length} invites are out. ` : ""}
           Waiting for someone to join…
         </Listening>
       ) : null}
-      <p className="mt-4 text-sm text-ink-muted">
+      <p className="mt-4 text-small text-fg-muted">
         On your own for now?{" "}
-        <button
-          className="underline underline-offset-4 hover:text-white"
-          onClick={onSolo}
-          type="button"
-        >
+        <button className="link" onClick={onSolo} type="button">
           Skip this and add people later
         </button>
         .
@@ -594,44 +586,48 @@ function RotationStep({
 
   return (
     <div>
-      <dl className="grid gap-x-6 gap-y-2.5 rounded-2xl bg-panel p-4 text-[15px] sm:grid-cols-[auto_minmax(0,1fr)]">
-        <dt className="text-ink-faint">On call, in turn</dt>
-        <dd className="flex min-w-0 flex-wrap items-center gap-2 text-white">
-          <PersonStack max={6} people={order} />
-          {nameList(order.map((member) => (member.userId === viewerId ? "you" : member.name)))}
-        </dd>
-        <dt className="text-ink-faint">Shifts change</dt>
-        <dd className="text-white">
-          Every week at 9:00 AM{" "}
-          <span className="text-ink-muted">({timezone.replaceAll("_", " ")})</span>
-        </dd>
-        <dt className="text-ink-faint">If nobody acknowledges</dt>
-        <dd className="text-white">
-          {order.length > 1
-            ? "The next person after 5 min, then everyone after 10 more."
-            : "It keeps ringing you. Add people and they are paged next."}
-        </dd>
-      </dl>
-      <div className="mt-4 flex flex-wrap items-center gap-3">
-        <button
-          className={primaryButtonSmall}
-          disabled={busy}
-          onClick={() => void start()}
-          type="button"
-        >
-          {busy ? "Starting…" : "Start this rotation"}
-        </button>
-        <button
-          className={secondaryButton}
-          disabled={busy}
-          onClick={() => setEditing(true)}
-          type="button"
-        >
+      <KeyValueList>
+        <KeyValueRow
+          label="On call, in turn"
+          value={
+            <span className="flex min-w-0 flex-wrap items-center gap-2">
+              <PersonStack max={6} people={order} />
+              <span className="min-w-0 text-pretty">
+                {nameList(
+                  order.map((member) => (member.userId === viewerId ? "you" : member.name)),
+                )}
+              </span>
+            </span>
+          }
+        />
+        <KeyValueRow
+          label="Shifts change"
+          value={
+            <>
+              Every week at 9:00 AM{" "}
+              <span className="text-fg-muted">({timezone.replaceAll("_", " ")})</span>
+            </>
+          }
+        />
+        <KeyValueRow
+          label="If nobody acknowledges"
+          value={
+            order.length > 1
+              ? "The next person after 5 min, then everyone after 10 more."
+              : "It keeps ringing you. Add people and they are paged next."
+          }
+        />
+      </KeyValueList>
+      <div className="mt-4 flex flex-wrap items-center gap-2.5">
+        <Button loading={busy} onClick={() => void start()} variant="primary">
+          Start this rotation
+        </Button>
+        <Button disabled={busy} onClick={() => setEditing(true)} variant="secondary">
           Change it first
-        </button>
+        </Button>
       </div>
       {order.length > 1 ? (
-        <p className="mt-3 text-[13px] text-pretty text-ink-faint">
+        <p className="mt-3 text-small text-pretty text-fg-muted">
           Hark tells everyone you put on the rotation, on their iPhones.
         </p>
       ) : null}
@@ -675,15 +671,18 @@ function RingMeStep({
   return (
     <div>
       {hasPhone ? null : embedded ? (
-        <p className="mb-4 text-[15px] text-pretty text-warn">
+        <p className="mb-4 text-table text-pretty text-warning">
           No iPhone is signed in to your account yet, so there is nothing to ring. Get the app
           first: the code is at the top of this page.
         </p>
       ) : (
-        <div className="mb-4 rounded-2xl bg-warn/[0.07] p-4 ring-1 ring-warn/35 ring-inset">
-          <p className="mb-3 text-[15px] text-pretty text-white">
-            No iPhone is signed in to your account yet, so there is nothing to ring. Get the app
-            first.
+        <div className="sunk mb-4 rounded-control bg-pit p-4">
+          <p className="mb-3 flex items-start gap-2 text-small text-pretty text-fg">
+            <StatusDot className="mt-1.5" tone="warning" />
+            <span>
+              No iPhone is signed in to your account yet, so there is nothing to ring. Get the app
+              first.
+            </span>
           </p>
           <GetTheApp email={email} />
           <Listening className="mt-4">Waiting for your iPhone to sign in…</Listening>
@@ -693,19 +692,19 @@ function RingMeStep({
         <RingStatus busy={busy} groupName={group.name} onStop={() => void stop()} ring={ring} />
       ) : (
         <>
-          <p className="text-[15px] text-pretty text-ink">
+          <p className="text-table text-pretty text-fg-muted">
             Your iPhone rings the way a real page does, until you acknowledge it. Only you get it:
             nobody else is paged, and it isn't added to the team's pages.
           </p>
-          <div className="mt-4 flex flex-wrap items-center gap-3">
-            <button
-              className={primaryButtonSmall}
-              disabled={busy || !hasPhone}
+          <div className="mt-4 flex flex-wrap items-center gap-2.5">
+            <Button
+              disabled={!hasPhone}
+              loading={busy}
               onClick={() => void start(group.id)}
-              type="button"
+              variant="primary"
             >
-              {busy ? "Ringing…" : ring.stage === "stopped" ? "Ring again" : "Ring my iPhone"}
-            </button>
+              {ring.stage === "stopped" ? "Ring again" : "Ring my iPhone"}
+            </Button>
           </div>
           <div className="mt-3 empty:hidden">
             <RingStatus busy={busy} groupName={group.name} onStop={() => void stop()} ring={ring} />

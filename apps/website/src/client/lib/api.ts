@@ -238,11 +238,12 @@ export const api = {
     send<OncallPageCreateResponse>(`/api/oncall/${id(groupId)}/pages`, "POST", input),
   listTeamPages: (
     teamId: string,
-    options: { status?: "open" | "all"; cursor?: string; limit?: number } = {},
+    options: { status?: "open" | "all"; cursor?: string; limit?: number; q?: string } = {},
   ) => {
     const query = new URLSearchParams({ status: options.status ?? "open" });
     if (options.cursor) query.set("cursor", options.cursor);
     if (options.limit) query.set("limit", String(options.limit));
+    if (options.q?.trim()) query.set("q", options.q.trim());
     return request<OncallPageListResponse>(`/api/teams/${id(teamId)}/pages?${query}`);
   },
   getPage: (pageId: string) => request<{ page: OncallPageDto }>(`/api/pages/${id(pageId)}`),

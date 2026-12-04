@@ -4,42 +4,62 @@ import type {
   ServiceReceivedDto,
   WebhookResponse,
 } from "@hark/contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { CodeBlock } from "../../components/CodeBlock";
 import { useConfirm } from "../../components/ConfirmDialog";
 import {
-  Badge,
-  EmptyState,
-  ErrorText,
   errorMessage,
-  Field,
-  INPUT,
   InlineCode,
-  LIST_PANEL,
-  Modal,
   PageHeader,
   relativeTime,
   SectionTitle,
-  Select,
 } from "../../components/DashboardKit";
-import { CopyLine } from "../../components/DashboardParts";
-import { Listening } from "../../components/dashboard/GetTheApp";
 import { fullTime } from "../../components/dashboard/pages";
 import { FORMAT_NAMES, ToolSteps } from "../../components/dashboard/SourceTools";
-import {
-  primaryButtonSmall,
-  rowButton,
-  rowDangerButton,
-  secondaryButton,
-} from "../../components/ui";
 import { ApiRequestError, api } from "../../lib/api";
 import { useDashboard, usePoll } from "../../lib/dashboard";
+import { shortRelativeTime } from "../../lib/format";
 import { useTeam } from "../../lib/teams";
+import {
+  Avatar,
+  Badge,
+  Button,
+  buttonStyles,
+  CodeBlock,
+  CopyField,
+  Dialog,
+  DialogFooter,
+  EmptyState,
+  Field,
+  FormError,
+  Input,
+  Select,
+  StatusDot,
+  Table,
+  TableCell,
+  type TableColumn,
+  TableRow,
+  TableSkeleton,
+  type Tone,
+} from "../../ui";
 
-const PANEL = "hark-glass rounded-3xl p-4 sm:p-5";
-const CODE =
-  "overflow-x-auto rounded-2xl bg-code p-4 font-mono text-[12.5px] leading-relaxed text-code-ink shadow-[inset_0_0_0_1px_rgb(255_255_255/0.08)]";
+const PANEL = "rounded-card border border-edge bg-band/40 p-4 sm:p-5";
+
+const SOURCE_COLUMNS: TableColumn[] = [
+  { key: "name", header: "Name" },
+  { key: "group", header: "Group", width: 164, wide: true },
+  { key: "last", header: "Last received", width: 270, wide: true },
+  { key: "owner", header: "Owner", width: 156, wide: true },
+  { key: "action", header: "Actions", width: 84, align: "end", quiet: true },
+];
+
+const RECEIVED_COLUMNS: TableColumn[] = [
+  { key: "title", header: "Alert" },
+  { key: "format", header: "Format", width: 156, wide: true },
+  { key: "outcome", header: "Outcome", width: 148, wide: true },
+  { key: "when", header: "Received", width: 96, wide: true, align: "end" },
+  { key: "page", header: "Page", width: 96, align: "end", quiet: true },
+];
 
 /** The team's sources, kept fresh while a Sources screen is open. */
 function useTeamSources(teamId: string) {
@@ -80,7 +100,54 @@ function receivedSummary(received: Pick<ServiceReceivedDto, "action" | "outcome"
   return "Notified its owner";
 }
 
+/** Short label for the compact outcome badge inside table rows. */
+function receivedBadgeLabel(received: Pick<ServiceReceivedDto, "action" | "outcome">): string {
+  const { action, outcome } = received;
+  if (outcome === "failed") return "Failed";
+  if (outcome === "processing") return "Processing";
+  if (action === "trigger") {
+    if (outcome === "paged") return "Paged";
+    if (outcome === "merged") return "Merged";
+  }
+  if (action === "resolve") {
+    return outcome === "resolved" ? "Resolved" : "No open page";
+  }
+  if (outcome === "ignored") return "Ignored";
+  if (outcome === "no_devices") return "No iPhone";
+  return "Notified";
+}
+
+/** Status dot tone for a received webhook request. */
+function receivedTone(received: Pick<ServiceReceivedDto, "action" | "outcome">): Tone {
+  const { action, outcome } = received;
+  if (outcome === "failed") return "critical";
+  if (outcome === "processing") return "warning";
+  if (action === "trigger") {
+    if (outcome === "paged") return "critical";
+    if (outcome === "merged") return "warning";
+  }
+  if (action === "resolve") return outcome === "resolved" ? "ok" : "neutral";
+  if (outcome === "no_devices") return "warning";
+  return "neutral";
+}
+
 const formatName = (format: string) => FORMAT_NAMES[format] ?? format;
+
+/** Quiet inline indicator while the page polls for incoming webhook requests. */
+function ListeningLine({
+  children,
+  className = "",
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <p className={`flex items-center gap-2 text-small text-fg-muted ${className}`} role="status">
+      <StatusDot className="shimmer" tone="ok" />
+      {children}
+    </p>
+  );
+}
 
 /**
  * `/dashboard/teams/:teamId/sources`: where the team's pages come from. A
@@ -113,9 +180,9 @@ export function TeamSources() {
       <PageHeader
         actions={
           hasGroups && (sources?.length ?? 0) > 0 ? (
-            <button className={primaryButtonSmall} onClick={() => setCreating(true)} type="button">
+            <Button onClick={() => setCreating(true)} variant="primary">
               New source
-            </button>
+            </Button>
           ) : null
         }
         description="Where pages come from. A source is one address for a monitoring tool or a script: what arrives there pages a group, and a recovery resolves the page."
@@ -123,55 +190,61 @@ export function TeamSources() {
       />
 
       {groups === null || (hasGroups && sources === null) ? (
-        <p className="py-3 text-ink-faint">Loading sources…</p>
+        <Table columns={SOURCE_COLUMNS} label="Sources" rows={3}>
+          <TableSkeleton columns={SOURCE_COLUMNS} rows={3} />
+        </Table>
       ) : null}
 
       {groups?.length === 0 ? (
-        <EmptyState title="A source needs someone to page">
-          {team.manage ? (
-            <>
-              <Link className="hark-link" to={`${team.base}/oncall?new=1`}>
-                Set up a rotation
-              </Link>{" "}
-              first. Then come back here to point your tools at it.
-            </>
-          ) : (
-            "A team admin sets up the rotation first. Then sources can page it."
-          )}
-        </EmptyState>
+        <EmptyState
+          description={
+            team.manage ? (
+              <>
+                <Link className="link" to={`${team.base}/oncall?new=1`}>
+                  Set up a rotation
+                </Link>{" "}
+                first. Then come back here to point your tools at it.
+              </>
+            ) : (
+              "A team admin sets up the rotation first. Then sources can page it."
+            )
+          }
+          title="A source needs someone to page"
+        />
       ) : null}
 
       {hasGroups && sources?.length === 0 ? (
-        <div className="rounded-3xl border border-line bg-white/[0.03] px-6 py-9">
-          <div className="mx-auto max-w-md text-center">
-            <p className="text-[19px] font-medium text-white">No sources yet</p>
-            <p className="mt-2 text-pretty text-ink-muted">
+        <EmptyState
+          action={
+            <Button onClick={() => setCreating(true)} variant="primary">
+              Create a source
+            </Button>
+          }
+          description={
+            <>
               Create one and you get an address to paste into Grafana, Alertmanager, Datadog,
               Sentry, CloudWatch or anything that can send a request. Hark works out which tool is
               talking.{" "}
-              <a className="hark-link" href="/docs#oncall-sources" rel="noopener" target="_blank">
+              <a className="link" href="/docs#oncall-sources" rel="noopener" target="_blank">
                 How sources work
               </a>
-            </p>
-            <button
-              className={`${primaryButtonSmall} mt-5`}
-              onClick={() => setCreating(true)}
-              type="button"
-            >
-              Create a source
-            </button>
-          </div>
-        </div>
+            </>
+          }
+          title="No sources yet"
+        />
       ) : null}
 
       {sources && sources.length > 0 ? (
-        <ul className={LIST_PANEL}>
-          {sources.map((source) => (
-            <SourceRow key={source.id} source={source} to={`${team.base}/sources/${source.id}`} />
-          ))}
-        </ul>
+        <Table columns={SOURCE_COLUMNS} label="Sources" rows={sources.length}>
+          {sources.map((source) => {
+            const to = `${team.base}/sources/${source.id}`;
+            return (
+              <SourceRow key={source.id} onOpen={() => navigate(to)} source={source} to={to} />
+            );
+          })}
+        </Table>
       ) : null}
-      <ErrorText>{error}</ErrorText>
+      <FormError className="mt-3" message={error} />
 
       {groups && groups.length > 0 ? <WithoutASource groups={groups} /> : null}
 
@@ -188,39 +261,68 @@ export function TeamSources() {
   );
 }
 
-function SourceRow({ source, to }: { source: ServiceDto; to: string }) {
+function SourceRow({ source, to, onOpen }: { source: ServiceDto; to: string; onOpen: () => void }) {
   const last = source.lastReceived ?? null;
+  const groupName = source.oncallGroup?.name ?? "a group";
   return (
-    <li className="relative flex flex-wrap items-center gap-x-3 gap-y-1 py-3.5">
-      <span className="grid size-9 shrink-0 place-items-center rounded-full bg-white/12 text-sm font-medium text-white">
-        {source.title.slice(0, 1).toUpperCase()}
-      </span>
-      <div className="min-w-0 flex-1 basis-48">
-        <p className="truncate">
-          <Link className="font-medium text-white after:absolute after:inset-0" to={to}>
-            {source.title}
-          </Link>
-        </p>
-        <p className="truncate text-[13px] text-ink-faint">
-          Pages {source.oncallGroup?.name ?? "a group"}
-          {source.owner ? ` · made by ${source.owner.name}` : ""}
-        </p>
-      </div>
-      <p className="min-w-0 basis-full text-[13px] text-ink-muted sm:basis-auto sm:text-right">
+    <TableRow onOpen={onOpen}>
+      <TableCell>
+        <div className="flex min-w-0 items-center gap-3">
+          <Avatar name={source.title} shape="square" size="sm" />
+          <div className="min-w-0 flex-1">
+            <Link className="block truncate font-medium text-fg" to={to}>
+              {source.title}
+            </Link>
+            <p className="flex min-w-0 items-center gap-1.5 text-small text-fg-muted lg:hidden">
+              {last ? <StatusDot tone={receivedTone(last)} /> : null}
+              <span className="truncate">
+                Pages {groupName}
+                {last
+                  ? ` · ${formatName(last.format)}: ${receivedSummary(last).toLowerCase()}`
+                  : " · Nothing received yet"}
+              </span>
+            </p>
+          </div>
+        </div>
+      </TableCell>
+      <TableCell className="text-fg-muted" wide>
+        <span className="block truncate">{groupName}</span>
+      </TableCell>
+      <TableCell wide>
         {last ? (
-          <>
-            <span className="block truncate text-ink">
-              {formatName(last.format)}: {receivedSummary(last).toLowerCase()}
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="flex min-w-0 items-center gap-2">
+              <Badge tone={receivedTone(last)}>{formatName(last.format)}</Badge>
+              <time
+                className="shrink-0 text-small text-fg-muted tabular-nums"
+                dateTime={last.at}
+                title={fullTime(last.at)}
+              >
+                {shortRelativeTime(last.at)}
+              </time>
             </span>
-            <time className="tabular-nums" dateTime={last.at} title={fullTime(last.at)}>
-              {relativeTime(last.at)}
-            </time>
-          </>
+            <span className="truncate text-micro text-fg-muted">{receivedSummary(last)}</span>
+          </div>
         ) : (
-          "Nothing received yet"
+          <span className="text-small text-fg-muted">Nothing received yet</span>
         )}
-      </p>
-    </li>
+      </TableCell>
+      <TableCell className="text-fg-muted" wide>
+        {source.owner ? (
+          <span className="flex min-w-0 items-center gap-2">
+            <Avatar name={source.owner.name} size="xs" />
+            <span className="truncate">{source.owner.name}</span>
+          </span>
+        ) : (
+          "—"
+        )}
+      </TableCell>
+      <TableCell align="end">
+        <Link className={buttonStyles({ variant: "ghost", size: "sm" })} to={to}>
+          Open
+        </Link>
+      </TableCell>
+    </TableRow>
   );
 }
 
@@ -239,6 +341,7 @@ function SourceModal({
   onSaved: (source: ServiceDto) => void;
 }) {
   const { refresh } = useDashboard();
+  const nameId = useId();
   const [title, setTitle] = useState(source?.title ?? "Monitoring");
   const [groupId, setGroupId] = useState(
     source?.oncallGroup?.id ??
@@ -267,7 +370,7 @@ function SourceModal({
   };
 
   return (
-    <Modal
+    <Dialog
       busy={busy}
       description={
         source
@@ -275,45 +378,56 @@ function SourceModal({
           : "You get one address. Paste it into your tool and Hark works out the rest."
       }
       onClose={onClose}
-      onSubmit={submit}
+      open
       title={source ? `Edit ${source.title}` : "New source"}
     >
-      <div className="space-y-4">
-        <Field hint="Shown on every page it opens, as where the page came from." label="Name">
-          <input
-            className={INPUT}
-            data-autofocus
-            maxLength={80}
-            onChange={(event) => setTitle(event.target.value)}
-            required
-            value={title}
-          />
-        </Field>
-        <Field hint="Whoever is on call in this group is paged." label="Pages">
-          <Select onChange={(event) => setGroupId(event.target.value)} value={groupId}>
-            {groups.map((group) => (
-              <option key={group.id} value={group.id}>
-                {group.name}
-                {group.current ? ` (${group.current.person.name} is on call)` : ""}
-              </option>
-            ))}
-          </Select>
-        </Field>
-      </div>
-      <ErrorText>{error}</ErrorText>
-      <div className="mt-6 flex justify-end gap-2">
-        <button className={secondaryButton} disabled={busy} onClick={onClose} type="button">
-          Cancel
-        </button>
-        <button
-          className={primaryButtonSmall}
-          disabled={busy || title.trim().length === 0 || !groupId}
-          type="submit"
-        >
-          {busy ? "Saving…" : source ? "Save" : "Create source"}
-        </button>
-      </div>
-    </Modal>
+      <form onSubmit={submit}>
+        <div className="space-y-4">
+          <Field
+            hint="Shown on every page it opens, as where the page came from."
+            htmlFor={nameId}
+            label="Name"
+          >
+            <Input
+              data-autofocus
+              id={nameId}
+              maxLength={80}
+              onChange={(event) => setTitle(event.target.value)}
+              required
+              value={title}
+            />
+          </Field>
+          <Field hint="Whoever is on call in this group is paged." label="Pages">
+            <Select
+              className="w-full"
+              onChange={(event) => setGroupId(event.target.value)}
+              value={groupId}
+            >
+              {groups.map((group) => (
+                <option key={group.id} value={group.id}>
+                  {group.name}
+                  {group.current ? ` (${group.current.person.name} is on call)` : ""}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+        <FormError className="mt-3" message={error} />
+        <DialogFooter className="mt-6">
+          <Button disabled={busy} onClick={onClose} variant="secondary">
+            Cancel
+          </Button>
+          <Button
+            disabled={title.trim().length === 0 || !groupId}
+            loading={busy}
+            type="submit"
+            variant="primary"
+          >
+            {source ? "Save" : "Create source"}
+          </Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
   );
 }
 
@@ -391,7 +505,7 @@ export function TeamSourceDetail() {
 
   if (sources === null) {
     return (
-      <p className="text-ink-faint" role="status">
+      <p className="py-4 text-small text-fg-muted" role="status">
         Loading source…
       </p>
     );
@@ -508,15 +622,16 @@ export function TeamSourceDetail() {
   };
 
   const latest = received?.[0] ?? null;
+  const testing = test.stage === "sending" || test.stage === "sent";
 
   return (
     <div>
       <PageHeader
         actions={
           manageable ? (
-            <button className={secondaryButton} onClick={() => setEditing(true)} type="button">
+            <Button onClick={() => setEditing(true)} variant="secondary">
               Edit
-            </button>
+            </Button>
           ) : null
         }
         back={back}
@@ -524,7 +639,7 @@ export function TeamSourceDetail() {
           <>
             Pages{" "}
             {source.oncallGroup ? (
-              <Link className="hark-link" to={`${team.base}/oncall/${source.oncallGroup.id}`}>
+              <Link className="link" to={`${team.base}/oncall/${source.oncallGroup.id}`}>
                 {source.oncallGroup.name}
               </Link>
             ) : (
@@ -536,10 +651,10 @@ export function TeamSourceDetail() {
         }
         title={source.title}
       />
-      <ErrorText>{error ?? listError}</ErrorText>
+      <FormError className="mb-4" message={error ?? listError} />
 
       {manageable ? (
-        <div className="space-y-5">
+        <div className="space-y-6">
           <section aria-labelledby="address-title" className={PANEL}>
             <SectionTitle
               hint="Anyone with this address can page the group, so treat it like a password."
@@ -547,15 +662,15 @@ export function TeamSourceDetail() {
               title="Address"
             />
             {url ? (
-              <CopyLine label="source address" value={url} />
+              <CopyField value={url} />
             ) : (
-              <p className="text-sm text-ink-muted">
+              <p className="text-small text-fg-muted">
                 This source was made before Hark could show addresses again. Get a new address below
                 to see it.
               </p>
             )}
             {rotated ? (
-              <p className="mt-2 text-sm text-ink-muted" role="status">
+              <p className="mt-2 text-small text-ok-fg" role="status">
                 This is the new address. The old one no longer works.
               </p>
             ) : null}
@@ -569,30 +684,28 @@ export function TeamSourceDetail() {
                 title="Where the address goes"
               />
               <ToolSteps datadogPayload={datadogPayload} url={url} />
-              <p className="mt-4 border-t border-line pt-3 text-[13px] text-pretty text-ink-faint">
+              <p className="mt-4 border-t border-edge pt-3 text-small text-pretty text-fg-muted">
                 Critical and error alerts ring like any page. Warnings and informational alerts
                 arrive once, quietly, as low urgency, and so does a tool's own test.{" "}
-                <a className="hark-link" href="/docs#oncall-sources" rel="noopener" target="_blank">
+                <a className="link" href="/docs#oncall-sources" rel="noopener" target="_blank">
                   How Hark reads each tool
                 </a>
               </p>
             </section>
           ) : null}
 
-          <section aria-labelledby="received-title" className={PANEL}>
+          <section aria-labelledby="received-title" className="border-t border-edge pt-6">
             <SectionTitle
               action={
                 url ? (
-                  <button
-                    className={rowButton}
-                    disabled={test.stage === "sending" || test.stage === "sent"}
+                  <Button
+                    loading={testing}
                     onClick={() => void sendTest()}
-                    type="button"
+                    size="sm"
+                    variant="secondary"
                   >
-                    {test.stage === "sending" || test.stage === "sent"
-                      ? "Testing…"
-                      : "Send a test alert"}
-                  </button>
+                    Send a test alert
+                  </Button>
                 ) : null
               }
               hint={
@@ -605,65 +718,63 @@ export function TeamSourceDetail() {
             />
             <TestResult base={team.base} test={test} />
             {received === null ? (
-              <p className="text-sm text-ink-faint">Loading…</p>
+              <Table columns={RECEIVED_COLUMNS} label="Received requests" rows={3}>
+                <TableSkeleton columns={RECEIVED_COLUMNS} rows={3} />
+              </Table>
             ) : received.length === 0 ? (
-              <Listening>Listening for the first request…</Listening>
+              <div className={PANEL}>
+                <ListeningLine>Listening for the first request…</ListeningLine>
+              </div>
             ) : (
               <>
                 {latest ? (
-                  <p className="mb-3 text-[15px] text-pretty text-ink" role="status">
+                  <p className="mb-3 text-small text-pretty text-fg-muted" role="status">
                     Hark recognised the last request as{" "}
-                    <span className="font-medium text-white">{formatName(latest.format)}</span>:{" "}
+                    <span className="font-medium text-fg">{formatName(latest.format)}</span>:{" "}
                     {receivedSummary(latest).toLowerCase()}.
                   </p>
                 ) : null}
-                <ol className="divide-y divide-line">
+                <Table columns={RECEIVED_COLUMNS} label="Received requests" rows={received.length}>
                   {received.map((item) => (
-                    <ReceivedRow base={team.base} item={item} key={item.id} />
+                    <ReceivedRow
+                      base={team.base}
+                      item={item}
+                      key={item.id}
+                      onOpen={
+                        item.pageId
+                          ? () => navigate(`${team.base}/pages/${item.pageId}`)
+                          : undefined
+                      }
+                    />
                   ))}
-                </ol>
-                <Listening className="mt-3">Listening for more…</Listening>
+                </Table>
+                <ListeningLine className="mt-3">Listening for more…</ListeningLine>
               </>
             )}
           </section>
 
-          <section aria-label="Change this source" className="border-t border-line pt-6">
+          <section aria-label="Change this source" className="border-t border-edge pt-6">
             <div className="flex flex-wrap gap-2">
-              <button
-                className={`${rowButton} h-9 px-4 text-sm`}
-                disabled={busy}
-                onClick={() => void rotate()}
-                type="button"
-              >
+              <Button disabled={busy} onClick={() => void rotate()} variant="secondary">
                 Get a new address
-              </button>
-              <button
-                className={`${rowButton} h-9 px-4 text-sm`}
-                disabled={busy}
-                onClick={() => void makePersonal()}
-                type="button"
-              >
+              </Button>
+              <Button disabled={busy} onClick={() => void makePersonal()} variant="secondary">
                 Stop paging the team
-              </button>
-              <button
-                className={`${rowDangerButton} h-9 px-4 text-sm`}
-                disabled={busy}
-                onClick={() => void remove()}
-                type="button"
-              >
+              </Button>
+              <Button disabled={busy} onClick={() => void remove()} variant="danger">
                 Delete source
-              </button>
+              </Button>
             </div>
           </section>
         </div>
       ) : (
         <section className={PANEL}>
-          <p className="text-[15px] text-pretty text-ink">
+          <p className="text-body text-pretty text-fg">
             {source.lastReceived
               ? `Last received ${relativeTime(source.lastReceived.at)}: ${formatName(source.lastReceived.format)}, ${receivedSummary(source.lastReceived).toLowerCase()}.`
               : "Nothing has been received here yet."}
           </p>
-          <p className="mt-2 text-sm text-pretty text-ink-muted">
+          <p className="mt-2 text-small text-pretty text-fg-muted">
             The address and the list of requests are for {source.owner?.name ?? "the owner"} and the
             team's owner and admins, because the address is all a tool needs to page the group.
           </p>
@@ -689,23 +800,20 @@ export function TeamSourceDetail() {
 function TestResult({ test, base }: { test: TestState; base: string }) {
   if (test.stage === "idle" || test.stage === "sending") return null;
   if (test.stage === "error") {
-    return (
-      <p className="mb-3 text-sm text-danger" role="alert">
-        {test.message}
-      </p>
-    );
+    return <FormError className="mb-3" message={test.message} />;
   }
   const { answer } = test;
   return (
     <p
-      className="mb-3 rounded-2xl bg-white/12 px-4 py-2.5 text-sm text-pretty text-white"
+      className="mb-3 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-small text-pretty text-fg"
       role="status"
     >
-      Test alert received{answer.format ? ` as ${formatName(answer.format)}` : ""}.{" "}
+      <StatusDot className="mr-0.5" tone={test.stage === "done" ? "ok" : "warning"} />
+      <span>Test alert received{answer.format ? ` as ${formatName(answer.format)}` : ""}.</span>
       {answer.pageId ? (
-        <>
+        <span>
           It {answer.deduplicated ? "merged into" : "opened"}{" "}
-          <Link className="underline underline-offset-2" to={`${base}/pages/${answer.pageId}`}>
+          <Link className="link" to={`${base}/pages/${answer.pageId}`}>
             a low urgency page
           </Link>
           {test.stage === "done"
@@ -713,40 +821,63 @@ function TestResult({ test, base }: { test: TestState; base: string }) {
               ? ", and the recovery resolved it."
               : ". The recovery found nothing open: someone resolved it first."
             : ". Resolving it in a moment…"}
-        </>
+        </span>
       ) : null}
     </p>
   );
 }
 
-function ReceivedRow({ item, base }: { item: ServiceReceivedDto; base: string }) {
+function ReceivedRow({
+  item,
+  base,
+  onOpen,
+}: {
+  item: ServiceReceivedDto;
+  base: string;
+  onOpen?: () => void;
+}) {
+  const summary = receivedSummary(item);
+  const tone = receivedTone(item);
   return (
-    <li className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2.5">
-      <p className="min-w-0 flex-1 basis-56">
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-[15px] text-white">{item.title || "Untitled"}</span>
-          {item.test ? <Badge tone="outline">Test</Badge> : null}
-        </span>
-        <span className="block truncate text-[13px] text-ink-faint">
-          {formatName(item.format)} · {receivedSummary(item)}
-          {item.pageId ? (
-            <>
-              {" · "}
-              <Link className="hark-link" to={`${base}/pages/${item.pageId}`}>
-                open the page
-              </Link>
-            </>
-          ) : null}
-        </span>
-      </p>
-      <time
-        className="shrink-0 text-[13px] text-ink-faint tabular-nums"
-        dateTime={item.at}
-        title={fullTime(item.at)}
-      >
-        {relativeTime(item.at)}
-      </time>
-    </li>
+    <TableRow onOpen={onOpen}>
+      <TableCell>
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="min-w-0 truncate font-medium text-fg">{item.title || "Untitled"}</span>
+          {item.test ? <Badge dot={false}>Test</Badge> : null}
+        </div>
+        <p className="flex min-w-0 items-center gap-1.5 text-small text-fg-muted">
+          <span className="flex shrink-0 items-center gap-1.5 lg:hidden">
+            <StatusDot tone={tone} />
+            {formatName(item.format)} ·
+          </span>
+          <span className="truncate">{summary}</span>
+        </p>
+      </TableCell>
+      <TableCell className="text-fg-muted" wide>
+        <span className="block truncate">{formatName(item.format)}</span>
+      </TableCell>
+      <TableCell wide>
+        <Badge tone={tone}>{receivedBadgeLabel(item)}</Badge>
+      </TableCell>
+      <TableCell align="end" className="text-fg-muted" wide>
+        <time
+          className="whitespace-nowrap tabular-nums"
+          dateTime={item.at}
+          title={fullTime(item.at)}
+        >
+          {shortRelativeTime(item.at)}
+        </time>
+      </TableCell>
+      <TableCell align="end">
+        {item.pageId ? (
+          <Link className="link text-small whitespace-nowrap" to={`${base}/pages/${item.pageId}`}>
+            Open page
+          </Link>
+        ) : (
+          <span className="text-small text-fg-disabled">—</span>
+        )}
+      </TableCell>
+    </TableRow>
   );
 }
 
@@ -762,15 +893,15 @@ function WithoutASource({ groups }: { groups: OncallGroupDto[] }) {
     `  -d '{ "title": "API error rate above 20%", "dedupKey": "api-5xx" }'`,
   ].join("\n");
   return (
-    <section aria-labelledby="direct-title" className="mt-9">
+    <section aria-labelledby="direct-title" className="mt-9 border-t border-edge pt-7">
       <SectionTitle
         action={
           groups.length > 1 ? (
             <Select
               aria-label="Group to page"
               className="w-52"
-              compact
               onChange={(event) => setGroupId(event.target.value)}
+              size="sm"
               value={group.id}
             >
               {groups.map((item) => (
@@ -794,13 +925,10 @@ function WithoutASource({ groups }: { groups: OncallGroupDto[] }) {
           }
           title="The command line"
         >
-          <div className="space-y-2">
-            <CopyLine
-              label="install command"
-              value="npm install -g harkctl && harkctl auth login"
-            />
-            <CopyLine
-              label="page command"
+          <div className="space-y-3">
+            <CopyField label="Install" value="npm install -g harkctl && harkctl auth login" />
+            <CopyField
+              label="Page"
               value={`harkctl page ${group.id} "API error rate above 20%" --dedup-key api-5xx`}
             />
           </div>
@@ -809,10 +937,10 @@ function WithoutASource({ groups }: { groups: OncallGroupDto[] }) {
           summary="Any agent with the Hark MCP server can raise and resolve pages. Only people can acknowledge."
           title="An agent"
         >
-          <div className="space-y-2">
-            <CopyLine label="MCP server URL" value={`${window.location.origin}/mcp`} />
-            <CopyLine
-              label="prompt"
+          <div className="space-y-3">
+            <CopyField label="MCP server URL" value={`${window.location.origin}/mcp`} />
+            <CopyField
+              label="Prompt"
               value={`If the deploy fails, page the on-call group ${group.id} with Hark. Use a short title and a dedup key.`}
             />
           </div>
@@ -825,7 +953,7 @@ function WithoutASource({ groups }: { groups: OncallGroupDto[] }) {
           }
           title="The API"
         >
-          <CodeBlock className={CODE} code={apiCall} language="bash" />
+          <CodeBlock code={apiCall} label="cURL" />
         </DirectCard>
       </div>
     </section>
@@ -843,8 +971,8 @@ function DirectCard({
 }) {
   return (
     <article className={`${PANEL} flex min-w-0 flex-col`}>
-      <h3 className="text-[17px] font-medium text-white">{title}</h3>
-      <p className="mt-1 mb-4 text-sm text-pretty text-ink-muted">{summary}</p>
+      <h3 className="text-body font-medium text-fg">{title}</h3>
+      <p className="mt-1 mb-4 text-small text-pretty text-fg-muted">{summary}</p>
       <div className="mt-auto min-w-0">{children}</div>
     </article>
   );
