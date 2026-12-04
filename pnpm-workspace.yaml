@@ -22,3 +22,11 @@ overrides:
 patchedDependencies:
   '@better-auth/core@1.6.25': patches/@better-auth__core@1.6.25.patch
   expo-widgets@57.0.8: patches/expo-widgets@57.0.8.patch
+
+# @bacons/apple-targets requires chalk without declaring it. It only resolved
+# while some other package happened to hoist one, and stopped resolving on
+# installs updated in place after the billing packages were removed.
+packageExtensions:
+  "@bacons/apple-targets":
+    dependencies:
+      chalk: "^4.1.2"
