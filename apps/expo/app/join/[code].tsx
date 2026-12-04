@@ -4,19 +4,13 @@ import { Redirect, Stack, useLocalSearchParams, useRouter } from "expo-router";
 import * as SecureStore from "expo-secure-store";
 import { useCallback, useEffect, useState } from "react";
 import { StyleSheet, useWindowDimensions, View } from "react-native";
-import { SeatLimitNotice } from "../../src/components/teams/seat-limit-notice";
 import { ApiError, api } from "../../src/lib/api";
 import { refreshDirectory } from "../../src/lib/app-directory";
 import { useSession } from "../../src/lib/auth";
 import { haptic } from "../../src/lib/haptics";
 import { PREVIEW_TEAM_ID, previewInvite } from "../../src/lib/inbox-preview";
 import { backOr } from "../../src/lib/navigation";
-import {
-  isSeatLimitError,
-  memberCountLabel,
-  PENDING_JOIN_CODE_KEY,
-  roleLabel,
-} from "../../src/lib/teams";
+import { memberCountLabel, PENDING_JOIN_CODE_KEY, roleLabel } from "../../src/lib/teams";
 import { Avatar } from "../../src/ui/avatar";
 import { EmptyState, ErrorState, isNetworkError, LoadingState } from "../../src/ui/empty-state";
 import { LabeledRow, List, Row, Section } from "../../src/ui/list";
@@ -49,7 +43,6 @@ export default function JoinTeamSheet() {
   const [invite, setInvite] = useState<TeamInvitePreviewDto | null>(null);
   const [failure, setFailure] = useState<LoadFailure | null>(null);
   const [joining, setJoining] = useState(false);
-  const [seatLimit, setSeatLimit] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [alreadyMember, setAlreadyMember] = useState<{ id: string; name: string } | null>(null);
   const signedOut = !isPending && !session && !simulatorPreview;
@@ -105,7 +98,6 @@ export default function JoinTeamSheet() {
     if (joining || !invite) return;
     setJoining(true);
     setJoinError(null);
-    setSeatLimit(false);
     try {
       const result: Pick<TeamJoinResponse, "joined"> & { team: { id: string; name: string } } =
         simulatorPreview
@@ -123,8 +115,7 @@ export default function JoinTeamSheet() {
       showTeamApps(result.team.id);
     } catch (cause) {
       haptic.error();
-      if (isSeatLimitError(cause)) setSeatLimit(true);
-      else setJoinError(cause instanceof Error ? cause.message : "Couldn’t join this team.");
+      setJoinError(cause instanceof Error ? cause.message : "Couldn’t join this team.");
     } finally {
       setJoining(false);
     }
@@ -185,7 +176,6 @@ export default function JoinTeamSheet() {
                 />
               </Section>
             ) : null}
-            {seatLimit ? <SeatLimitNotice owner={false} teamName={invite.teamName} /> : null}
             {joinError ? (
               <Text
                 accessibilityLiveRegion="polite"

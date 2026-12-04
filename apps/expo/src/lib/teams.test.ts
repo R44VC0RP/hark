@@ -7,14 +7,11 @@ import {
   escalationLabel,
   escalationPolicySummary,
   groupAppsByTeam,
-  isSeatLimitError,
   isUnsupportedRoute,
   joinCodeFromUrl,
   pagePushData,
   pagesNeedingResponse,
   pagesNeedYouLabel,
-  seatsFull,
-  seatsLabel,
   timelineLabel,
 } from "./teams";
 
@@ -57,25 +54,11 @@ describe("groupAppsByTeam", () => {
   });
 });
 
-describe("seats", () => {
-  it("labels seats and detects teams without the Team plan", () => {
-    expect(seatsLabel({ used: 1, available: 0, billable: 0 })).toBe("1 seat");
-    expect(seatsLabel({ used: 7, available: null, billable: 7 })).toBe("7 seats");
-    expect(seatsFull({ used: 1, available: 0, billable: 0 })).toBe(true);
-    expect(seatsFull({ used: 7, available: null, billable: 6 })).toBe(false);
-  });
-});
-
 describe("api error classification", () => {
   it("treats only a bare 404 as an unsupported server", () => {
     expect(isUnsupportedRoute(new ApiError("x", 404))).toBe(true);
     expect(isUnsupportedRoute(new ApiError("x", 404, "not_found"))).toBe(false);
     expect(isUnsupportedRoute(new ApiError("x", 500))).toBe(false);
-  });
-
-  it("recognizes seat limits", () => {
-    expect(isSeatLimitError(new ApiError("x", 402, "seat_limit"))).toBe(true);
-    expect(isSeatLimitError(new ApiError("x", 403, "forbidden"))).toBe(false);
   });
 });
 
