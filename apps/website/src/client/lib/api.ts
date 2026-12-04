@@ -23,6 +23,7 @@ import type {
   OncallSettingsDto,
   OncallSettingsUpdateInput,
   OncallShiftDto,
+  PendingTeamInviteDto,
   ServiceCreatedResponse,
   ServiceCreateInput,
   ServiceDto,
@@ -156,7 +157,7 @@ export const api = {
   listApps: () => request<{ apps: AppDto[] }>("/api/apps"),
   /** The name and icon a site gives itself, to prefill a new app. */
   previewApp: (url: string) => send<AppPreviewDto>("/api/apps/preview", "POST", { url }),
-  /** Adds an app to the caller's own apps. Servers without the route answer a bare 404. */
+  /** Adds an app to the caller's own apps; the same address again updates its name and icon. */
   createApp: (input: { name: string; url: string; iconUrl?: string }) =>
     send<AppCreateResponse>("/api/apps", "POST", input),
   updateAppSharing: (id: string, input: AppSharingInput) =>
@@ -198,6 +199,12 @@ export const api = {
       "POST",
     ),
   getTeamInvite: (code: string) => request<TeamInvitePreviewDto>(`/api/team-invites/${id(code)}`),
+  /** Open invites addressed to the signed-in person's email, for teams they aren't on. */
+  listPendingInvites: () =>
+    request<{ invites: PendingTeamInviteDto[] }>("/api/team-invites/pending"),
+  /** Joins by invite ID, for an invite addressed to the signed-in person; no link needed. */
+  acceptPendingInvite: (inviteId: string) =>
+    send<TeamJoinResponse>(`/api/team-invites/pending/${id(inviteId)}/accept`, "POST"),
   acceptTeamInvite: (code: string) =>
     send<TeamJoinResponse>(`/api/team-invites/${id(code)}/accept`, "POST"),
   listTeamApps: (teamId: string) => request<{ apps: AppDto[] }>(`/api/teams/${id(teamId)}/apps`),

@@ -8,6 +8,7 @@ import {
   NotificationsIcon,
   OncallIcon,
 } from "../../components/dashboard/icons";
+import { PendingInvites } from "../../components/dashboard/PendingInvites";
 import { primaryButtonSmall, secondaryButton } from "../../components/ui";
 import { useDashboard } from "../../lib/dashboard";
 import {
@@ -40,6 +41,7 @@ export function Setup() {
         description="Pick what you want Hark to do. Each takes a few steps, in any order, and ends with proof on your iPhone."
         title="Set up"
       />
+      <PendingInvites className="mb-5" />
       <div className="mb-5">
         <PhoneStrip />
       </div>

@@ -4,6 +4,7 @@ import { EmptyState, formatDateTime, LIST_PANEL } from "../../components/Dashboa
 import { ActivityItem, isFailedEvent, phoneSince } from "../../components/DashboardParts";
 import { PhoneStrip } from "../../components/dashboard/GetTheApp";
 import { CheckIcon } from "../../components/dashboard/icons";
+import { PendingInvites } from "../../components/dashboard/PendingInvites";
 import { OpenPageCard } from "../../components/dashboard/pages";
 import { rowButton, textLink } from "../../components/ui";
 import { api } from "../../lib/api";
@@ -81,6 +82,8 @@ function Overview() {
               : "Here's how Hark is doing."}
         </p>
       </div>
+
+      <PendingInvites className="mb-5" />
 
       {pages.length > 0 ? <OpenPages pages={pages} /> : null}
 
