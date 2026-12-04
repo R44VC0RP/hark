@@ -290,6 +290,12 @@ export const serviceCreateSchema = z.object({
   title: z.string().trim().min(1, "Title is required").max(80),
   imageUrl: publicHttpsUrlSchema.nullish(),
   url: tapDestinationUrlSchema.nullish(),
+  /**
+   * Makes the service page this on-call group instead of notifying its
+   * owner's devices. The owner must belong to the group's team. `null`
+   * (on update) goes back to notifying the owner.
+   */
+  oncallGroupId: oncallGroupIdSchema.nullish(),
 });
 export type ServiceCreateInput = z.infer<typeof serviceCreateSchema>;
 
@@ -307,6 +313,14 @@ export interface ServiceDto {
   webhookUrl: string | null;
   createdAt: string;
   updatedAt: string;
+  /** The on-call group this service pages; null when it notifies its owner. Absent on older servers. */
+  oncallGroup?: ServiceOncallGroupDto | null;
+  /** The latest request received on the webhook URL; null when none. Absent on older servers. */
+  lastReceived?: ServiceReceivedDto | null;
+  /** Who owns the service. Set on team listings only. */
+  owner?: { userId: string; name: string };
+  /** Whether the caller may edit, rotate or delete it. Set on team listings only. */
+  manageable?: boolean;
 }
 
 /**
@@ -320,6 +334,85 @@ export interface ServiceCreatedResponse {
   service: ServiceDto;
   /** Full webhook URL containing the plaintext token. */
   webhookUrl: string;
+}
+
+/**
+ * Formats Hark recognises on a service's webhook URL. `hark` is Hark's own
+ * JSON; `generic` is any other request, read on a best-effort basis.
+ */
+export const INBOUND_FORMATS = [
+  "hark",
+  "grafana",
+  "alertmanager",
+  "datadog",
+  "sentry",
+  "cloudwatch",
+  "pagerduty",
+  "generic",
+] as const;
+export type InboundFormat = (typeof INBOUND_FORMATS)[number];
+
+/**
+ * The custom payload to paste into Datadog's Webhooks integration, so Hark
+ * can tell a recovery from a trigger and keep one page per monitor. The `$`
+ * names are Datadog's template variables, filled in when it sends.
+ */
+export const DATADOG_PAYLOAD_TEMPLATE = `{
+  "source": "datadog",
+  "title": "$EVENT_TITLE",
+  "body": "$EVENT_MSG",
+  "alert_transition": "$ALERT_TRANSITION",
+  "alert_type": "$ALERT_TYPE",
+  "alert_id": "$ALERT_ID",
+  "aggreg_key": "$AGGREG_KEY",
+  "priority": "$ALERT_PRIORITY",
+  "link": "$LINK",
+  "event_type": "$EVENT_TYPE",
+  "date": "$DATE",
+  "id": "$ID",
+  "org": {
+    "id": "$ORG_ID",
+    "name": "$ORG_NAME"
+  }
+}`;
+
+/** `notify` reached the owner's devices; `trigger` and `resolve` acted on a page. */
+export const SERVICE_RECEIVED_ACTIONS = ["notify", "trigger", "resolve"] as const;
+export type ServiceReceivedAction = (typeof SERVICE_RECEIVED_ACTIONS)[number];
+
+export const SERVICE_RECEIVED_OUTCOMES = [
+  "delivered",
+  "no_devices",
+  "processing",
+  "paged",
+  "merged",
+  "resolved",
+  "ignored",
+  "failed",
+] as const;
+export type ServiceReceivedOutcome = (typeof SERVICE_RECEIVED_OUTCOMES)[number];
+
+/** One request Hark received on a service's webhook URL, and what it did with it. */
+export interface ServiceReceivedDto {
+  /** An event ID (`evt_…`) for notifications, an alert ID (`sal_…`) for paging requests. */
+  id: string;
+  at: string;
+  format: InboundFormat;
+  action: ServiceReceivedAction;
+  title: string;
+  outcome: ServiceReceivedOutcome;
+  /** The page it opened, merged into or resolved; null for notifications. */
+  pageId: string | null;
+  /** `true` when the sending tool marked the request as a test. */
+  test: boolean;
+}
+
+/** The on-call group a service pages, with its team. */
+export interface ServiceOncallGroupDto {
+  id: string;
+  name: string;
+  teamId: string;
+  teamName: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -381,6 +474,13 @@ export const webhookRequestSchema = z
     oncall: oncallGroupIdSchema.optional(),
     /** Page urgency with `oncall`: `high` (default) rings and escalates, `low` alerts once. */
     urgency: z.enum(ONCALL_PAGE_URGENCIES).optional(),
+    /**
+     * When the request pages a group: `resolve` closes the open page that has
+     * the same `dedupKey` (or Idempotency-Key) instead of raising one.
+     */
+    action: z.enum(["trigger", "resolve"]).optional(),
+    /** When the request pages a group: requests with the same key merge while a page is open. */
+    dedupKey: z.string().trim().min(1).max(200).optional(),
   })
   .superRefine((value, context) => {
     // Interactive bodies become interaction prompts, whose limit is unchanged.
@@ -406,6 +506,12 @@ export type WebhookResponse =
       pageId?: string;
       /** `true` when the page merged into an open page with the same dedup key. */
       deduplicated?: boolean;
+      /** The format Hark recognised; absent for Hark's own JSON on older servers. */
+      format?: InboundFormat;
+      /** What the request did. */
+      action?: ServiceReceivedAction;
+      /** With `action: "resolve"`: whether an open page was found and resolved. */
+      resolved?: boolean;
     }
   | { ok: false; error: string; issues?: unknown; retryAfterSeconds?: number };
 
@@ -1401,6 +1507,14 @@ export const appShareSchema = z.strictObject({
 export type AppShareInput = z.infer<typeof appShareSchema>;
 export type AppCreateInput = z.infer<typeof appCreateSchema>;
 
+/** Looks a site up before it is added as an app. */
+export const appPreviewSchema = z.strictObject({ url: appUrlSchema });
+/** What Hark read from the site; either may be null when the site does not say. */
+export interface AppPreviewDto {
+  name: string | null;
+  iconUrl: string | null;
+}
+
 /** Owner-controlled sharing preferences; the pairwise Hark ID is always shared. */
 export const appSharingSchema = z.object({
   shareName: z.boolean().optional(),
@@ -1559,6 +1673,16 @@ export interface TeamDto extends TeamSummaryDto {
   createdAt: string;
 }
 
+/** Whether Hark can reach a team member, for the People list. */
+export interface MemberReadinessDto {
+  /** Active iPhones and iPads registered for push. */
+  devices: number;
+  /** Best Critical Alerts state across those devices; null when none reported. */
+  criticalAlerts: CriticalAlertState | null;
+  /** When the person last acknowledged their own test page; null when never. */
+  lastTestAcknowledgedAt: string | null;
+}
+
 export interface TeamMemberDto {
   userId: string;
   name: string;
@@ -1566,6 +1690,8 @@ export interface TeamMemberDto {
   image: string | null;
   role: TeamRole;
   joinedAt: string;
+  /** Absent on older servers. */
+  readiness?: MemberReadinessDto;
 }
 
 export const teamMemberUpdateSchema = z.strictObject({ role: teamRoleSchema });
@@ -1859,6 +1985,13 @@ export interface OncallPageDto {
   acknowledgedAt: string | null;
   resolvedBy: OncallPersonDto | null;
   resolvedAt: string | null;
+  /**
+   * Service name when a service's recovery report resolved the page
+   * (`resolvedBy` is then that service's owner). Absent on older servers.
+   */
+  resolvedVia?: string | null;
+  /** `true` for a person's own test page. Absent on older servers. */
+  test?: boolean;
   /** Service or token name that raised the page. */
   source: string;
   createdAt: string;
@@ -1896,6 +2029,9 @@ export interface OncallPageCreateResponse {
 export const oncallPageResolveSchema = z.strictObject({
   note: z.string().trim().max(500).optional(),
 });
+
+/** Rings the caller's own devices with a test page on a group of one of their teams. */
+export const oncallTestPageSchema = z.strictObject({ groupId: oncallGroupIdSchema });
 
 /** A person's own paging preferences; they apply in every group. */
 export interface OncallSettingsDto {
