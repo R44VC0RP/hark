@@ -7,6 +7,7 @@ import {
   appCreateSchema,
   appLaunchSchema,
   appOrigin,
+  appPreviewSchema,
   appShareSchema,
   appSharingSchema,
   appUpdateSchema,
@@ -28,6 +29,7 @@ import {
 } from "../lib/apps";
 import { newId } from "../lib/id";
 import { resolveProjectForDelivery } from "../lib/projects";
+import { previewSite } from "../lib/site-preview";
 import {
   hasRole,
   memberIds,
@@ -67,6 +69,26 @@ function passRateLimited(userId: string): boolean {
   }
   current.count += 1;
   return current.count > PASS_RATE_LIMIT;
+}
+
+// Each preview makes the server fetch a page chosen by the user; bound how
+// many one account can ask for.
+const PREVIEW_RATE_WINDOW_MS = 60_000;
+const PREVIEW_RATE_LIMIT = 20;
+const previewTimes = new Map<string, number[]>();
+
+/** True when this preview would exceed the caller's allowance for the last minute. */
+function previewRateLimited(userId: string): boolean {
+  const now = Date.now();
+  // Pruned on every read, so an entry never holds more than one window.
+  const recent = (previewTimes.get(userId) ?? []).filter((at) => now - at < PREVIEW_RATE_WINDOW_MS);
+  if (recent.length >= PREVIEW_RATE_LIMIT) {
+    previewTimes.set(userId, recent);
+    return true;
+  }
+  recent.push(now);
+  previewTimes.set(userId, recent);
+  return false;
 }
 
 /** Accepts an empty body as `{}` so the simple launch call needs no payload. */
@@ -328,6 +350,21 @@ export const appsAgentRoute = new Hono<AgentEnv>()
     };
     return c.json(body, outcome.kind === "created" ? 201 : 200);
   })
+  .post("/preview", requireScopes("apps:read"), async (c) => {
+    const userId = c.get("apiToken").userId;
+    const parsed = appPreviewSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid URL", issues: parsed.error.issues }, 400);
+    }
+    if (previewRateLimited(userId)) {
+      c.header("Retry-After", "60");
+      return c.json(
+        { error: "Too many previews; try again in a minute", retryAfterSeconds: 60 },
+        429,
+      );
+    }
+    return c.json(await previewSite(parsed.data.url));
+  })
   .get("/:id", requireScopes("apps:read"), async (c) => {
     const dto = await visibleAppDto(c.get("apiToken").userId, c.req.param("id"));
     if (!dto) return c.json(NOT_FOUND, 404);
@@ -419,6 +456,21 @@ export const appsAgentRoute = new Hono<AgentEnv>()
 export const appsSessionRoute = new Hono<AuthedEnv>()
   .use("*", requireAuth)
   .get("/", async (c) => c.json({ apps: await listVisibleApps(c.get("user").id) }))
+  .post("/preview", async (c) => {
+    const userId = c.get("user").id;
+    const parsed = appPreviewSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid URL", issues: parsed.error.issues }, 400);
+    }
+    if (previewRateLimited(userId)) {
+      c.header("Retry-After", "60");
+      return c.json(
+        { error: "Too many previews; try again in a minute", retryAfterSeconds: 60 },
+        429,
+      );
+    }
+    return c.json(await previewSite(parsed.data.url));
+  })
   .get("/:id", async (c) => {
     const dto = await visibleAppDto(c.get("user").id, c.req.param("id"));
     if (!dto) return c.json(NOT_FOUND, 404);

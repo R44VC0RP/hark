@@ -3,6 +3,7 @@ import type {
   AppPassClaims,
   AppPassResponse,
   InboxNotificationPageDto,
+  OncallGroupDto,
   TeamDto,
   TeamInviteCreateResponse,
   TeamInvitePreviewDto,
@@ -490,5 +491,121 @@ describe("team apps", () => {
     expect(
       (await call("POST", `/api/agent/team-invites/${code}/accept`, undefined, TEAMS_TOKEN)).status,
     ).toBe(404);
+  });
+});
+
+describe("member readiness and alert sources", () => {
+  it("reports each member's devices, best Critical Alerts state and last test", async () => {
+    const team = await createTeam("Reachable");
+    const now = new Date();
+    const lastTest = new Date("2026-01-02T03:04:05.000Z");
+    await db.insert(schema.user).values([
+      {
+        id: "user_g",
+        name: "Gus",
+        email: "user_g@example.com",
+        emailVerified: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: "user_h",
+        name: "Hana",
+        email: "user_h@example.com",
+        emailVerified: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]);
+    await db.insert(schema.teamMember).values([
+      { teamId: team.id, userId: "user_g", role: "member", joinedAt: now },
+      { teamId: team.id, userId: "user_h", role: "member", joinedAt: now },
+    ]);
+    await db.insert(schema.device).values([
+      {
+        id: "dev_g_denied",
+        userId: "user_g",
+        expoPushToken: "ExponentPushToken[user_g_denied]",
+        criticalAlerts: "denied",
+        createdAt: now,
+        lastSeenAt: now,
+      },
+      {
+        id: "dev_g_authorized",
+        userId: "user_g",
+        expoPushToken: "ExponentPushToken[user_g_authorized]",
+        criticalAlerts: "authorized",
+        createdAt: now,
+        lastSeenAt: now,
+      },
+    ]);
+    await db
+      .insert(schema.oncallPreference)
+      .values({ userId: "user_g", lastTestAcknowledgedAt: lastTest, updatedAt: now });
+
+    const detail = (await (await call("GET", `/api/teams/${team.id}`)).json()) as {
+      members: TeamMemberDto[];
+    };
+    const readiness = new Map(
+      detail.members.map((member) => [member.userId, member.readiness] as const),
+    );
+    expect(readiness.get("user_g")).toEqual({
+      devices: 2,
+      criticalAlerts: "authorized",
+      lastTestAcknowledgedAt: lastTest.toISOString(),
+    });
+    expect(readiness.get("user_h")).toEqual({
+      devices: 0,
+      criticalAlerts: null,
+      lastTestAcknowledgedAt: null,
+    });
+  });
+
+  it("hands a removed member's group services to the team owner", async () => {
+    const team = await createTeam("Paging");
+    await join("user_b", (await invite(team.id)).code);
+    as("user_a");
+    const response = await call("POST", `/api/teams/${team.id}/oncall`, {
+      name: "Primary",
+      rotation: {
+        memberIds: ["user_b"],
+        period: "daily",
+        handoffAt: "09:00",
+        timezone: "America/New_York",
+      },
+    });
+    expect(response.status).toBe(201);
+    const group = ((await response.json()) as { group: OncallGroupDto }).group;
+    const earlier = new Date(Date.now() - 60_000);
+    await db.insert(schema.service).values([
+      {
+        id: "svc_paging_oncall",
+        userId: "user_b",
+        title: "Grafana",
+        tokenHash: "hash_paging_oncall",
+        oncallGroupId: group.id,
+        createdAt: earlier,
+        updatedAt: earlier,
+      },
+      {
+        id: "svc_paging_own",
+        userId: "user_b",
+        title: "Own",
+        tokenHash: "hash_paging_own",
+        createdAt: earlier,
+        updatedAt: earlier,
+      },
+    ]);
+
+    expect((await call("DELETE", `/api/teams/${team.id}/members/user_b`)).status).toBe(200);
+    const { inArray } = await import("drizzle-orm");
+    const rows = await db
+      .select()
+      .from(schema.service)
+      .where(inArray(schema.service.id, ["svc_paging_oncall", "svc_paging_own"]));
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    expect(byId.get("svc_paging_oncall")?.userId).toBe("user_a");
+    expect(byId.get("svc_paging_oncall")?.updatedAt.getTime()).toBeGreaterThan(earlier.getTime());
+    expect(byId.get("svc_paging_own")?.userId).toBe("user_b");
   });
 });

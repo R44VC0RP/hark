@@ -241,6 +241,15 @@ export const MCP_TOOLS: McpToolSpec[] = [
     path: { id: { arg: "serviceId", description: "Service ID." } },
   },
   {
+    name: "services_received",
+    untrusted: true,
+    title: "List what a service received",
+    operation: "GET /services/{id}/received",
+    kind: "read",
+    path: { id: { arg: "serviceId", description: "Service ID." } },
+    query: { limit: { name: "limit", schema: int(1, 50) } },
+  },
+  {
     name: "services_create",
     title: "Create a webhook service",
     operation: "POST /services",
@@ -383,6 +392,14 @@ export const MCP_TOOLS: McpToolSpec[] = [
     path: { id: { arg: "appId", description: "App ID." } },
   },
   {
+    name: "apps_preview",
+    untrusted: true,
+    title: "Read a site's name and icon",
+    operation: "POST /apps/preview",
+    kind: "read",
+    openWorld: true,
+  },
+  {
     name: "apps_create",
     title: "Add a web app",
     operation: "POST /apps",
@@ -509,6 +526,15 @@ export const MCP_TOOLS: McpToolSpec[] = [
     untrusted: true,
     title: "List a team's apps",
     operation: "GET /teams/{id}/apps",
+    kind: "read",
+    path: { id: { arg: "teamId", description: "Team ID." } },
+  },
+
+  {
+    name: "teams_services",
+    untrusted: true,
+    title: "List the services that page a team's on-call groups",
+    operation: "GET /teams/{id}/services",
     kind: "read",
     path: { id: { arg: "teamId", description: "Team ID." } },
   },
