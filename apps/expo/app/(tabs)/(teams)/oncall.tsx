@@ -87,7 +87,7 @@ export default function OncallScreen() {
   const { data: session } = useSession();
   const router = useRouter();
   const directory = useDirectory();
-  const params = useLocalSearchParams<{ team?: string; name?: string }>();
+  const params = useLocalSearchParams<{ team?: string; name?: string; setup?: string }>();
   const teamId = typeof params.team === "string" && params.team ? params.team : null;
   const viewerId = simulatorPreview ? previewViewer.userId : session?.user.id;
   const [me, setMe] = useState<OncallMeDto | null>(null);
@@ -155,6 +155,14 @@ export default function OncallScreen() {
 
   // Someone else claimed a page.
   useEffect(() => onPageClaimed(() => void reload()), [reload]);
+
+  // The rotation notice (`hark://oncall?setup=1`) opens On Call with its
+  // paging steps on top; once, so Back from them stays on On Call.
+  useEffect(() => {
+    if (params.setup !== "1") return;
+    router.setParams({ setup: undefined });
+    router.push("/paging-setup");
+  }, [params.setup, router]);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), TICK_MS);

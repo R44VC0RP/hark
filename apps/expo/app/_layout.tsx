@@ -183,6 +183,8 @@ export default function RootLayout() {
         <Stack.Screen name="pages/[id]" options={{ ...sheetOptions, presentation: "pageSheet" }} />
         <Stack.Screen name="join/[code]" options={sheetOptions} />
         <Stack.Screen name="critical-alerts" options={sheetOptions} />
+        <Stack.Screen name="paging-setup" options={sheetOptions} />
+        <Stack.Screen name="connect" options={sheetOptions} />
         <Stack.Screen
           name="reply/[id]"
           options={{

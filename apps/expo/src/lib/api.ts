@@ -27,6 +27,8 @@ import type {
   OncallSettingsDto,
   OncallSettingsUpdateInput,
   OncallShiftDto,
+  ServiceCreatedResponse,
+  ServiceDto,
   TeamDto,
   TeamInviteCreateResponse,
   TeamInviteDto,
@@ -84,6 +86,12 @@ export const api = {
     request<{ activityId: string; deviceId: string }>("/api/devices/live-activity/update-token", {
       method: "POST",
       body: JSON.stringify(input),
+    }),
+  listServices: () => request<{ services: ServiceDto[] }>("/api/services"),
+  createService: (title: string) =>
+    request<ServiceCreatedResponse>("/api/services", {
+      method: "POST",
+      body: JSON.stringify({ title }),
     }),
   listEvents: (limit = 20) => request<{ events: EventDto[] }>(`/api/events?limit=${limit}`),
   listPendingInteractions: () =>

@@ -13,6 +13,7 @@ import {
 } from "../../../../src/lib/app-directory";
 import { alertFailure } from "../../../../src/lib/haptics";
 import { previewTeams } from "../../../../src/lib/inbox-preview";
+import { pagingSetupRemaining, pagingTeams, useDeviceReadiness } from "../../../../src/lib/setup";
 import { memberCountLabel, roleLabel } from "../../../../src/lib/teams";
 import { TabRootToolbar } from "../../../../src/ui/account-button";
 import { Avatar } from "../../../../src/ui/avatar";
@@ -122,6 +123,8 @@ export default function TeamsScreen() {
     pages.length > 0 ||
     (teams ?? []).some((team) => team.oncallGroupCount > 0);
   const status = oncallStatus(oncall, now);
+  const [readiness] = useDeviceReadiness();
+  const remaining = pagingSetupRemaining(pagingTeams(teams), readiness);
 
   return (
     <>
@@ -159,6 +162,24 @@ export default function TeamsScreen() {
           />
         ) : (
           <>
+            {/*
+              Until this device can ring for a page, the first thing on Teams
+              says what is left; it goes away by itself once it's done.
+            */}
+            {remaining ? (
+              <Section>
+                <Row
+                  accessibilityHint="Opens the steps that get this device ready for pages"
+                  chevron
+                  onPress={() => router.push("/paging-setup")}
+                  subtitle={remaining}
+                  symbol="exclamationmark.triangle.fill"
+                  symbolColor="danger"
+                  title="Finish Paging Setup"
+                  titleVariant="headline"
+                />
+              </Section>
+            ) : null}
             {showOncall ? (
               <Section prominent title="On Call">
                 <OncallStatusRow onPress={() => router.push("/oncall")} status={status} />

@@ -1,9 +1,15 @@
 import type { CriticalAlertState, TeamDto } from "@hark/contracts";
 import * as Notifications from "expo-notifications";
 import { useFocusEffect } from "expo-router";
+import * as SecureStore from "expo-secure-store";
 import { useCallback, useEffect, useState } from "react";
 import { AppState, Settings } from "react-native";
-import { readCriticalAlertState } from "./critical-alerts";
+import type { OncallMeDto } from "./api";
+import { criticalAlertsEnabled, readCriticalAlertState } from "./critical-alerts";
+import { formatUpcoming } from "./dates";
+import { DEVICE_ID_KEY } from "./interactions";
+import { deviceNoun, isPad } from "./layout";
+import { currentShift } from "./teams";
 
 /**
  * What Set Up and the screens after it know about this device and person,
@@ -65,15 +71,66 @@ export function clearSetupChoices(): void {
 
 export interface DeviceReadiness {
   notifications: NotificationPermission;
+  /** This device is registered with the server (it can be reached at all). */
+  registered: boolean;
   critical: CriticalAlertState;
 }
 
 async function readDeviceReadiness(): Promise<DeviceReadiness> {
-  const [permission, critical] = await Promise.all([
+  const [permission, deviceId, critical] = await Promise.all([
     Notifications.getPermissionsAsync(),
+    SecureStore.getItemAsync(DEVICE_ID_KEY),
     readCriticalAlertState(),
   ]);
-  return { notifications: notificationPermission(permission), critical };
+  return {
+    notifications: notificationPermission(permission),
+    registered: Boolean(deviceId),
+    critical,
+  };
+}
+
+/**
+ * What still stands between this device and a page that rings, in a line
+ * for the Teams tab's Finish Paging Setup row, or `null` when nothing does
+ * (or nobody can page this person). A denied Critical Alerts prompt counts
+ * as decided: pages still ring, and On Call shows it as Off.
+ */
+export function pagingSetupRemaining(
+  teams: TeamDto[],
+  readiness: DeviceReadiness | null,
+): string | null {
+  if (teams.length === 0 || !readiness) return null;
+  if (readiness.notifications !== "granted" || !readiness.registered) {
+    return `Turn on notifications so pages reach this ${deviceNoun}.`;
+  }
+  if (criticalAlertsEnabled() && readiness.critical === "notDetermined") {
+    return isPad
+      ? "Allow Critical Alerts so pages ring when muted."
+      : "Allow Critical Alerts so pages ring on silent.";
+  }
+  return null;
+}
+
+/**
+ * The empty Inbox for someone a team can page: pages ring rather than land
+ * here, so it says when they can expect one instead of pitching webhooks.
+ */
+export function noPagesMessage(
+  teams: TeamDto[],
+  oncall: OncallMeDto | null | undefined,
+  now: number,
+): string {
+  const [only] = teams;
+  const who = teams.length === 1 && only ? only.name : "one of your teams";
+  const first = `When ${who} pages you, this ${deviceNoun} rings.`;
+  const shifts = oncall?.shifts ?? [];
+  const shift = currentShift(shifts, now);
+  if (shift) return `${first} You’re on call until ${formatUpcoming(shift.endsAt, now)}.`;
+  const next = shifts
+    .filter((item) => Date.parse(item.startsAt) > now)
+    .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))[0];
+  if (next) return `${first} Your next shift starts ${formatUpcoming(next.startsAt, now)}.`;
+  return `${first} You’re not in a rotation yet.`;
 }
 
 /**
