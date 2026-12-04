@@ -176,9 +176,21 @@
   --color-danger-strong-hover: #d23a34;
   --color-danger-soft: rgb(255 110 95 / 0.14);
   --color-danger-line: rgb(255 179 170 / 0.45);
+  /* Flat fill for a page that is ringing someone. Opaque, because a translucent
+     red turns brown over the green. */
+  --color-danger-panel: #5e211d;
   --color-warn: #f3c53c;
   --color-info: #8fb8ff;
   --color-idle: rgb(255 255 255 / 0.35);
+
+  /* Dashboard schedule timeline: one flat pastel per person, with green type on
+     it. The viewer's own shifts are white, so "you" stands out from everyone. */
+  --color-person-1: oklch(0.82 0.085 235);
+  --color-person-2: oklch(0.8 0.09 305);
+  --color-person-3: oklch(0.86 0.1 88);
+  --color-person-4: oklch(0.81 0.095 25);
+  --color-person-5: oklch(0.86 0.075 195);
+  --color-person-6: oklch(0.82 0.09 345);
 
   /* Code blocks: a dark panel under the green. Syntax hues are spaced apart
      so tokens stay distinguishable at 13px. */

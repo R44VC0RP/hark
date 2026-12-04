@@ -1,6 +1,6 @@
 import type { DeviceDto, EventDto, OncallPageDto, ServiceDto } from "@hark/contracts";
 import { useEffect, useState } from "react";
-import { Link } from "react-router";
+import { Link, Navigate } from "react-router";
 import { CodeBlock } from "../../components/CodeBlock";
 import {
   EmptyState,
@@ -16,21 +16,58 @@ import {
   isFailedEvent,
   ProgressRing,
 } from "../../components/DashboardParts";
+import { OpenPageCard } from "../../components/dashboard/pages";
 import { IOS_DOWNLOAD_URL } from "../../components/SiteChrome";
-import { primaryButtonSmall, rowButton, secondaryButton, textLink } from "../../components/ui";
+import { primaryButtonSmall, rowButton, textLink } from "../../components/ui";
 import { api } from "../../lib/api";
-import { openPages, useDashboard } from "../../lib/dashboard";
+import {
+  openPages,
+  PERSONAL_WORKSPACE,
+  readWorkspace,
+  teamOpenCount,
+  useDashboard,
+} from "../../lib/dashboard";
 import { setupProgress } from "../Dashboard";
 
-/** `/dashboard`: setup checklist for new accounts, then a calm status summary. */
-export function Overview() {
+/**
+ * `/dashboard`: reopens the workspace used last. A team's home is its Now
+ * screen; Personal (and anyone without a team) gets the overview below. With
+ * no choice made yet, a team with unacknowledged pages comes first.
+ */
+export function DashboardHome() {
+  const data = useDashboard();
+  const { teams } = data;
+  if (teams === null) {
+    return (
+      <p className="text-ink-faint" role="status">
+        Loading…
+      </p>
+    );
+  }
+  const list = Array.isArray(teams) ? teams : [];
+  const last = readWorkspace();
+  const team =
+    last === PERSONAL_WORKSPACE
+      ? null
+      : (list.find((item) => item.id === last) ??
+        list.find((item) => teamOpenCount(data, item.id).triggered > 0) ??
+        list[0] ??
+        null);
+  if (team) return <Navigate replace to={`/dashboard/teams/${encodeURIComponent(team.id)}`} />;
+  return <Overview />;
+}
+
+/** The personal home: setup checklist for new accounts, then a calm status summary. */
+function Overview() {
   const data = useDashboard();
   const setup = setupProgress(data);
   const pages = openPages(data.oncall);
   const firstName = data.user.name?.trim().split(/\s+/)[0];
 
+  const hasTeam = Array.isArray(data.teams) && data.teams.length > 0;
+
   return (
-    <div>
+    <div className="max-w-[56rem]">
       <div className="mb-8">
         <h1 className="text-[28px] leading-[1.15] font-medium tracking-[-0.015em] text-white">
           {setup && setup.done < setup.total
@@ -55,6 +92,8 @@ export function Overview() {
 
       <UpcomingShift />
 
+      {data.teams !== "unsupported" && data.teams !== null && !hasTeam ? <StartTeam /> : null}
+
       <RecentActivity />
     </div>
   );
@@ -74,23 +113,8 @@ function greeting(): string {
 
 function OpenPages({ pages }: { pages: OncallPageDto[] }) {
   const { teams, refreshOncall } = useDashboard();
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const teamName = (teamId: string) =>
     Array.isArray(teams) ? teams.find((team) => team.id === teamId)?.name : undefined;
-
-  const acknowledge = async (page: OncallPageDto) => {
-    setBusyId(page.id);
-    setError(null);
-    try {
-      await api.updatePage(page.id, "acknowledge");
-      await refreshOncall();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not acknowledge this page");
-    } finally {
-      setBusyId(null);
-    }
-  };
 
   return (
     <section aria-labelledby="open-pages-heading" className="mb-5">
@@ -98,68 +122,45 @@ function OpenPages({ pages }: { pages: OncallPageDto[] }) {
         Open pages
       </h2>
       <ul className="space-y-3">
-        {pages.slice(0, 3).map((page) => {
-          const triggered = page.status === "triggered";
-          const team = teamName(page.teamId);
-          return (
-            <li
-              className={`rounded-3xl p-5 ring-1 ring-inset ${
-                triggered
-                  ? "bg-[linear-gradient(135deg,rgb(178_36_32/0.82),rgb(150_28_26/0.62))] shadow-[0_10px_40px_-12px_rgb(196_48_43/0.6)] ring-danger-line"
-                  : "bg-warn/10 ring-warn/40"
-              }`}
-              key={page.id}
-            >
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
-                <div className="min-w-0 flex-1">
-                  <p
-                    className={`flex items-center gap-2 text-[13px] font-medium tracking-[0.02em] uppercase ${triggered ? "text-white/90" : "text-warn"}`}
-                  >
-                    <span aria-hidden="true" className="relative flex size-2">
-                      {triggered ? (
-                        <span className="absolute inset-0 animate-ping rounded-full bg-white opacity-75 motion-reduce:animate-none" />
-                      ) : null}
-                      <span
-                        className={`relative size-2 rounded-full ${triggered ? "bg-white" : "bg-warn"}`}
-                      />
-                    </span>
-                    {triggered ? "Open page · not acknowledged" : "Open page · acknowledged"}
-                  </p>
-                  <p className="mt-1.5 text-[20px] leading-snug font-medium text-white">
-                    {page.title}
-                  </p>
-                  <p className="mt-1 text-sm text-white/85">
-                    {[team, page.groupName, `triggered ${relativeTime(page.createdAt)}`]
-                      .filter(Boolean)
-                      .join(" · ")}
-                    {page.acknowledgedBy ? ` · ${page.acknowledgedBy.name} is on it` : ""}
-                  </p>
-                </div>
-                <div className="flex shrink-0 gap-2">
-                  {triggered ? (
-                    <button
-                      className={primaryButtonSmall}
-                      disabled={busyId === page.id}
-                      onClick={() => void acknowledge(page)}
-                      type="button"
-                    >
-                      {busyId === page.id ? "Acknowledging…" : "Acknowledge"}
-                    </button>
-                  ) : null}
-                  <Link className={secondaryButton} to={`/dashboard/teams/${page.teamId}`}>
-                    Open team
-                  </Link>
-                </div>
-              </div>
-            </li>
-          );
-        })}
+        {pages.slice(0, 3).map((page) => (
+          <OpenPageCard
+            context={teamName(page.teamId)}
+            key={page.id}
+            onAct={async (action) => {
+              try {
+                await api.updatePage(page.id, action);
+              } finally {
+                await refreshOncall();
+              }
+            }}
+            page={page}
+            to={`/dashboard/teams/${encodeURIComponent(page.teamId)}/pages/${page.id}`}
+          />
+        ))}
       </ul>
-      {error ? (
-        <p className="mt-3 text-sm text-danger" role="alert">
-          {error}
+    </section>
+  );
+}
+
+/** For someone with no team: the one way in to on-call. */
+function StartTeam() {
+  return (
+    <section
+      aria-labelledby="start-team-heading"
+      className="hark-glass mt-4 flex flex-wrap items-center gap-x-5 gap-y-4 rounded-3xl p-5"
+    >
+      <div className="min-w-0 flex-1 basis-72">
+        <h2 className="text-[17px] font-medium text-white" id="start-team-heading">
+          Share on-call with your team
+        </h2>
+        <p className="mt-1 text-[15px] text-pretty text-ink-muted">
+          One person is on call. Pages ring them until they acknowledge, and the next person is
+          paged if they don't. It takes five steps from a new team to a test page.
         </p>
-      ) : null}
+      </div>
+      <Link className={primaryButtonSmall} to="/dashboard/teams/new">
+        Start a team
+      </Link>
     </section>
   );
 }
@@ -568,7 +569,7 @@ function UpcomingShift() {
   return (
     <Link
       className="hark-glass group mt-4 flex items-center gap-3.5 rounded-3xl px-5 py-4 transition-[filter] hover:brightness-110"
-      to={`/dashboard/teams/${shift.teamId}`}
+      to={`/dashboard/teams/${encodeURIComponent(shift.teamId)}/oncall/${shift.groupId}`}
     >
       <span
         aria-hidden="true"

@@ -1,4 +1,4 @@
-import { Route, Routes } from "react-router";
+import { Navigate, Route, Routes } from "react-router";
 import { Analytics } from "./components/Analytics";
 import { DitherBackground } from "./components/DitherBackground";
 import { DocumentMetadata } from "./components/DocumentMetadata";
@@ -7,12 +7,21 @@ import {
   AgentsTab,
   AppsTab,
   DashboardLayout,
+  DashboardNotFound,
   DevicesTab,
   NotificationsTab,
-  TeamsTab,
 } from "./pages/Dashboard";
 import { Docs } from "./pages/Docs";
-import { Overview } from "./pages/dashboard/Overview";
+import { DashboardHome } from "./pages/dashboard/Overview";
+import { Setup } from "./pages/dashboard/Setup";
+import { TeamLayout } from "./pages/dashboard/TeamLayout";
+import { NewTeam, TeamApps, TeamPeople, TeamSettings } from "./pages/dashboard/TeamMore";
+import { TeamNow } from "./pages/dashboard/TeamNow";
+import { TeamOncall } from "./pages/dashboard/TeamOncall";
+import { TeamOncallGroup } from "./pages/dashboard/TeamOncallGroup";
+import { TeamPageDetail } from "./pages/dashboard/TeamPageDetail";
+import { TeamPages } from "./pages/dashboard/TeamPages";
+import { TeamSources } from "./pages/dashboard/TeamSources";
 import { Join } from "./pages/Join";
 import { Landing } from "./pages/Landing";
 import { Launched } from "./pages/Launched";
@@ -20,7 +29,6 @@ import { Privacy, Terms } from "./pages/Legal";
 import { NotFound } from "./pages/NotFound";
 import { OAuthConsent } from "./pages/OAuthConsent";
 import { Pricing } from "./pages/Pricing";
-import { TeamPage } from "./pages/Team";
 import { Unsubscribe } from "./pages/Unsubscribe";
 
 export function App() {
@@ -32,14 +40,29 @@ export function App() {
       <Routes>
         <Route path="/" element={<Landing />} />
         <Route path="/dashboard" element={<DashboardLayout />}>
-          <Route index element={<Overview />} />
+          <Route index element={<DashboardHome />} />
           <Route path="notifications" element={<NotificationsTab />} />
           <Route path="agents" element={<AgentsTab />} />
           <Route path="apps" element={<AppsTab />} />
-          <Route path="teams" element={<TeamsTab />} />
-          <Route path="teams/:teamId" element={<TeamPage />} />
           <Route path="devices" element={<DevicesTab />} />
-          <Route path="*" element={<NotFound />} />
+          <Route path="setup" element={<Setup />} />
+          <Route path="teams" element={<Navigate replace to="/dashboard" />} />
+          <Route path="teams/new" element={<NewTeam />} />
+          <Route path="teams/:teamId" element={<TeamLayout />}>
+            <Route index element={<TeamNow />} />
+            <Route path="pages" element={<TeamPages />} />
+            <Route path="pages/:pageId" element={<TeamPageDetail />} />
+            <Route path="oncall" element={<TeamOncall />} />
+            <Route path="oncall/:groupId" element={<TeamOncallGroup />} />
+            <Route path="sources" element={<TeamSources />} />
+            <Route path="people" element={<TeamPeople />} />
+            <Route path="apps" element={<TeamApps />} />
+            <Route path="settings" element={<TeamSettings />} />
+            <Route path="*" element={<DashboardNotFound />} />
+          </Route>
+          {/* The Billing tab is gone; old links land on the dashboard. */}
+          <Route path="billing" element={<Navigate replace to="/dashboard" />} />
+          <Route path="*" element={<DashboardNotFound />} />
         </Route>
         <Route path="/join" element={<Join />} />
         <Route path="/join/:code" element={<Join />} />

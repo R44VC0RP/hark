@@ -12,9 +12,15 @@ import type {
 import { createContext, useContext } from "react";
 import type { OncallMeResponse } from "./api";
 
+/** Open pages in one team: every open one, and how many nobody has acknowledged. */
+export interface OpenPageCount {
+  open: number;
+  triggered: number;
+}
+
 /**
- * Everything the dashboard tabs share. The layout loads it once and keeps it
- * fresh, so switching tabs never refetches or flashes "Loading…".
+ * Everything the dashboard screens share. The layout loads it once and keeps
+ * it fresh, so moving between screens never refetches or flashes "Loading…".
  */
 export interface DashboardData {
   user: { id: string; name: string; email: string; image?: string | null };
@@ -24,23 +30,31 @@ export interface DashboardData {
   devices: DeviceDto[] | null;
   apiTokens: ApiTokenDto[] | null;
   apps: AppDto[] | null;
-  /** `"unsupported"` when the server predates teams; the tab stays hidden. */
+  /** `"unsupported"` when the server predates teams; team navigation stays hidden. */
   teams: TeamDto[] | "unsupported" | null;
   teamsError: string | null;
   /** `null` until loaded, or when the viewer is in no team. */
   oncall: OncallMeResponse | null;
   mcpClients: OAuthClientGrantDto[] | null;
+  /**
+   * Open pages per team as the team's own screens last saw them (every page,
+   * not only the ones that paged the viewer). Teams that haven't been opened
+   * in this visit fall back to `oncall.pages`.
+   */
+  teamOpenPages: Record<string, OpenPageCount>;
+  reportTeamOpenPages: (teamId: string, count: OpenPageCount) => void;
   refresh: () => Promise<void>;
   refreshActivity: () => Promise<void>;
   refreshOncall: () => Promise<void>;
+  refreshTeams: () => Promise<void>;
   setApps: React.Dispatch<React.SetStateAction<AppDto[] | null>>;
   setTeams: React.Dispatch<React.SetStateAction<TeamDto[] | "unsupported" | null>>;
   setApiTokens: React.Dispatch<React.SetStateAction<ApiTokenDto[] | null>>;
   setMcpClients: (clients: OAuthClientGrantDto[]) => void;
-  /** Opens the new-service dialog; the created webhook is revealed above the tab. */
+  /** Opens the new-service dialog; the created webhook is revealed above the screen. */
   createService: () => void;
   editService: (service: ServiceDto) => void;
-  /** Shows a rotated webhook URL above the tab. */
+  /** Shows a rotated webhook URL above the screen. */
   revealRotated: (response: ServiceCreatedResponse) => void;
 }
 
@@ -64,4 +78,49 @@ export function openPages(oncall: OncallMeResponse | null) {
           ? -1
           : 1,
     );
+}
+
+/** Open pages in a team: the team screens' own count when known, else the viewer's pages. */
+export function teamOpenCount(
+  data: Pick<DashboardData, "teamOpenPages" | "oncall">,
+  teamId: string,
+): OpenPageCount {
+  const reported = data.teamOpenPages[teamId];
+  if (reported) return reported;
+  const mine = openPages(data.oncall).filter((page) => page.teamId === teamId);
+  return {
+    open: mine.length,
+    triggered: mine.filter((page) => page.status === "triggered").length,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Workspace: Personal, or one team. `/dashboard` opens the one used last.
+// ---------------------------------------------------------------------------
+
+const WORKSPACE_KEY = "hark.dashboard.workspace";
+export const PERSONAL_WORKSPACE = "personal";
+
+/** The team in a dashboard path, or `null` on personal screens. */
+export function teamIdFromPath(pathname: string): string | null {
+  const match = /^\/dashboard\/teams\/([^/]+)/.exec(pathname);
+  const id = match?.[1];
+  return id && id !== "new" ? decodeURIComponent(id) : null;
+}
+
+/** `"personal"`, a team id, or `null` when nothing was chosen yet. */
+export function readWorkspace(): string | null {
+  try {
+    return window.localStorage.getItem(WORKSPACE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function writeWorkspace(value: string): void {
+  try {
+    window.localStorage.setItem(WORKSPACE_KEY, value);
+  } catch {
+    // Private windows can refuse storage; the dashboard then opens the first team.
+  }
 }

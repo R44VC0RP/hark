@@ -5,13 +5,11 @@ import type {
   OncallOverrideDto,
   OncallSettingsDto,
   OncallSettingsUpdateInput,
-  TeamDto,
   TeamMemberDto,
 } from "@hark/contracts";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { ApiRequestError, api } from "../../lib/api";
 import {
-  canManage,
   MAX_ESCALATION_LOOPS,
   MAX_ESCALATION_PEOPLE,
   MAX_ESCALATION_STEPS,
@@ -21,11 +19,11 @@ import {
   ONCALL_RING_MAX_REPEATS_DEFAULT,
   ONCALL_RING_MAX_REPEATS_LIMIT,
   TEAM_NAME_MAX_CHARS,
+  useTeam,
 } from "../../lib/teams";
 import { useConfirm } from "../ConfirmDialog";
 import {
   Badge,
-  EmptyState,
   ErrorText,
   errorMessage,
   Field,
@@ -33,20 +31,18 @@ import {
   INPUT,
   Modal,
   PersonAvatar,
-  relativeFuture,
-  SECTION,
-  SectionHeading,
   Segmented,
   Select,
   Switch,
 } from "../DashboardKit";
-import { primaryButtonSmall, rowButton, rowDangerButton, secondaryButton, textLink } from "../ui";
+import { intervalLabel } from "../dashboard/EscalationLadder";
+import { primaryButtonSmall, rowButton, rowDangerButton, secondaryButton } from "../ui";
 
 type EscalationTarget = OncallEscalationStep["target"];
 type EscalationMode = NonNullable<OncallGroupDto["escalationMode"]>;
 type EscalationFinal = NonNullable<OncallGroupDto["escalationFinal"]>;
 
-/** Waited before the final fan-out when a group has no levels (the server's default). */
+/** Waited before the last-resort page when a group has no extra steps (the server's default). */
 const DEFAULT_FINAL_DELAY_MINUTES = 5;
 
 const TARGET_LABELS: Record<EscalationTarget, string> = {
@@ -63,230 +59,30 @@ const FINAL_LABELS: Record<EscalationFinal, string> = {
   team: "Everyone in the team",
 };
 
-/** "Ana, Ben, Cal" or "Ana, Ben and 3 more". */
-function peopleLabel(userIds: string[], members: TeamMemberDto[]): string {
-  const names = userIds.map(
-    (id) => members.find((member) => member.userId === id)?.name ?? "a former member",
-  );
-  if (names.length === 0) return "nobody yet";
-  if (names.length <= 3) return names.join(", ");
-  return `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
-}
-
-/** Short label for one level in a group's summary, e.g. "next person" or "on call in Ops". */
-function levelLabel(
-  step: OncallEscalationStep,
-  groupId: string,
-  members: TeamMemberDto[],
-  groups: OncallGroupDto[],
-): string {
-  switch (step.target) {
-    case "next":
-      return "next person";
-    case "oncall": {
-      if (!step.groupId || step.groupId === groupId) return "on call";
-      const other = groups.find((item) => item.id === step.groupId);
-      return other ? `on call in ${other.name}` : "on call in another group";
-    }
-    case "people":
-      return peopleLabel(step.userIds ?? [], members);
-    case "group":
-      return "whole group";
-    case "team":
-      return "whole team";
-  }
-}
-
-/** "Escalation: On call → 5 min → Ben → 10 min → on call in Ops; fan out; loops 1×; then …". */
-export function escalationSummary(
-  group: Pick<
-    OncallGroupDto,
-    "id" | "escalation" | "escalationMode" | "escalationLoops" | "escalationFinal"
-  >,
-  members: TeamMemberDto[],
-  groups: OncallGroupDto[],
-): string {
-  const steps = group.escalation;
-  const final = group.escalationFinal ?? "none";
-  if (steps.length === 0 && final === "none") {
-    return "No escalation: only the person on call is paged.";
-  }
-  const chain = [
-    "On call",
-    ...steps.flatMap((step) => [
-      `${step.afterMinutes} min`,
-      levelLabel(step, group.id, members, groups),
-    ]),
-  ].join(" → ");
-  const extras: string[] = [];
-  if (steps.length > 0 && group.escalationMode) {
-    extras.push(group.escalationMode === "hand_off" ? "hand off" : "fan out");
-  }
-  const loops = group.escalationLoops ?? 0;
-  if (steps.length > 0 && loops > 0) extras.push(`loops ${loops}×`);
-  if (final !== "none") {
-    const wait = steps[0]?.afterMinutes ?? DEFAULT_FINAL_DELAY_MINUTES;
-    extras.push(`then the whole ${final} after ${wait} min`);
-  }
-  return `Escalation: ${chain}${extras.length > 0 ? `; ${extras.join("; ")}` : ""}.`;
-}
-
-/** "30 s", "1 min", "90 s", "5 min". */
-function intervalLabel(seconds: number): string {
-  return seconds % 60 === 0 ? `${seconds / 60} min` : `${seconds} s`;
-}
-
-function ringSummary(group: OncallGroupDto): string | null {
-  if (group.ringIntervalSeconds === undefined || group.ringMaxRepeats === undefined) return null;
-  if (group.ringMaxRepeats === 0) return "Each person paged gets one alert; it doesn't repeat.";
-  return `Until someone acknowledges, alerts repeat every ${intervalLabel(
-    group.ringIntervalSeconds,
-  )}, up to ${group.ringMaxRepeats} ${group.ringMaxRepeats === 1 ? "time" : "times"}.`;
-}
-
-function rotationSummary(group: OncallGroupDto): string {
+/** "Weekly rotation · 4 people · hands off at 09:00 America/New York". */
+export function rotationSummary(group: OncallGroupDto): string {
   const count = group.rotation.members.length;
   return `${group.rotation.period === "daily" ? "Daily" : "Weekly"} rotation · ${count} ${
     count === 1 ? "person" : "people"
   } · hands off at ${group.rotation.handoffAt} ${group.rotation.timezone.replaceAll("_", " ")}`;
 }
 
-export function OncallSection({
-  team,
-  members,
-  viewerName,
-  onPaged,
-}: {
-  team: TeamDto;
-  members: TeamMemberDto[];
-  viewerName: string;
-  onPaged: () => void;
-}) {
-  const [groups, setGroups] = useState<OncallGroupDto[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState<OncallGroupDto | "new" | null>(null);
-  const manage = canManage(team.role);
-
-  const load = useCallback(async () => {
-    try {
-      setGroups((await api.listOncallGroups(team.id)).groups);
-    } catch (err) {
-      setError(errorMessage(err, "Could not load on-call groups"));
-      setGroups((current) => current ?? []);
-    }
-  }, [team.id]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const replace = (group: OncallGroupDto) =>
-    setGroups((current) =>
-      current?.some((item) => item.id === group.id)
-        ? current.map((item) => (item.id === group.id ? group : item))
-        : [...(current ?? []), group],
-    );
-
-  return (
-    <section aria-labelledby="oncall-heading" className={SECTION}>
-      <SectionHeading
-        id="oncall-heading"
-        title="On-call"
-        description="Rotations decide who gets paged. Unacknowledged pages escalate on their own."
-        action={
-          manage ? (
-            <button className={rowButton} onClick={() => setEditing("new")} type="button">
-              New group
-            </button>
-          ) : null
-        }
-      />
-      {groups === null ? <p className="py-4 text-ink-faint">Loading on-call groups…</p> : null}
-      {groups?.length === 0 ? (
-        <EmptyState title="No on-call groups yet">
-          {manage
-            ? "Create a group, choose who's in the rotation and how pages escalate."
-            : "A team admin can create one."}
-        </EmptyState>
-      ) : null}
-      {groups && groups.length > 0 ? (
-        <div className="space-y-4">
-          {groups.map((group) => (
-            <GroupCard
-              group={group}
-              groups={groups}
-              key={group.id}
-              manage={manage}
-              members={members}
-              onDeleted={() =>
-                setGroups((current) => current?.filter((item) => item.id !== group.id) ?? null)
-              }
-              onEdit={() => setEditing(group)}
-              onPaged={() => {
-                onPaged();
-                void load();
-              }}
-              onUpdated={replace}
-              viewerName={viewerName}
-            />
-          ))}
-        </div>
-      ) : null}
-      <ErrorText>{error}</ErrorText>
-      <PagingSettings />
-      {editing ? (
-        <GroupModal
-          group={editing === "new" ? null : editing}
-          groups={groups ?? []}
-          members={members}
-          onClose={() => setEditing(null)}
-          onSaved={(group) => {
-            setEditing(null);
-            replace(group);
-          }}
-          teamId={team.id}
-        />
-      ) : null}
-    </section>
-  );
-}
-
-function GroupCard({
-  group,
-  groups,
-  members,
-  manage,
-  viewerName,
-  onEdit,
-  onUpdated,
-  onDeleted,
-  onPaged,
-}: {
-  group: OncallGroupDto;
-  groups: OncallGroupDto[];
-  members: TeamMemberDto[];
-  manage: boolean;
-  viewerName: string;
-  onEdit: () => void;
-  onUpdated: (group: OncallGroupDto) => void;
-  onDeleted: () => void;
-  onPaged: () => void;
-}) {
-  const [open, setOpen] = useState(false);
+/**
+ * Sends a test page to a group, after asking first: it rings like a real one.
+ * Render `dialog` once, and `status` / `error` wherever they fit the screen.
+ */
+export function useSendTestPage() {
+  const team = useTeam();
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { confirm, dialog } = useConfirm();
-  const detailId = useId();
-  const current = group.current;
-  const next = group.upcoming.find((shift) => shift.startsAt !== current?.startsAt);
-  const ring = ringSummary(group);
 
-  const sendTest = async () => {
-    const target = current?.person.name ?? "the first person in the rotation";
+  const send = async (group: OncallGroupDto) => {
+    const target = group.current?.person.name ?? "everyone in the group";
     const confirmed = await confirm({
-      title: "Send test page",
-      message: `Page ${target} now? It rings like a real page and escalates if nobody acknowledges it.`,
+      title: "Send a test page",
+      message: `Page ${target} now? It rings like a real page and moves on to the next step if nobody acknowledges it.`,
       confirmLabel: "Send test page",
     });
     if (!confirmed) return;
@@ -295,16 +91,16 @@ function GroupCard({
     setStatus(null);
     try {
       const response = await api.createOncallPage(group.id, {
-        title: `Test page from ${viewerName}`,
+        title: `Test page from ${team.viewer.name}`,
         body: "This is a test. Acknowledge it to confirm on-call works.",
       });
       const notified = response.page.notified[0]?.name ?? target;
       setStatus(
         response.deduplicated
-          ? "Merged into the open test page."
-          : `Test page sent to ${notified}. Acknowledge it from the iPhone or below.`,
+          ? "Merged into the test page that is already open."
+          : `Test page sent to ${notified}. Acknowledge it from the iPhone, or from Now.`,
       );
-      onPaged();
+      await Promise.all([team.refreshPages(), team.refreshGroups()]);
     } catch (err) {
       setError(errorMessage(err, "Could not send the test page"));
     } finally {
@@ -312,173 +108,35 @@ function GroupCard({
     }
   };
 
-  const remove = async () => {
-    const confirmed = await confirm({
-      title: "Delete on-call group",
-      message: `Delete ${group.name}? Its rotation, overrides and page history are removed. Agents paging this group start getting errors.`,
-      confirmLabel: "Delete group",
-      destructive: true,
-    });
-    if (!confirmed) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.deleteOncallGroup(group.id);
-      onDeleted();
-    } catch (err) {
-      setError(errorMessage(err, "Could not delete this group"));
-      setBusy(false);
-    }
-  };
-
-  return (
-    <article aria-labelledby={`${detailId}-title`} className="hark-glass rounded-3xl p-4 sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
-        <div className="min-w-0">
-          <h3
-            className="flex items-center gap-2 text-[17px] font-medium text-white"
-            id={`${detailId}-title`}
-          >
-            <span className="truncate">{group.name}</span>
-            {group.openPageCount > 0 ? (
-              <Badge tone="danger">
-                {group.openPageCount} open {group.openPageCount === 1 ? "page" : "pages"}
-              </Badge>
-            ) : null}
-          </h3>
-          <p className="mt-0.5 text-[13px] text-ink-faint">{rotationSummary(group)}</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            className={rowButton}
-            disabled={busy}
-            onClick={() => void sendTest()}
-            type="button"
-          >
-            Send test page
-          </button>
-          {manage ? (
-            <button className={rowButton} disabled={busy} onClick={onEdit} type="button">
-              Edit
-            </button>
-          ) : null}
-        </div>
-      </div>
-
-      <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        <div className="rounded-2xl bg-panel p-3.5">
-          <p className="text-[13px] text-ink-faint">On call now</p>
-          {current ? (
-            <div className="mt-2 flex items-center gap-2.5">
-              <PersonAvatar person={current.person} />
-              <div className="min-w-0">
-                <p className="flex items-center gap-2 truncate font-medium text-white">
-                  {current.person.name}
-                  {current.override ? <Badge tone="outline">Override</Badge> : null}
-                </p>
-                <p className="text-[13px] text-ink-faint">until {formatDateTime(current.endsAt)}</p>
-              </div>
-            </div>
-          ) : (
-            <p className="mt-2 text-[15px] text-ink-muted">Nobody yet</p>
-          )}
-        </div>
-        <div className="rounded-2xl bg-panel p-3.5">
-          <p className="text-[13px] text-ink-faint">Next handoff</p>
-          {next ? (
-            <div className="mt-2 flex items-center gap-2.5">
-              <PersonAvatar person={next.person} />
-              <div className="min-w-0">
-                <p className="truncate font-medium text-white">{next.person.name}</p>
-                <p className="text-[13px] text-ink-faint">
-                  {formatDateTime(next.startsAt)} · {relativeFuture(next.startsAt)}
-                </p>
-              </div>
-            </div>
-          ) : (
-            <p className="mt-2 text-[15px] text-ink-muted">No handoff scheduled</p>
-          )}
-        </div>
-      </div>
-
-      <p className="mt-3 text-[13px] leading-relaxed text-ink-muted">
-        {escalationSummary(group, members, groups)}
-        {ring ? ` ${ring}` : null}
-      </p>
-
-      {status ? (
-        <p className="mt-3 rounded-2xl bg-white/12 px-4 py-2.5 text-sm text-white" role="status">
-          {status}
-        </p>
-      ) : null}
-      <ErrorText>{error}</ErrorText>
-
-      <button
-        aria-controls={`${detailId}-detail`}
-        aria-expanded={open}
-        className={`${textLink} mt-4 text-sm`}
-        onClick={() => setOpen((value) => !value)}
-        type="button"
-      >
-        {open ? "Hide schedule" : "Schedule and overrides"}{" "}
-        <span aria-hidden="true" className={open ? "rotate-90" : ""}>
-          →
-        </span>
-      </button>
-
-      {open ? (
-        <div className="mt-4 space-y-5 border-t border-line pt-4" id={`${detailId}-detail`}>
-          <Schedule group={group} />
-          <Overrides group={group} members={members} onUpdated={onUpdated} />
-          {manage ? (
-            <div className="border-t border-line pt-4">
-              <button
-                className={rowDangerButton}
-                disabled={busy}
-                onClick={() => void remove()}
-                type="button"
-              >
-                Delete group
-              </button>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-      {dialog}
-    </article>
-  );
+  return { send, busy, status, error, dialog };
 }
 
-function Schedule({ group }: { group: OncallGroupDto }) {
+/** The next few shifts as a list: the text version of the timeline. */
+export function UpcomingShifts({ group }: { group: OncallGroupDto }) {
+  if (group.upcoming.length === 0) {
+    return <p className="text-sm text-ink-muted">No shifts scheduled.</p>;
+  }
   return (
-    <div>
-      <h4 className="text-[15px] font-medium text-white">Upcoming shifts</h4>
-      {group.upcoming.length === 0 ? (
-        <p className="mt-2 text-sm text-ink-muted">No shifts scheduled.</p>
-      ) : (
-        <ol className="mt-2 divide-y divide-line">
-          {group.upcoming.map((shift, index) => (
-            <li
-              className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 py-2"
-              key={`${shift.startsAt}-${shift.person.userId}`}
-            >
-              <PersonAvatar person={shift.person} size="sm" />
-              <span className="min-w-0 flex-1 truncate text-[15px] text-white">
-                {shift.person.name}
-              </span>
-              {shift.override ? <Badge tone="outline">Override</Badge> : null}
-              {index === 0 && group.current ? <Badge tone="ok">Now</Badge> : null}
-              <span className="w-full pl-[34px] text-[13px] text-ink-faint tabular-nums sm:w-auto sm:pl-0 sm:text-right">
-                {formatDateTime(shift.startsAt)} – {formatDateTime(shift.endsAt)}
-              </span>
-            </li>
-          ))}
-        </ol>
-      )}
-    </div>
+    <ol className="divide-y divide-line">
+      {group.upcoming.map((shift, index) => (
+        <li
+          className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 py-2"
+          key={`${shift.startsAt}-${shift.person.userId}`}
+        >
+          <PersonAvatar person={shift.person} size="sm" />
+          <span className="min-w-0 flex-1 truncate text-[15px] text-white">
+            {shift.person.name}
+          </span>
+          {shift.override ? <Badge tone="outline">Override</Badge> : null}
+          {index === 0 && group.current ? <Badge tone="ok">Now</Badge> : null}
+          <span className="w-full pl-[34px] text-[13px] text-ink-faint tabular-nums sm:w-auto sm:pl-0 sm:text-right">
+            {formatDateTime(shift.startsAt)} – {formatDateTime(shift.endsAt)}
+          </span>
+        </li>
+      ))}
+    </ol>
   );
 }
-
 /** `YYYY-MM-DDTHH:MM` in local time, for datetime-local inputs. */
 function toLocalInput(date: Date): string {
   const pad = (value: number) => String(value).padStart(2, "0");
@@ -487,7 +145,7 @@ function toLocalInput(date: Date): string {
   )}:${pad(date.getMinutes())}`;
 }
 
-function Overrides({
+export function Overrides({
   group,
   members,
   onUpdated,
@@ -552,10 +210,6 @@ function Overrides({
 
   return (
     <div>
-      <h4 className="text-[15px] font-medium text-white">Overrides</h4>
-      <p className="mt-0.5 text-[13px] text-ink-faint">
-        Put someone on call for a stretch of time, like covering a shift.
-      </p>
       {overrides && overrides.length > 0 ? (
         <ul className="mt-2 divide-y divide-line">
           {overrides.map((override) => (
@@ -646,7 +300,7 @@ function timeZones(current: string): string[] {
   return zones.includes(current) ? zones : [current, ...zones];
 }
 
-function GroupModal({
+export function GroupModal({
   teamId,
   group,
   groups,
@@ -711,7 +365,7 @@ function GroupModal({
     }
     const empty = steps.findIndex((step) => step.target === "people" && !step.userIds?.length);
     if (empty !== -1) {
-      setError(`Choose at least one person for level ${empty + 1}.`);
+      setError(`Choose at least one person for step ${empty + 2}.`);
       return;
     }
     setBusy(true);
@@ -740,7 +394,7 @@ function GroupModal({
   return (
     <Modal
       busy={busy}
-      description="Who gets paged, when shifts change, and how pages escalate."
+      description="Who takes turns being on call, when shifts change, and who is paged if nobody answers."
       onClose={onClose}
       onSubmit={submit}
       title={group ? `Edit ${group.name}` : "New on-call group"}
@@ -935,12 +589,18 @@ function GroupModal({
   );
 }
 
-const LOOP_LABELS = ["Don't repeat", "Repeat once", "Repeat twice", "Repeat 3 times"] as const;
+const LOOP_LABELS = [
+  "Stop there",
+  "Start again once",
+  "Start again twice",
+  "Start again 3 times",
+] as const;
 
 /**
- * The escalation policy: level 0 (whoever is on call), then up to
- * MAX_ESCALATION_STEPS levels with their timeouts, how levels combine,
- * loops, and the final fan-out.
+ * What happens when nobody acknowledges: step 1 (whoever is on call), then up
+ * to MAX_ESCALATION_STEPS more steps with their waits, whether earlier steps
+ * keep ringing, starting again, and the last-resort page. The API calls the
+ * steps levels 0..n.
  */
 function EscalationEditor({
   groupId,
@@ -992,19 +652,19 @@ function EscalationEditor({
 
   return (
     <fieldset>
-      <legend className="mb-1.5 text-sm text-ink-muted">Escalation</legend>
+      <legend className="mb-1.5 text-sm text-ink-muted">If nobody acknowledges</legend>
       <p className="mb-2 text-[13px] text-ink-faint">
-        Each level starts when the one before it isn't acknowledged in time. The first person to
+        Each step starts when the one before it isn't acknowledged in time. The first person to
         acknowledge claims the page; everyone else's alert turns into a quiet "Claimed by" notice.
       </p>
       <ol className="space-y-2">
         <li className="flex flex-wrap items-center gap-2 rounded-2xl bg-panel px-3 py-2 text-[15px] text-ink">
-          <span className="w-14 text-[13px] text-ink-faint tabular-nums">Level 0</span>
+          <span className="w-14 text-[13px] text-ink-faint tabular-nums">Step 1</span>
           <span className="text-white">Whoever is on call</span>
           <span className="text-[13px] text-ink-faint">(the whole group if nobody is)</span>
         </li>
         {steps.map((step, index) => {
-          const level = index + 1;
+          const level = index + 2;
           return (
             <li
               className="rounded-2xl bg-panel px-3 py-2 text-[15px] text-ink"
@@ -1012,10 +672,10 @@ function EscalationEditor({
               key={index}
             >
               <div className="flex flex-wrap items-center gap-2">
-                <span className="w-14 text-[13px] text-ink-faint tabular-nums">Level {level}</span>
+                <span className="w-14 text-[13px] text-ink-faint tabular-nums">Step {level}</span>
                 <span className="text-ink-muted">If not acknowledged in</span>
                 <input
-                  aria-label={`Minutes before level ${level}`}
+                  aria-label={`Minutes before step ${level}`}
                   className="hark-field h-8 w-16 rounded-full px-3 text-center text-[15px] tabular-nums"
                   max={1440}
                   min={1}
@@ -1032,7 +692,7 @@ function EscalationEditor({
                 />
                 <span className="text-ink-muted">min, page</span>
                 <Select
-                  aria-label={`Who level ${level} pages`}
+                  aria-label={`Who step ${level} pages`}
                   className="w-56"
                   compact
                   onChange={(event) => setTarget(index, event.target.value as EscalationTarget)}
@@ -1046,7 +706,7 @@ function EscalationEditor({
                 </Select>
                 {step.target === "oncall" && (otherGroups.length > 0 || step.groupId) ? (
                   <Select
-                    aria-label={`Group level ${level} pages`}
+                    aria-label={`Group step ${level} pages`}
                     className="w-44"
                     compact
                     onChange={(event) => setGroup(index, event.target.value)}
@@ -1065,7 +725,7 @@ function EscalationEditor({
                 ) : null}
                 <span className="flex-1" />
                 <IconButton
-                  label={`Remove level ${level}`}
+                  label={`Remove step ${level}`}
                   onClick={() =>
                     onSteps((current) => current.filter((_, position) => position !== index))
                   }
@@ -1075,7 +735,7 @@ function EscalationEditor({
               </div>
               {step.target === "people" ? (
                 <PeoplePicker
-                  label={`level ${level}`}
+                  label={`step ${level}`}
                   members={members}
                   onChange={(userIds) => setPeople(index, userIds)}
                   userIds={step.userIds ?? []}
@@ -1096,28 +756,28 @@ function EscalationEditor({
           }
           type="button"
         >
-          Add level
+          Add a step
         </button>
       ) : (
-        <p className="mt-2 text-[13px] text-ink-faint">Up to {MAX_ESCALATION_STEPS} levels.</p>
+        <p className="mt-2 text-[13px] text-ink-faint">Up to {MAX_ESCALATION_STEPS + 1} steps.</p>
       )}
 
       <div className="mt-4 grid gap-4 sm:grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)]">
         <div>
-          <span className="mb-1.5 block text-sm text-ink-muted">When a level starts</span>
+          <span className="mb-1.5 block text-sm text-ink-muted">When a new step starts</span>
           <div className="flex h-[46px] items-center">
             <Segmented
-              label="When a level starts"
+              label="When a new step starts"
               onChange={onMode}
               options={[
-                { value: "fan_out", label: "Fan out" },
-                { value: "hand_off", label: "Hand off" },
+                { value: "fan_out", label: "Keep ringing" },
+                { value: "hand_off", label: "Hand over" },
               ]}
               value={mode}
             />
           </div>
         </div>
-        <Field label="After the last level">
+        <Field label="After the last step">
           <Select
             disabled={steps.length === 0}
             onChange={(event) => onLoops(Number(event.target.value))}
@@ -1145,10 +805,10 @@ function EscalationEditor({
       </div>
       <p className="mt-2 text-[13px] text-ink-faint">
         {mode === "fan_out"
-          ? "Fan out: earlier levels keep ringing as new ones join."
-          : "Hand off: a new level silences the levels before it."}{" "}
+          ? "Keep ringing: people paged at earlier steps keep ringing as new ones join."
+          : "Hand over: a new step silences the steps before it."}{" "}
         {steps.length > 0 && loops > 0
-          ? `The policy runs again from level 0 ${loops === 1 ? "once" : `${loops} times`}, waiting ${firstWait} min after the last level.`
+          ? `Hark starts again from step 1 ${loops === 1 ? "once" : `${loops} times`}, waiting ${firstWait} min after the last step.`
           : null}
         {final !== "none"
           ? ` If still nobody acknowledges, ${FINAL_LABELS[final].toLowerCase()} is paged once.`
@@ -1257,7 +917,7 @@ const CRITICAL_ALERTS: Record<
 };
 
 /** The viewer's own ringing preferences and each iPhone's Critical Alerts status. */
-function PagingSettings() {
+export function PagingSettings() {
   const [settings, setSettings] = useState<OncallSettingsDto | null>(null);
   const [hidden, setHidden] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -1302,7 +962,7 @@ function PagingSettings() {
       : PERSONAL_INTERVALS;
 
   return (
-    <article aria-labelledby={headingId} className="hark-glass mt-4 rounded-3xl p-4 sm:p-5">
+    <article aria-labelledby={headingId} className="hark-glass rounded-3xl p-4 sm:p-5">
       <h3 className="text-[17px] font-medium text-white" id={headingId}>
         Your paging
       </h3>

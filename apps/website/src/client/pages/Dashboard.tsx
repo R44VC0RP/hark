@@ -10,25 +10,23 @@ import type {
   TeamDto,
 } from "@hark/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Outlet, useNavigate } from "react-router";
+import { Link, Outlet, useNavigate } from "react-router";
 import { AppsSection } from "../components/AppsSection";
 import { useConfirm } from "../components/ConfirmDialog";
 import { CopyField } from "../components/CopyField";
 import {
   Badge,
-  DashboardHeader,
   EmptyState,
   InlineCode,
   LIST_PANEL,
+  PageHeader,
   relativeTime,
   SECTION,
   SectionHeading,
 } from "../components/DashboardKit";
 import { ActivityItem, CopyLine, curlExample } from "../components/DashboardParts";
-import { DASHBOARD_COLUMN, DashboardTabs } from "../components/DashboardTabs";
+import { DashboardShell } from "../components/DashboardShell";
 import { McpClientsSection } from "../components/McpClientsSection";
-import { SiteFooter } from "../components/SiteChrome";
-import { TeamsSection } from "../components/TeamsSection";
 import {
   closeButton,
   primaryButtonSmall,
@@ -38,15 +36,21 @@ import {
 } from "../components/ui";
 import { api, isMissingRoute, type OncallMeResponse } from "../lib/api";
 import { useSession } from "../lib/auth";
-import { DashboardContext, type DashboardData, openPages, useDashboard } from "../lib/dashboard";
+import {
+  DashboardContext,
+  type DashboardData,
+  type OpenPageCount,
+  useDashboard,
+} from "../lib/dashboard";
 import { oauthApi } from "../lib/oauth-api";
 
 /**
- * Tab bodies drop the top rule of their first section and set its heading at
- * page-title size; each tab also carries a visually hidden h1.
+ * Personal screens drop the top rule of their first section and set its
+ * heading at page-title size; each also carries a visually hidden h1. They
+ * keep a reading width inside the wider app shell.
  */
 const TAB_BODY =
-  "[&>section:first-of-type]:mt-0 [&>section:first-of-type]:border-t-0 [&>section:first-of-type]:pt-0 [&>section:first-of-type_h2:first-of-type]:text-[28px] [&>section:first-of-type_h2:first-of-type]:leading-[1.15] [&>section:first-of-type_h2:first-of-type]:tracking-[-0.015em]";
+  "max-w-[56rem] [&>section:first-of-type]:mt-0 [&>section:first-of-type]:border-t-0 [&>section:first-of-type]:pt-0 [&>section:first-of-type_h2:first-of-type]:text-[28px] [&>section:first-of-type_h2:first-of-type]:leading-[1.15] [&>section:first-of-type_h2:first-of-type]:tracking-[-0.015em]";
 
 export function TabPage({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -111,8 +115,8 @@ function agentPrompt(webhookUrl: string): string {
 }
 
 /**
- * `/dashboard/*`: the site header, a sticky tab bar and the current tab. Loads
- * the account's data once and shares it with every tab through context.
+ * `/dashboard/*`: the app shell and the current screen. Loads the account's
+ * data once and shares it with every screen through context.
  */
 export function DashboardLayout() {
   const { data: session, isPending } = useSession();
@@ -128,6 +132,7 @@ export function DashboardLayout() {
   const [teamsError, setTeamsError] = useState<string | null>(null);
   const [oncall, setOncall] = useState<OncallMeResponse | null>(null);
   const [mcpClients, setMcpClients] = useState<OAuthClientGrantDto[] | null>(null);
+  const [teamOpenPages, setTeamOpenPages] = useState<Record<string, OpenPageCount>>({});
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<ServiceDto | null>(null);
   const [reveal, setReveal] = useState<
@@ -181,6 +186,15 @@ export function DashboardLayout() {
     }
   }, [refreshOncall]);
 
+  const reportTeamOpenPages = useCallback((teamId: string, count: OpenPageCount) => {
+    setTeamOpenPages((current) => {
+      const known = current[teamId];
+      return known && known.open === count.open && known.triggered === count.triggered
+        ? current
+        : { ...current, [teamId]: count };
+    });
+  }, []);
+
   const refreshActivity = useCallback(async () => {
     try {
       const [activity, liveActivityState] = await Promise.all([
@@ -231,9 +245,12 @@ export function DashboardLayout() {
             teamsError,
             oncall,
             mcpClients,
+            teamOpenPages,
+            reportTeamOpenPages,
             refresh,
             refreshActivity,
             refreshOncall,
+            refreshTeams,
             setApps,
             setTeams,
             setApiTokens,
@@ -258,85 +275,79 @@ export function DashboardLayout() {
       teamsError,
       oncall,
       mcpClients,
+      teamOpenPages,
+      reportTeamOpenPages,
       refresh,
       refreshActivity,
       refreshOncall,
+      refreshTeams,
     ],
   );
 
   if (isPending || !context) {
     return (
-      <div className="flex min-h-dvh flex-col">
-        <DashboardHeader />
-        <DashboardTabs />
-        <main className={`${DASHBOARD_COLUMN} flex-1 pt-10`}>
-          <p className="text-ink-faint" role="status">
-            Loading your dashboard…
-          </p>
-        </main>
+      <div className="grid min-h-dvh place-items-center px-6">
+        <p className="text-ink-faint" role="status">
+          Loading your dashboard…
+        </p>
       </div>
     );
   }
 
-  const pageCount = openPages(oncall).filter((page) => page.status === "triggered").length;
-  const setup = setupProgress(context);
-
   return (
     <DashboardContext.Provider value={context}>
-      <div className="flex min-h-dvh flex-col">
-        <DashboardHeader />
-        <DashboardTabs
-          badges={{
-            ...(setup && setup.done < setup.total
-              ? { overview: { label: `${setup.done}/${setup.total}`, tone: "quiet" as const } }
-              : {}),
-            ...(pageCount > 0
-              ? { teams: { label: String(pageCount), tone: "danger" as const } }
-              : {}),
+      <DashboardShell>
+        {error ? (
+          <div
+            className="mb-6 rounded-2xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-danger"
+            role="alert"
+          >
+            {error}
+          </div>
+        ) : null}
+
+        {reveal ? <WebhookReveal reveal={reveal} onDismiss={() => setReveal(null)} /> : null}
+
+        <Outlet />
+      </DashboardShell>
+
+      {creating ? (
+        <ServiceModal
+          onCancel={() => setCreating(false)}
+          onCreated={(response) => {
+            setCreating(false);
+            setReveal({ ...response, kind: "created" });
+            void refresh();
           }}
-          hidden={teams === "unsupported" ? ["teams"] : []}
         />
+      ) : null}
 
-        <main className={`${DASHBOARD_COLUMN} flex-1 pt-9 pb-20 sm:pt-12`}>
-          {error ? (
-            <div
-              className="mb-6 rounded-2xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-danger"
-              role="alert"
-            >
-              {error}
-            </div>
-          ) : null}
-
-          {reveal ? <WebhookReveal reveal={reveal} onDismiss={() => setReveal(null)} /> : null}
-
-          <Outlet />
-        </main>
-
-        <SiteFooter className={DASHBOARD_COLUMN} />
-
-        {creating ? (
-          <ServiceModal
-            onCancel={() => setCreating(false)}
-            onCreated={(response) => {
-              setCreating(false);
-              setReveal({ ...response, kind: "created" });
-              void refresh();
-            }}
-          />
-        ) : null}
-
-        {editing ? (
-          <ServiceModal
-            service={editing}
-            onCancel={() => setEditing(null)}
-            onUpdated={() => {
-              setEditing(null);
-              void refresh();
-            }}
-          />
-        ) : null}
-      </div>
+      {editing ? (
+        <ServiceModal
+          service={editing}
+          onCancel={() => setEditing(null)}
+          onUpdated={() => {
+            setEditing(null);
+            void refresh();
+          }}
+        />
+      ) : null}
     </DashboardContext.Provider>
+  );
+}
+
+/** An address under `/dashboard` that matches no screen, shown inside the shell. */
+export function DashboardNotFound() {
+  return (
+    <div>
+      <PageHeader
+        description="The link may be old, or the address has a typo."
+        title="This screen doesn't exist"
+      />
+      <Link className={primaryButtonSmall} to="/dashboard">
+        Back to your dashboard
+      </Link>
+    </div>
   );
 }
 
@@ -359,7 +370,7 @@ export function setupProgress(data: DashboardData) {
 }
 
 // ---------------------------------------------------------------------------
-// Tabs
+// Personal screens
 // ---------------------------------------------------------------------------
 
 export function NotificationsTab() {
@@ -425,25 +436,6 @@ export function AppsTab() {
         teams={Array.isArray(teams) ? teams : null}
         viewerName={user.name}
       />
-    </TabPage>
-  );
-}
-
-export function TeamsTab() {
-  const { teams, teamsError, setTeams } = useDashboard();
-  return (
-    <TabPage title="Teams">
-      {teams === "unsupported" ? (
-        <EmptyState title="Teams aren't available on this server." />
-      ) : (
-        <TeamsSection
-          error={teamsError}
-          onCreated={(team) =>
-            setTeams((current) => [...(Array.isArray(current) ? current : []), team])
-          }
-          teams={teams}
-        />
-      )}
     </TabPage>
   );
 }
@@ -608,7 +600,7 @@ function WebhookReveal({
   };
 
   return (
-    <section className="hark-glass mb-8 rounded-3xl p-5">
+    <section className="hark-glass mb-8 max-w-[56rem] rounded-3xl p-5">
       <div className="mb-1 flex items-center justify-between gap-4">
         <h2 className="text-lg font-medium text-white">
           {reveal.kind === "created"

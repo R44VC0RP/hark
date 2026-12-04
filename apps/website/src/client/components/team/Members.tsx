@@ -18,6 +18,7 @@ import {
   INPUT,
   LIST_PANEL,
   Modal,
+  PageHeader,
   PersonAvatar,
   relativeFuture,
   SECTION,
@@ -26,20 +27,27 @@ import {
 } from "../DashboardKit";
 import { primaryButtonSmall, rowButton, rowDangerButton, secondaryButton } from "../ui";
 
+/** The People screen: members with their roles, pending invites and the invite dialog. */
 export function MembersSection({
   team,
   members,
   viewerId,
   onChanged,
+  startInviting = false,
 }: {
   team: TeamDto;
   members: TeamMemberDto[];
   viewerId: string;
   onChanged: () => Promise<void> | void;
+  /** Open the invite dialog straight away (the setup steps link here). */
+  startInviting?: boolean;
 }) {
   const manage = canManage(team.role);
   const [invites, setInvites] = useState<TeamInviteDto[] | null>(null);
-  const [inviting, setInviting] = useState(false);
+  const [inviting, setInviting] = useState(startInviting);
+  useEffect(() => {
+    if (startInviting) setInviting(true);
+  }, [startInviting]);
   const [reveal, setReveal] = useState<TeamInviteCreateResponse | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -123,18 +131,17 @@ export function MembersSection({
   };
 
   return (
-    <section aria-labelledby="members-heading" className={SECTION}>
-      <SectionHeading
-        id="members-heading"
-        title="Members"
-        description={`${members.length} ${members.length === 1 ? "person" : "people"}`}
-        action={
+    <div>
+      <PageHeader
+        actions={
           manage ? (
-            <button className={rowButton} onClick={() => setInviting(true)} type="button">
-              Invite
+            <button className={primaryButtonSmall} onClick={() => setInviting(true)} type="button">
+              Invite people
             </button>
           ) : null
         }
+        description={`${members.length} ${members.length === 1 ? "person" : "people"} in ${team.name}. Owners and admins manage invites and on-call.`}
+        title="People"
       />
 
       {reveal ? (
@@ -265,7 +272,7 @@ export function MembersSection({
         />
       ) : null}
       {dialog}
-    </section>
+    </div>
   );
 }
 

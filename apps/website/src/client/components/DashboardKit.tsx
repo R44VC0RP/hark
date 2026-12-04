@@ -1,8 +1,6 @@
 import type { AppDto, OncallPersonDto } from "@hark/contracts";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router";
-import { signOut, useSession } from "../lib/auth";
-import { Brand, SITE_FRAME } from "./SiteChrome";
+import { Link } from "react-router";
 import { closeButton } from "./ui";
 
 /**
@@ -161,9 +159,9 @@ export function PersonAvatar({
   size = "md",
 }: {
   person: Pick<OncallPersonDto, "name" | "image">;
-  size?: "sm" | "md";
+  size?: "xs" | "sm" | "md";
 }) {
-  const box = size === "sm" ? "size-6 text-[11px]" : "size-9 text-sm";
+  const box = { xs: "size-5 text-[9px]", sm: "size-6 text-[11px]", md: "size-9 text-sm" }[size];
   if (person.image) {
     return (
       <img
@@ -185,13 +183,16 @@ export function PersonAvatar({
 }
 
 /** Square team mark with the team's first letter. */
-export function TeamMark({ name, size = "md" }: { name: string; size?: "md" | "lg" }) {
+export function TeamMark({ name, size = "md" }: { name: string; size?: "sm" | "md" | "lg" }) {
+  const box = {
+    sm: "size-7 rounded-lg text-[13px]",
+    md: "size-9 rounded-[10px] text-[15px]",
+    lg: "size-12 rounded-[14px] text-xl",
+  }[size];
   return (
     <span
       aria-hidden="true"
-      className={`grid shrink-0 place-items-center bg-white font-medium text-green ${
-        size === "lg" ? "size-12 rounded-[14px] text-xl" : "size-9 rounded-[10px] text-[15px]"
-      }`}
+      className={`grid shrink-0 place-items-center bg-white font-medium text-green ${box}`}
     >
       {name.trim().slice(0, 1).toUpperCase() || "T"}
     </span>
@@ -424,103 +425,6 @@ export function Modal({
   );
 }
 
-/**
- * Header shared by the dashboard and team pages. Same frame, mark and link
- * positions as the public `SiteHeader`, with an account menu in place of the
- * "Open dashboard" link, so moving between the site and the dashboard never
- * shifts. `children` go before the account menu.
- */
-export function DashboardHeader({ children }: { children?: React.ReactNode }) {
-  return (
-    <header className={`${SITE_FRAME} flex h-16 items-center justify-between`}>
-      <Brand />
-      <nav
-        aria-label="Primary"
-        className="flex items-center gap-4 text-[14px] sm:gap-[22px] sm:text-[15px]"
-      >
-        <Link className="text-ink-muted transition-colors duration-150 hover:text-white" to="/docs">
-          Docs
-        </Link>
-        {children}
-        <AccountMenu />
-      </nav>
-    </header>
-  );
-}
-
-/** Avatar button that opens a small glass menu with the account email and Sign out. */
-function AccountMenu() {
-  const { data: session } = useSession();
-  const navigate = useNavigate();
-  const [open, setOpen] = useState(false);
-  const menuId = useId();
-  const rootRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
-  if (!session) return null;
-  const { user } = session;
-  const label = user.name || user.email;
-
-  return (
-    <div className="relative" ref={rootRef}>
-      <button
-        aria-controls={menuId}
-        aria-expanded={open}
-        aria-label={`Account: ${user.email}`}
-        className="flex items-center rounded-full transition-[filter] hover:brightness-110"
-        onClick={() => setOpen((value) => !value)}
-        type="button"
-      >
-        {user.image ? (
-          <img
-            alt=""
-            className="size-8 shrink-0 rounded-full ring-1 ring-white/20"
-            referrerPolicy="no-referrer"
-            src={user.image}
-          />
-        ) : (
-          <PersonAvatar person={{ name: label, image: null }} size="md" />
-        )}
-      </button>
-      {open ? (
-        <div
-          className="hark-glass hark-glass-strong absolute top-[calc(100%+12px)] right-0 z-50 w-64 rounded-3xl p-2"
-          id={menuId}
-        >
-          <div className="px-3 pt-2 pb-2.5">
-            {user.name ? <p className="truncate font-medium text-white">{user.name}</p> : null}
-            <p className="truncate text-sm text-ink-faint">{user.email}</p>
-          </div>
-          <div className="border-t border-line pt-1.5">
-            <button
-              className="flex h-10 w-full items-center rounded-2xl px-3 text-left text-[15px] text-ink transition-colors hover:bg-surface-hover hover:text-white"
-              onClick={() => void signOut().then(() => navigate("/"))}
-              type="button"
-            >
-              Sign out
-            </button>
-          </div>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
 export function relativeTime(iso: string): string {
   const deltaMinutes = Math.floor((Date.now() - new Date(iso).getTime()) / 60_000);
   if (deltaMinutes < 1) return "just now";
@@ -562,4 +466,158 @@ export function formatTimeOrDate(iso: string): string {
   return date.toDateString() === new Date().toDateString()
     ? timeFormat.format(date)
     : shiftFormat.format(date);
+}
+
+/** Screen title row: an optional back link, the h1, a line under it, and actions on the right. */
+export function PageHeader({
+  title,
+  description,
+  actions,
+  back,
+  eyebrow,
+}: {
+  title: React.ReactNode;
+  description?: React.ReactNode;
+  actions?: React.ReactNode;
+  back?: { to: string; label: string };
+  /** Small line above the title, e.g. status badges on a detail screen. */
+  eyebrow?: React.ReactNode;
+}) {
+  return (
+    <header className="mb-7">
+      {back ? (
+        <Link
+          className="group mb-4 inline-flex items-center gap-1.5 text-[15px] text-ink-muted transition-colors hover:text-white"
+          to={back.to}
+        >
+          <span
+            aria-hidden="true"
+            className="inline-block transition-transform group-hover:-translate-x-0.5"
+          >
+            ←
+          </span>
+          {back.label}
+        </Link>
+      ) : null}
+      {eyebrow ? <div className="mb-2.5 flex flex-wrap items-center gap-2">{eyebrow}</div> : null}
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+        <div className="min-w-0">
+          <h1 className="text-[28px] leading-[1.15] font-medium tracking-[-0.015em] text-balance text-white">
+            {title}
+          </h1>
+          {description ? (
+            <p className="mt-1.5 max-w-[42rem] text-pretty text-ink-muted">{description}</p>
+          ) : null}
+        </div>
+        {actions ? (
+          <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>
+        ) : null}
+      </div>
+    </header>
+  );
+}
+
+/** Section title inside a screen: smaller than the page title, with an optional action. */
+export function SectionTitle({
+  id,
+  title,
+  hint,
+  action,
+}: {
+  id?: string;
+  title: React.ReactNode;
+  hint?: React.ReactNode;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div className="mb-3 flex flex-wrap items-end justify-between gap-x-4 gap-y-1">
+      <div className="min-w-0">
+        <h2 className="text-[17px] leading-6 font-medium text-white" id={id}>
+          {title}
+        </h2>
+        {hint ? <p className="mt-0.5 text-[13px] text-ink-faint">{hint}</p> : null}
+      </div>
+      {action ? <div className="shrink-0">{action}</div> : null}
+    </div>
+  );
+}
+
+/** Overlapping avatars for a few people, with "+2" when there are more. */
+export function PersonStack({
+  people,
+  max = 4,
+}: {
+  people: Pick<OncallPersonDto, "userId" | "name" | "image">[];
+  max?: number;
+}) {
+  if (people.length === 0) return null;
+  const shown = people.slice(0, max);
+  const rest = people.length - shown.length;
+  return (
+    <span className="flex shrink-0 items-center" title={people.map((p) => p.name).join(", ")}>
+      {shown.map((person, index) => (
+        <span className={index === 0 ? "" : "-ml-1.5"} key={person.userId}>
+          <PersonAvatar person={person} size="sm" />
+        </span>
+      ))}
+      {rest > 0 ? (
+        <span className="-ml-1.5 grid h-6 min-w-6 place-items-center rounded-full bg-paper px-1 text-[11px] font-medium text-white ring-1 ring-white/20">
+          +{rest}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/** "Jordan" from "Jordan Rivera". */
+export function firstName(name: string): string {
+  return name.trim().split(/\s+/)[0] || name;
+}
+
+/** "Ana", "Ana and Ben", "Ana, Ben and 2 more". */
+export function nameList(names: string[], max = 3): string {
+  if (names.length === 0) return "";
+  if (names.length === 1) return names[0] ?? "";
+  if (names.length <= max) {
+    return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  }
+  return `${names.slice(0, max - 1).join(", ")} and ${names.length - (max - 1)} more`;
+}
+
+/** "45 s", "5 min", "1 h 20 min", "2 d 3 h": how long something took or will take. */
+export function durationLabel(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} min`;
+  const days = Math.floor(hours / 24);
+  return hours % 24 === 0 ? `${days} d` : `${days} d ${hours % 24} h`;
+}
+
+/** A clock that re-renders its caller, so "3 minutes ago" and the timeline's Now line stay true. */
+export function useNow(intervalMs = 30_000): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), intervalMs);
+    return () => window.clearInterval(timer);
+  }, [intervalMs]);
+  return now;
+}
+
+/** True below Tailwind's `sm` breakpoint; used where a layout needs different data, not just CSS. */
+export function useNarrowScreen(): boolean {
+  const query = "(max-width: 639px)";
+  const [narrow, setNarrow] = useState(
+    () => typeof window !== "undefined" && window.matchMedia(query).matches,
+  );
+  useEffect(() => {
+    const media = window.matchMedia(query);
+    const onChange = () => setNarrow(media.matches);
+    onChange();
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+  return narrow;
 }

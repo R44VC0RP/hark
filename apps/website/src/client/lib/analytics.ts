@@ -25,9 +25,16 @@ function storedId(key: string, session = false): string {
 }
 
 /** Dynamic routes whose segments identify a person, a team or an invite code. */
+const TEAM_SCREENS = ["pages", "oncall", "sources", "people", "apps", "settings"];
 const DYNAMIC_ROUTES: Array<[RegExp, string]> = [
   [/^\/join(\/|$)/, "/join/:code"],
-  [/^\/dashboard\/teams\/[^/]/, "/dashboard/teams/:teamId"],
+  [/^\/dashboard\/teams\/[^/]+\/pages\/[^/]+$/, "/dashboard/teams/:teamId/pages/:pageId"],
+  [/^\/dashboard\/teams\/[^/]+\/oncall\/[^/]+$/, "/dashboard/teams/:teamId/oncall/:groupId"],
+  ...TEAM_SCREENS.map((screen): [RegExp, string] => [
+    new RegExp(`^/dashboard/teams/[^/]+/${screen}$`),
+    `/dashboard/teams/:teamId/${screen}`,
+  ]),
+  [/^\/dashboard\/teams\/[^/]+$/, "/dashboard/teams/:teamId"],
   [/^\/web(\/|$)/, "/web/:id"],
 ];
 const STATIC_ROUTES = new Set([
@@ -36,9 +43,9 @@ const STATIC_ROUTES = new Set([
   "/dashboard/notifications",
   "/dashboard/agents",
   "/dashboard/apps",
-  "/dashboard/teams",
   "/dashboard/devices",
-  "/dashboard/billing",
+  "/dashboard/setup",
+  "/dashboard/teams/new",
   "/cli/authorize",
   "/docs",
   "/pricing",
