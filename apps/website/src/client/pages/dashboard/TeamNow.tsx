@@ -449,9 +449,9 @@ function NowSetup() {
     reloadPages: team.refreshPages,
     reloadInvites,
   };
-  const state = oncallSetupState(team.team, data);
+  const state = oncallSetupState(team.team, data, team.viewer.id);
   if (state.loading || state.complete) return null;
-  const done = [true, state.invited || state.solo, state.rotation, Boolean(state.proven)].filter(
+  const done = [true, state.invited || state.solo, state.rotation, state.rung].filter(
     Boolean,
   ).length;
 

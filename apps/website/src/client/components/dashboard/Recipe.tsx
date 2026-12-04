@@ -130,7 +130,16 @@ export function RecipePage({
 }
 
 /** The last word of a finished recipe, with where to go next. */
-export function RecipeDone({ title, children }: { title: string; children: React.ReactNode }) {
+export function RecipeDone({
+  title,
+  lead,
+  children,
+}: {
+  title: string;
+  /** What to do next, in a sentence; the first link in `children` is the way there. */
+  lead?: string;
+  children: React.ReactNode;
+}) {
   return (
     <section
       className="rounded-3xl bg-mint/10 px-5 py-4 ring-1 ring-mint/35 ring-inset"
@@ -142,6 +151,7 @@ export function RecipeDone({ title, children }: { title: string; children: React
         </span>
         {title}
       </h2>
+      {lead ? <p className="mt-2 text-[15px] text-pretty text-ink">{lead}</p> : null}
       <div className="mt-3 flex flex-wrap items-center gap-2">{children}</div>
     </section>
   );

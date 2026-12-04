@@ -19,6 +19,7 @@ import {
   nameList,
   PersonStack,
   relativeFuture,
+  relativeTime,
 } from "../../../components/DashboardKit";
 import { GetTheApp, Listening } from "../../../components/dashboard/GetTheApp";
 import { QrCode } from "../../../components/dashboard/QrCode";
@@ -29,7 +30,8 @@ import {
   type RecipeStepState,
   RecipeSteps,
 } from "../../../components/dashboard/Recipe";
-import { GroupModal, usePageOnCall } from "../../../components/team/Oncall";
+import { RingStatus, useRingMe } from "../../../components/dashboard/RingMe";
+import { GroupModal } from "../../../components/team/Oncall";
 import { primaryButtonSmall, secondaryButton } from "../../../components/ui";
 import { api } from "../../../lib/api";
 import { useDashboard, usePoll } from "../../../lib/dashboard";
@@ -47,15 +49,12 @@ function browserTimeZone(): string {
   }
 }
 
-/** A team owner chose to start alone; remembered per team in this browser. */
-const soloKey = (teamId: string) => `hark.setup.solo.${teamId}`;
-function readSolo(teamId: string): boolean {
-  try {
-    return window.localStorage.getItem(soloKey(teamId)) === "1";
-  } catch {
-    return false;
-  }
-}
+/**
+ * Teams whose owner chose "add people later" during this visit. It only has
+ * to last until the rotation starts: after that a team of one with a
+ * rotation is plainly someone who started alone, on any device.
+ */
+const skippedInvites = new Set<string>();
 
 /** What the steps are worked out from. `null` fields are still loading. */
 export interface OncallSetupData {
@@ -72,22 +71,26 @@ export interface OncallSetupData {
 }
 
 /** The four facts the recipe turns on. */
-export function oncallSetupState(team: TeamDto | null, data: OncallSetupData) {
+export function oncallSetupState(team: TeamDto | null, data: OncallSetupData, viewerId: string) {
   const members = data.members ?? [];
-  const solo = team ? readSolo(team.id) : false;
+  const rotation = (data.groups?.length ?? 0) > 0;
+  const solo = team ? (members.length <= 1 && rotation) || skippedInvites.has(team.id) : false;
+  /** When the viewer last acknowledged a ring of their own, on any team. */
+  const rangAt =
+    members.find((member) => member.userId === viewerId)?.readiness?.lastTestAcknowledgedAt ?? null;
+  /** A team page someone acknowledged or resolved proves the same thing. */
   const proven = (data.pages ?? []).find((page) => page.acknowledgedAt || page.resolvedAt) ?? null;
+  const rung = rangAt !== null || proven !== null;
   return {
     loading:
       team !== null && (data.members === null || data.groups === null || data.pages === null),
     invited: members.length > 1,
     solo,
-    rotation: (data.groups?.length ?? 0) > 0,
+    rotation,
+    rangAt,
     proven,
-    complete:
-      team !== null &&
-      (members.length > 1 || solo) &&
-      (data.groups?.length ?? 0) > 0 &&
-      proven !== null,
+    rung,
+    complete: team !== null && (members.length > 1 || solo) && rotation && rung,
   };
 }
 
@@ -225,14 +228,12 @@ export function OncallSetup({
   onChanged?: () => void;
 }) {
   const { user, devices } = useDashboard();
-  const state = oncallSetupState(team, data);
-  const [, setSoloTick] = useState(0);
+  const state = oncallSetupState(team, data, user.id);
+  const [, setSkipTick] = useState(0);
   const manage = team ? canManage(team.role) : true;
   const members = data.members ?? [];
   const groups = data.groups ?? [];
   const group = groups[0] ?? null;
-  const pages = data.pages ?? [];
-  const ringing = pages.find((page) => page.status === "triggered") ?? null;
   const hasPhone = (devices ?? []).some((device) => device.active);
 
   // Watch for the things other people do: someone joining, someone acknowledging.
@@ -244,13 +245,15 @@ export function OncallSetup({
     Boolean(team) && !state.loading && !state.invited && !state.solo,
     3000,
   );
+  // A ring acknowledged on the iPhone, or in another tab, shows up on the viewer's member row.
   usePoll(
     () => {
+      void data.reloadMembers();
       void data.reloadPages();
       void data.reloadGroups();
     },
-    Boolean(team) && state.rotation && !state.proven,
-    2500,
+    Boolean(team) && state.rotation && !state.rung,
+    4000,
   );
 
   if (state.loading) {
@@ -285,12 +288,8 @@ export function OncallSetup({
             invites={data.invites ?? []}
             onInvited={() => void data.reloadInvites()}
             onSolo={() => {
-              try {
-                window.localStorage.setItem(soloKey(team.id), "1");
-              } catch {
-                // Without storage the step simply stays open.
-              }
-              setSoloTick((value) => value + 1);
+              skippedInvites.add(team.id);
+              setSkipTick((value) => value + 1);
             }}
             team={team}
           />
@@ -327,27 +326,31 @@ export function OncallSetup({
       ) : null,
     },
     {
-      key: "page",
-      title: "Send the first page",
-      done: Boolean(state.proven),
-      summary: "Prove it rings: page whoever is on call and acknowledge it on the iPhone.",
-      result: state.proven ? <ProvenResult page={state.proven} /> : null,
+      key: "ring",
+      title: "Ring me",
+      done: state.rung,
+      summary:
+        "Prove Hark reaches you: your iPhone rings until you acknowledge it. Nobody else is paged.",
+      result: state.rangAt ? (
+        `Your iPhone rang and you acknowledged it ${relativeTime(state.rangAt)}.`
+      ) : state.proven ? (
+        <ProvenResult page={state.proven} />
+      ) : null,
       content:
         team && group ? (
-          <FirstPageStep
+          <RingMeStep
+            email={user.email}
+            embedded={embedded}
             group={group}
             hasPhone={hasPhone}
-            onSent={() => {
-              void data.reloadPages();
+            onProven={() => {
+              void data.reloadMembers();
               onChanged?.();
             }}
-            ringing={ringing}
-            team={team}
-            viewer={{ id: user.id, name: user.name || user.email, email: user.email }}
           />
         ) : team ? (
           <p className="text-sm text-ink-muted">
-            Start the rotation first, so there is someone to page.
+            Start the rotation first, so there is a group to ring you from.
           </p>
         ) : null,
     },
@@ -358,12 +361,18 @@ export function OncallSetup({
     <>
       <RecipeSteps headingLevel={embedded ? 3 : 2} steps={steps} />
       {!embedded && state.complete && base ? (
-        <RecipeDone title={`${team?.name ?? "Your team"} is on call`}>
+        <RecipeDone
+          lead="Next, connect what should page you. A source is one address for Grafana, Datadog, a script or anything else, with a test alert to prove it works."
+          title={`${team?.name ?? "Your team"} is on call`}
+        >
+          <Link
+            className={primaryButtonSmall}
+            to={`${base}/sources?new=1${group ? `&group=${encodeURIComponent(group.id)}` : ""}`}
+          >
+            Connect a source
+          </Link>
           <Link className={secondaryButton} to={base}>
             Open Now
-          </Link>
-          <Link className={secondaryButton} to={`${base}/sources`}>
-            Connect a source
           </Link>
           <Link className={secondaryButton} to="/dashboard/setup">
             Set up something else
@@ -640,84 +649,65 @@ function RotationStep({
   );
 }
 
-function FirstPageStep({
-  team,
+function RingMeStep({
   group,
-  ringing,
   hasPhone,
-  viewer,
-  onSent,
+  email,
+  embedded,
+  onProven,
 }: {
-  team: TeamDto;
   group: OncallGroupDto;
-  ringing: OncallPageDto | null;
   hasPhone: boolean;
-  viewer: { id: string; name: string; email: string };
-  onSent: () => void;
+  email: string;
+  /** On the team's Now, which already shows how to get the app at the top. */
+  embedded: boolean;
+  onProven: () => void;
 }) {
-  const page = usePageOnCall({ viewerName: viewer.name, onSent });
-  const onCall = group.current?.person ?? null;
-  const you = onCall?.userId === viewer.id;
-  const who = onCall ? (you ? "you" : onCall.name) : "everyone in the group";
+  const { refreshDevices } = useDashboard();
+  const { ring, busy, error, start, stop } = useRingMe(onProven);
+  usePoll(refreshDevices, !hasPhone, 3000);
 
   return (
     <div>
-      {you && !hasPhone ? (
+      {hasPhone ? null : embedded ? (
+        <p className="mb-4 text-[15px] text-pretty text-warn">
+          No iPhone is signed in to your account yet, so there is nothing to ring. Get the app
+          first: the code is at the top of this page.
+        </p>
+      ) : (
         <div className="mb-4 rounded-2xl bg-warn/[0.07] p-4 ring-1 ring-warn/35 ring-inset">
-          <p className="mb-3 text-[15px] text-white">
-            You're on call, and no iPhone is signed in yet. Get the app first, or the page has
-            nowhere to ring.
+          <p className="mb-3 text-[15px] text-pretty text-white">
+            No iPhone is signed in to your account yet, so there is nothing to ring. Get the app
+            first.
           </p>
-          <GetTheApp email={viewer.email} />
+          <GetTheApp email={email} />
+          <Listening className="mt-4">Waiting for your iPhone to sign in…</Listening>
         </div>
-      ) : null}
-      {ringing ? (
-        <div className="rounded-2xl bg-danger-panel p-4 ring-1 ring-danger-line ring-inset">
-          <p className="font-medium text-white">“{ringing.title}” is ringing</p>
-          <p className="mt-0.5 text-sm text-ink-muted">
-            {ringing.notified.length > 0
-              ? `Paging ${nameList(ringing.notified.map((person) => person.name))}.`
-              : "Paging."}{" "}
-            {ringing.nextEscalationAt
-              ? `The next step starts ${relativeFuture(ringing.nextEscalationAt)}.`
-              : ""}
-          </p>
-          <Listening className="mt-3">
-            Waiting for someone to acknowledge it on their iPhone…
-          </Listening>
-          <Link
-            className={`${secondaryButton} mt-3`}
-            to={`/dashboard/teams/${encodeURIComponent(team.id)}/pages/${ringing.id}`}
-          >
-            Open the page
-          </Link>
-        </div>
+      )}
+      {ring.stage === "ringing" || ring.stage === "acknowledged" ? (
+        <RingStatus busy={busy} groupName={group.name} onStop={() => void stop()} ring={ring} />
       ) : (
         <>
           <p className="text-[15px] text-pretty text-ink">
-            This sends a real page. It rings {who} until someone acknowledges it, and moves on to
-            the next step if nobody does.
+            Your iPhone rings the way a real page does, until you acknowledge it. Only you get it:
+            nobody else is paged, and it isn't added to the team's pages.
           </p>
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <button
               className={primaryButtonSmall}
-              disabled={page.busy}
-              onClick={() => void page.send(group)}
+              disabled={busy || !hasPhone}
+              onClick={() => void start(group.id)}
               type="button"
             >
-              {page.busy ? "Sending…" : "Page whoever is on call"}
+              {busy ? "Ringing…" : ring.stage === "stopped" ? "Ring again" : "Ring my iPhone"}
             </button>
-            <Link
-              className={secondaryButton}
-              to={`/dashboard/teams/${encodeURIComponent(team.id)}/sources`}
-            >
-              Connect a monitoring tool instead
-            </Link>
+          </div>
+          <div className="mt-3 empty:hidden">
+            <RingStatus busy={busy} groupName={group.name} onStop={() => void stop()} ring={ring} />
           </div>
         </>
       )}
-      <ErrorText>{page.error}</ErrorText>
-      {page.dialog}
+      <ErrorText>{error}</ErrorText>
     </div>
   );
 }

@@ -31,8 +31,11 @@ export interface RecipeProgress {
 export interface SetupFacts {
   /** An agent has sent the viewer a notification. */
   agentNotified: boolean | null;
-  /** Team IDs that have had at least one page. */
-  pagedTeams: Set<string> | null;
+  /**
+   * Team IDs where on-call is proven: someone acknowledged or resolved a page,
+   * or the viewer acknowledged a ring of their own.
+   */
+  provenTeams: Set<string> | null;
 }
 
 const count = (value: number, one: string, many: string) => `${value} ${value === 1 ? one : many}`;
@@ -61,9 +64,15 @@ export function recipeProgress(data: DashboardData, facts: SetupFacts): RecipePr
   const teams = Array.isArray(data.teams) ? data.teams : [];
   const pending = teamToSetUp(teams);
   const focus = pending ?? teams[0] ?? null;
-  const paged = focus ? (facts.pagedTeams?.has(focus.id) ?? false) : false;
+  const proven = focus ? (facts.provenTeams?.has(focus.id) ?? false) : false;
+  // A team of one with a rotation started alone; that step isn't waiting for anyone.
   const oncallSteps = focus
-    ? [true, focus.memberCount > 1, focus.oncallGroupCount > 0, paged]
+    ? [
+        true,
+        focus.memberCount > 1 || focus.oncallGroupCount > 0,
+        focus.oncallGroupCount > 0,
+        proven,
+      ]
     : [false, false, false, false];
   const oncallDone = oncallSteps.filter(Boolean).length;
 
@@ -166,7 +175,8 @@ export function byWhatIsNext(recipes: RecipeProgress[]): RecipeProgress[] {
 /** Loads the facts the shared dashboard data doesn't have, once per visit. */
 export function useSetupFacts(data: DashboardData): SetupFacts {
   const [agentNotified, setAgentNotified] = useState<boolean | null>(null);
-  const [pagedTeams, setPagedTeams] = useState<Set<string> | null>(null);
+  const [provenTeams, setProvenTeams] = useState<Set<string> | null>(null);
+  const viewerId = data.user.id;
   const hasAgent = agentNames(data).length > 0;
   const teamKey = Array.isArray(data.teams)
     ? data.teams
@@ -195,22 +205,39 @@ export function useSetupFacts(data: DashboardData): SetupFacts {
     if (teamKey === null) return;
     let cancelled = false;
     const ids = teamKey ? teamKey.split(",") : [];
-    Promise.all(
+    const first = ids[0];
+    // A ring is remembered per person, not per team, so one team's member list answers it.
+    const rang = first
+      ? api
+          .getTeam(first)
+          .then((response) =>
+            Boolean(
+              response.members.find((member) => member.userId === viewerId)?.readiness
+                ?.lastTestAcknowledgedAt,
+            ),
+          )
+          .catch(() => false)
+      : Promise.resolve(false);
+    const paged = Promise.all(
       ids.map((id) =>
         api
-          .listTeamPages(id, { status: "all", limit: 1 })
-          .then((response) => (response.pages.length > 0 ? id : null))
+          .listTeamPages(id, { status: "all", limit: 20 })
+          .then((response) =>
+            response.pages.some((page) => page.acknowledgedAt || page.resolvedAt) ? id : null,
+          )
           .catch(() => null),
       ),
-    ).then((found) => {
-      if (!cancelled) setPagedTeams(new Set(found.filter((id): id is string => id !== null)));
+    );
+    Promise.all([rang, paged]).then(([hasRung, found]) => {
+      if (cancelled) return;
+      setProvenTeams(new Set(hasRung ? ids : found.filter((id): id is string => id !== null)));
     });
     return () => {
       cancelled = true;
     };
-  }, [teamKey]);
+  }, [teamKey, viewerId]);
 
-  return { agentNotified, pagedTeams };
+  return { agentNotified, provenTeams };
 }
 
 /** Feed items whose id starts with `notification:` were sent by an agent, not a webhook. */
