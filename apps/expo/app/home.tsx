@@ -6,7 +6,11 @@ import * as SecureStore from "expo-secure-store";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, AppState, Linking, StyleSheet, View } from "react-native";
 import { DeliveryRow } from "../src/components/delivery-row";
-import { CriticalAlertsStep, criticalAlertsDecided } from "../src/components/setup/paging-steps";
+import {
+  CriticalAlertsStep,
+  criticalAlertsDecided,
+  TestPageStep,
+} from "../src/components/setup/paging-steps";
 import { StepRow } from "../src/components/setup/step-row";
 import {
   confirmDeleteAccount,
@@ -30,6 +34,7 @@ import {
   pagingTeams,
   skipPagingSetup,
 } from "../src/lib/setup";
+import { useTestPage } from "../src/lib/test-page";
 import { Button } from "../src/ui/button";
 import { Cell, List, Section } from "../src/ui/list";
 import { Text } from "../src/ui/text";
@@ -50,7 +55,8 @@ const WORDMARK_MAX_SCALE = 1.4;
  *
  * - everyone: Allow Notifications (registering the device runs by itself);
  * - people a team can page (a team with on-call groups): Allow Critical
- *   Alerts, then Done, which opens On Call. "Skip for Now" leaves the rest
+ *   Alerts and Send a Test Page (acknowledged, it proves this device
+ *   rings), then Done, which opens On Call. "Skip for Now" leaves the rest
  *   to the Teams tab's Finish Paging Setup card.
  *
  * Denied notifications offer "Continue Without Notifications" (the Inbox
@@ -192,12 +198,14 @@ export default function SetUpScreen() {
   };
 
   const teams = pagingTeams(directory?.teams);
+  const [testPage, sendTestPage] = useTestPage(teams, session?.user.id);
   const paging = !skipped && teams.length > 0;
   const allowed = permission === "granted";
   const registered = registration === "registered";
   const ready = allowed && registered;
   const offerCritical = paging && criticalAlertsEnabled();
-  const pagingDone = !offerCritical || criticalAlertsDecided(critical);
+  const pagingDone =
+    (!offerCritical || criticalAlertsDecided(critical)) && testPage.kind === "done";
 
   if (!isPending && !session) return <Redirect href="/" />;
   if (__DEV__ && !Device.isDevice) return <Redirect href="/inbox" />;
@@ -299,6 +307,9 @@ export default function SetUpScreen() {
           />
           {offerCritical ? (
             <CriticalAlertsStep blocked={!ready} onChange={setCritical} state={critical} />
+          ) : null}
+          {paging ? (
+            <TestPageStep blocked={!ready} onSend={() => void sendTestPage()} status={testPage} />
           ) : null}
         </Section>
 

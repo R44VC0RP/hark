@@ -104,7 +104,7 @@ export function pageStatusLabel(page: Pick<OncallPageDto, "status">): string {
 export function escalationLabel(
   page: Pick<
     OncallPageDto,
-    "status" | "escalationStep" | "nextEscalationAt" | "acknowledgedBy" | "resolvedBy"
+    "status" | "escalationStep" | "nextEscalationAt" | "acknowledgedBy" | "resolvedBy" | "test"
   >,
   now = Date.now(),
 ): string {
@@ -114,6 +114,7 @@ export function escalationLabel(
   if (page.status === "acknowledged") {
     return page.acknowledgedBy ? `Acknowledged by ${page.acknowledgedBy.name}` : "Acknowledged";
   }
+  if (page.test) return "Never escalates";
   const step = page.escalationStep > 0 ? `Escalated ${page.escalationStep}×` : "Not escalated";
   if (!page.nextEscalationAt) return `${step} · no further steps`;
   return `${step} · next ${formatTimeUntil(page.nextEscalationAt, now)}`;

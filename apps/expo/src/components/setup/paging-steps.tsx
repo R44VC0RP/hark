@@ -2,7 +2,9 @@ import type { CriticalAlertState } from "@hark/contracts";
 import { useState } from "react";
 import { Linking } from "react-native";
 import { requestCriticalAlerts } from "../../lib/critical-alerts";
-import { isPad } from "../../lib/layout";
+import { formatClock } from "../../lib/dates";
+import { deviceNoun, isPad } from "../../lib/layout";
+import type { TestPageStatus } from "../../lib/test-page";
 import { StepRow } from "./step-row";
 
 /**
@@ -60,6 +62,51 @@ export function CriticalAlertsStep({
       subtitle={subtitle}
       symbol="bell.and.waves.left.and.right"
       title="Allow Critical Alerts"
+    />
+  );
+}
+
+/**
+ * Send a Test Page: rings this person's devices with a real page that only
+ * they get, and is done once they acknowledge it (from the notification or
+ * the app). Test sends another; a double tap rings once (the server answers
+ * the second with the same page).
+ */
+export function TestPageStep({
+  status,
+  blocked,
+  onSend,
+}: {
+  status: TestPageStatus;
+  /** Notifications aren't on yet: the page could not reach this device. */
+  blocked: boolean;
+  onSend: () => void;
+}) {
+  const subtitle =
+    status.kind === "done"
+      ? `Acknowledged at ${formatClock(status.at)}. You’re ready to be paged.`
+      : status.kind === "ringing"
+        ? "Ringing… Acknowledge it from the notification."
+        : status.kind === "idle" && status.error
+          ? status.error
+          : `Rings this ${deviceNoun} with the page sound. Acknowledge it to finish.`;
+  return (
+    <StepRow
+      action={
+        status.kind === "done"
+          ? null
+          : {
+              title: "Test",
+              busy: status.kind === "sending",
+              disabled: blocked,
+              onPress: onSend,
+            }
+      }
+      blocked={blocked}
+      done={status.kind === "done"}
+      subtitle={subtitle}
+      symbol="speaker.wave.2"
+      title="Send a Test Page"
     />
   );
 }

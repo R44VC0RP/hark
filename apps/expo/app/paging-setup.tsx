@@ -3,14 +3,16 @@ import { Stack } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useRef, useState } from "react";
 import { Linking, StyleSheet, View } from "react-native";
-import { CriticalAlertsStep } from "../src/components/setup/paging-steps";
+import { CriticalAlertsStep, TestPageStep } from "../src/components/setup/paging-steps";
 import { StepRow } from "../src/components/setup/step-row";
 import { registerThisDevice } from "../src/lib/account";
 import { useDirectory } from "../src/lib/app-directory";
+import { useSession } from "../src/lib/auth";
 import { criticalAlertsEnabled } from "../src/lib/critical-alerts";
 import { deviceNoun } from "../src/lib/layout";
 import { backOr } from "../src/lib/navigation";
 import { pagingTeams, useDeviceReadiness } from "../src/lib/setup";
+import { useTestPage } from "../src/lib/test-page";
 import { LoadingState } from "../src/ui/empty-state";
 import { List, Section } from "../src/ui/list";
 import { Text } from "../src/ui/text";
@@ -28,7 +30,9 @@ const TILE = 64;
 export default function PagingSetupSheet() {
   const directory = useDirectory();
   const teams = pagingTeams(directory?.teams);
+  const { data: session } = useSession();
   const [readiness, refresh] = useDeviceReadiness();
+  const [testPage, sendTestPage] = useTestPage(teams, session?.user.id);
   const [registering, setRegistering] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const registerAttempted = useRef(false);
@@ -140,6 +144,13 @@ export default function PagingSetupSheet() {
                   blocked={!ready}
                   onChange={() => void refresh()}
                   state={readiness.critical}
+                />
+              ) : null}
+              {teams.length > 0 ? (
+                <TestPageStep
+                  blocked={!ready}
+                  onSend={() => void sendTestPage()}
+                  status={testPage}
                 />
               ) : null}
             </Section>

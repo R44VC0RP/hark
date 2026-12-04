@@ -24,6 +24,10 @@ import { currentShift } from "./teams";
 const PAGING_SKIPPED_KEY = "hark.setup.pagingSkipped";
 /** "Continue Without Notifications": the app opens although Set Up isn't done. */
 const WITHOUT_NOTIFICATIONS_KEY = "hark.setup.withoutNotifications";
+/** When this device's test page was acknowledged (ISO): it is proven to ring. */
+const TESTED_AT_KEY = "hark.setup.testedAt";
+/** The test page this device sent and is waiting on, across launches. */
+const TEST_PAGE_KEY = "hark.setup.testPageId";
 
 export type NotificationPermission = "undetermined" | "granted" | "denied";
 
@@ -64,9 +68,36 @@ export function continueWithoutNotifications(): void {
   Settings.set({ [WITHOUT_NOTIFICATIONS_KEY]: 1 });
 }
 
+function text(key: string): string | null {
+  const value: unknown = Settings.get(key);
+  return typeof value === "string" && value ? value : null;
+}
+
+/** When this device's test page was acknowledged, or `null` before. */
+export function testedAt(): string | null {
+  return text(TESTED_AT_KEY);
+}
+
+export function markTested(at: string): void {
+  Settings.set({ [TESTED_AT_KEY]: at, [TEST_PAGE_KEY]: null });
+}
+
+export function pendingTestPage(): string | null {
+  return text(TEST_PAGE_KEY);
+}
+
+export function setPendingTestPage(pageId: string | null): void {
+  Settings.set({ [TEST_PAGE_KEY]: pageId });
+}
+
 /** Signing out forgets the choices made on this device for the account. */
 export function clearSetupChoices(): void {
-  Settings.set({ [PAGING_SKIPPED_KEY]: null, [WITHOUT_NOTIFICATIONS_KEY]: null });
+  Settings.set({
+    [PAGING_SKIPPED_KEY]: null,
+    [WITHOUT_NOTIFICATIONS_KEY]: null,
+    [TESTED_AT_KEY]: null,
+    [TEST_PAGE_KEY]: null,
+  });
 }
 
 export interface DeviceReadiness {
@@ -74,6 +105,8 @@ export interface DeviceReadiness {
   /** This device is registered with the server (it can be reached at all). */
   registered: boolean;
   critical: CriticalAlertState;
+  /** When this device's test page was acknowledged; `null` until then. */
+  testedAt: string | null;
 }
 
 async function readDeviceReadiness(): Promise<DeviceReadiness> {
@@ -86,6 +119,7 @@ async function readDeviceReadiness(): Promise<DeviceReadiness> {
     notifications: notificationPermission(permission),
     registered: Boolean(deviceId),
     critical,
+    testedAt: testedAt(),
   };
 }
 
@@ -93,7 +127,8 @@ async function readDeviceReadiness(): Promise<DeviceReadiness> {
  * What still stands between this device and a page that rings, in a line
  * for the Teams tab's Finish Paging Setup row, or `null` when nothing does
  * (or nobody can page this person). A denied Critical Alerts prompt counts
- * as decided: pages still ring, and On Call shows it as Off.
+ * as decided: pages still ring, and On Call shows it as Off. Last comes a
+ * test page acknowledged on this device, the proof that it rings.
  */
 export function pagingSetupRemaining(
   teams: TeamDto[],
@@ -108,6 +143,7 @@ export function pagingSetupRemaining(
       ? "Allow Critical Alerts so pages ring when muted."
       : "Allow Critical Alerts so pages ring on silent.";
   }
+  if (!readiness.testedAt) return `Send a test page to hear this ${deviceNoun} ring.`;
   return null;
 }
 

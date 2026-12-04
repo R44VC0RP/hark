@@ -23,6 +23,7 @@ import type {
   LiveActivityPushToStartTokenInput,
   LiveActivityUpdateTokenInput,
   OncallGroupDto,
+  OncallPageCreateResponse,
   OncallPageDto,
   OncallSettingsDto,
   OncallSettingsUpdateInput,
@@ -239,6 +240,15 @@ export const api = {
       `/api/teams/${encodeURIComponent(teamId)}/pages?${query.toString()}`,
     );
   },
+  /**
+   * Rings the caller's own devices with a test page on one of their groups.
+   * 200 with `deduplicated` and the same page when asked again within 10 s.
+   */
+  sendTestPage: (groupId: string) =>
+    request<OncallPageCreateResponse>("/api/oncall/test-page", {
+      method: "POST",
+      body: JSON.stringify({ groupId }),
+    }),
   getPage: (id: string) => request<{ page: OncallPageDto }>(`/api/pages/${encodeURIComponent(id)}`),
   /** 409 when someone else acknowledged first. */
   acknowledgePage: (id: string) =>
