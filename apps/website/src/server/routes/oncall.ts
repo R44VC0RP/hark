@@ -7,6 +7,7 @@ import {
   oncallPageCreateSchema,
   oncallPageResolveSchema,
   oncallSettingsUpdateSchema,
+  oncallTestPageSchema,
 } from "@hark/contracts";
 import { and, asc, count, eq, gt } from "drizzle-orm";
 import { type Context, Hono } from "hono";
@@ -27,6 +28,7 @@ import {
   pageRecipientByToken,
   people,
   raisePage,
+  raiseTestPage,
   releasePageResponseToken,
   resolvePage,
   rotationOf,
@@ -321,6 +323,21 @@ export const oncallSessionRoute = new Hono<AuthedEnv>()
   .patch("/settings", async (c) =>
     send(c, await updateSettings(sessionActor(c), await readJson(c))),
   )
+  .post("/test-page", async (c) => {
+    const actor = sessionActor(c);
+    const parsed = oncallTestPageSchema.safeParse(await readJson(c));
+    if (!parsed.success) {
+      return send(c, failure(400, "Invalid test page", { issues: parsed.error.issues }));
+    }
+    const found = await memberGroup(parsed.data.groupId, actor.id);
+    if (!found) return send(c, GROUP_NOT_FOUND);
+    const outcome = await raiseTestPage(found.group, actor.id);
+    if (!outcome.ok) {
+      if (outcome.retryAfterSeconds) c.header("Retry-After", String(outcome.retryAfterSeconds));
+      return send(c, failure(outcome.status, outcome.error));
+    }
+    return send(c, result(outcome.body, outcome.status));
+  })
   .get("/:groupId", async (c) => send(c, await getGroup(sessionActor(c), c.req.param("groupId"))))
   .patch("/:groupId", async (c) =>
     send(c, await updateGroup(sessionActor(c), c.req.param("groupId"), await readJson(c))),
