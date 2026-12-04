@@ -1,7 +1,15 @@
 import type { AppDto } from "@hark/contracts";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { Field, INPUT, relativeTime, Select } from "../../../components/DashboardKit";
+import {
+  AppIcon,
+  ErrorText,
+  errorMessage,
+  Field,
+  INPUT,
+  relativeTime,
+  Select,
+} from "../../../components/DashboardKit";
 import { CopyLine } from "../../../components/DashboardParts";
 import { Listening, PhoneStrip } from "../../../components/dashboard/GetTheApp";
 import {
@@ -10,11 +18,12 @@ import {
   RecipePage,
   RecipeSteps,
 } from "../../../components/dashboard/Recipe";
-import { secondaryButton } from "../../../components/ui";
+import { primaryButtonSmall, secondaryButton } from "../../../components/ui";
+import { ApiRequestError, api } from "../../../lib/api";
 import { useDashboard, usePoll } from "../../../lib/dashboard";
 import { agentNames } from "./progress";
 
-/** "status.example.com" -> "Status": a first guess at a name, until Hark can read the site's own. */
+/** "status.example.com" -> "Status": the name to suggest when the site doesn't give one. */
 function nameFromUrl(value: string): string {
   try {
     const host = new URL(value).hostname.replace(/^www\./, "");
@@ -26,9 +35,9 @@ function nameFromUrl(value: string): string {
 }
 
 /**
- * `/dashboard/setup/app`: put a web app on the iPhone. Today an app is added
- * through an agent or harkctl, so step one hands over the exact words and
- * watches for the app to appear; step two waits for it to be opened.
+ * `/dashboard/setup/app`: put a web app on the iPhone. Step one takes an
+ * address and shows the name and icon Hark read from the site; step two
+ * waits for the app to be opened on the iPhone.
  */
 export function AppRecipe() {
   const data = useDashboard();
@@ -62,7 +71,7 @@ export function AppRecipe() {
               key: "add",
               title: "Add your app",
               done: Boolean(app),
-              summary: "Paste its address. Hark hands your agent or your terminal the exact words.",
+              summary: "Paste its address. Hark reads its name and icon from the site.",
               result: app ? (
                 <AddedResult
                   app={app}
@@ -70,7 +79,15 @@ export function AppRecipe() {
                   own={own}
                 />
               ) : null,
-              content: <AddApp connected={agentNames(data).length > 0} />,
+              content: (
+                <AddApp
+                  connected={agentNames(data).length > 0}
+                  onAdded={(added) => {
+                    void refreshApps();
+                    setParams({ app: added.id }, { replace: true });
+                  }}
+                />
+              ),
             },
             {
               key: "open",
@@ -115,12 +132,109 @@ export function AppRecipe() {
   );
 }
 
-function AddApp({ connected }: { connected: boolean }) {
+/** An address Hark accepts for an app: https, or http on this computer. */
+function isAppUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    if (!url.hostname) return false;
+    if (url.protocol === "https:") return url.hostname.includes(".");
+    return url.protocol === "http:" && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+type Lookup =
+  | { state: "idle" }
+  | { state: "looking" }
+  | { state: "found"; name: string | null; iconUrl: string | null }
+  | { state: "failed"; message: string };
+
+/**
+ * Step one. Paste an address and Hark reads the site's own name and icon
+ * (`POST /api/apps/preview`). Where the server can add an app for a signed-in
+ * person the step ends with an Add button; where it can't yet, it hands the
+ * same thing to an agent or the terminal and watches for the app to appear.
+ */
+function AddApp({ connected, onAdded }: { connected: boolean; onAdded: (app: AppDto) => void }) {
   const [url, setUrl] = useState("");
-  const [name, setName] = useState("");
+  /** What the person typed as a name; `null` while they leave it to the site. */
+  const [typed, setTyped] = useState<string | null>(null);
+  const [lookup, setLookup] = useState<Lookup>({ state: "idle" });
+  const [canAdd, setCanAdd] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const trimmed = url.trim();
-  const valid = /^https?:\/\/\S+\.\S+/.test(trimmed);
-  const appName = name.trim() || nameFromUrl(trimmed) || "My app";
+  const valid = isAppUrl(trimmed);
+
+  // Whether this server adds apps from the dashboard. An empty request is turned down as invalid
+  // where it does and is not found where it doesn't; nothing is created either way.
+  useEffect(() => {
+    let cancelled = false;
+    api.createApp({ name: "", url: "" }).then(
+      () => {
+        if (!cancelled) setCanAdd(true);
+      },
+      (err) => {
+        if (!cancelled) setCanAdd(err instanceof ApiRequestError && err.status === 400);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!valid) {
+      setLookup({ state: "idle" });
+      return;
+    }
+    let cancelled = false;
+    // Wait for a pause in typing: every lookup makes Hark fetch the page.
+    const timer = window.setTimeout(() => {
+      setLookup({ state: "looking" });
+      api.previewApp(trimmed).then(
+        (preview) => {
+          if (!cancelled) setLookup({ state: "found", ...preview });
+        },
+        (err) => {
+          if (cancelled) return;
+          setLookup({
+            state: "failed",
+            message:
+              err instanceof ApiRequestError && err.status === 429
+                ? "That's a lot of lookups in a minute. Name it yourself, or try again shortly."
+                : "Hark couldn't read that page. You can still add it under your own name.",
+          });
+        },
+      );
+    }, 600);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [trimmed, valid]);
+
+  const siteName = lookup.state === "found" ? lookup.name : null;
+  const iconUrl = lookup.state === "found" ? lookup.iconUrl : null;
+  const suggested = (siteName ?? nameFromUrl(trimmed)).slice(0, 60);
+  const appName = (typed ?? suggested).trim() || "My app";
+
+  const add = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const { app } = await api.createApp({
+        name: appName,
+        url: trimmed,
+        ...(iconUrl ? { iconUrl } : {}),
+      });
+      onAdded(app);
+    } catch (err) {
+      setError(errorMessage(err, "Could not add the app"));
+      setBusy(false);
+    }
+  };
 
   return (
     <div>
@@ -140,13 +254,54 @@ function AddApp({ connected }: { connected: boolean }) {
           <input
             className={INPUT}
             maxLength={60}
-            onChange={(event) => setName(event.target.value)}
-            placeholder={nameFromUrl(trimmed) || "Status"}
-            value={name}
+            onChange={(event) => setTyped(event.target.value)}
+            placeholder="Status"
+            value={typed ?? suggested}
           />
         </Field>
       </div>
+
       {valid ? (
+        <div className="mt-4 flex items-center gap-3 rounded-2xl bg-panel p-3.5">
+          <AppIcon app={{ name: appName, iconUrl }} />
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-medium text-white">{appName}</p>
+            <p className="text-[13px] text-pretty text-ink-faint" role="status">
+              {lookup.state === "failed"
+                ? lookup.message
+                : lookup.state === "found"
+                  ? siteName
+                    ? iconUrl
+                      ? "Hark read the name and icon from the site."
+                      : "Hark read the name from the site. It has no icon Hark can use."
+                    : "The site doesn't name itself, so this name is from its address."
+                  : "Reading the site's name and icon…"}
+            </p>
+          </div>
+        </div>
+      ) : (
+        <p className="mt-3 text-[13px] text-ink-faint">
+          {/^http:\/\//i.test(trimmed)
+            ? "An app needs an https address, so it can be opened safely on your iPhone."
+            : "Paste the address and Hark reads the app's name and icon from the site."}
+        </p>
+      )}
+
+      {valid && canAdd ? (
+        <div className="mt-4">
+          <button
+            className={primaryButtonSmall}
+            disabled={busy || lookup.state === "looking" || lookup.state === "idle"}
+            onClick={() => void add()}
+            type="button"
+          >
+            {busy ? "Adding…" : `Add ${appName}`}
+          </button>
+          <ErrorText>{error}</ErrorText>
+        </div>
+      ) : null}
+
+      {valid && canAdd === false ? (
         <div className="mt-4 space-y-3">
           <div>
             <p className="mb-2 text-sm text-ink-muted">Say this to your agent:</p>
@@ -162,26 +317,23 @@ function AddApp({ connected }: { connected: boolean }) {
               value={`harkctl apps create --name "${appName}" --url ${trimmed}`}
             />
           </div>
+          {connected ? null : (
+            <p className="text-sm text-warn">
+              Adding an app needs a connected agent or harkctl.{" "}
+              <Link className="underline underline-offset-2" to="/dashboard/setup/agent">
+                Connect one first
+              </Link>
+              .
+            </p>
+          )}
         </div>
-      ) : (
-        <p className="mt-3 text-[13px] text-ink-faint">
-          Paste the address to get the words for your agent and the command for your terminal.
-        </p>
-      )}
-      {connected ? null : (
-        <p className="mt-3 text-sm text-warn">
-          Adding an app needs a connected agent or harkctl.{" "}
-          <Link className="underline underline-offset-2" to="/dashboard/setup/agent">
-            Connect one first
-          </Link>
-          .
-        </p>
-      )}
-      <Listening className="mt-4">Listening for the app to appear…</Listening>
+      ) : null}
+      {canAdd === false ? (
+        <Listening className="mt-4">Listening for the app to appear…</Listening>
+      ) : null}
     </div>
   );
 }
-
 function AddedResult({
   app,
   own,
