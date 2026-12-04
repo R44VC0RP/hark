@@ -48,6 +48,7 @@
   /* Lines: a divider, and the border of anything with an edge. */
   --ui-edge: #2a2a2a;
   --ui-edge-strong: #383838;
+  --ui-edge-focus: #525252;
   /* The two edge lights of the deboss: one pixel, low alpha, nothing more. */
   --ui-edge-light: rgb(255 255 255 / 0.055);
   --ui-edge-dark: rgb(0 0 0 / 0.55);
@@ -114,6 +115,7 @@
   --color-hover: var(--ui-hover);
   --color-edge: var(--ui-edge);
   --color-edge-strong: var(--ui-edge-strong);
+  --color-edge-focus: var(--ui-edge-focus);
   --color-fg: var(--ui-fg);
   --color-fg-muted: var(--ui-fg-muted);
   --color-fg-disabled: var(--ui-fg-disabled);
@@ -197,7 +199,7 @@
   transition-timing-function: var(--ui-ease-out);
 }
 @utility t-quick {
-  transition-property: color, background-color, border-color, box-shadow, opacity, outline-color;
+  transition-property: color, background-color, border-color, box-shadow, opacity;
   transition-duration: var(--ui-dur-quick);
   transition-timing-function: var(--ui-ease-out);
 }
@@ -233,9 +235,11 @@ html[data-ui] .hark-dither {
   display: none;
 }
 
+/* No blue focus rings or flashing outlines anywhere; focused inputs use a
+   quiet neutral edge shift on the component itself. */
+[data-ui] :focus,
 [data-ui] :focus-visible {
-  outline: 2px solid var(--ui-tint);
-  outline-offset: 2px;
+  outline: none;
 }
 
 /* A link in running text. */

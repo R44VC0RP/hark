@@ -46,17 +46,18 @@ const STATUS: Record<OncallPageStatus, { label: string; tone: Tone }> = {
 
 const COLUMNS: TableColumn[] = [
   { key: "page", header: "Page" },
-  { key: "status", header: "Status", width: 140, wide: true },
-  { key: "urgency", header: "Urgency", width: 84, wide: true },
-  { key: "source", header: "Source", width: 148, wide: true },
-  { key: "who", header: "Who", width: 196, wide: true },
-  { key: "sent", header: "Sent", width: 104, wide: true, align: "end" },
-  { key: "action", header: "Action", width: 128, align: "end", quiet: true },
+  { key: "status", header: "Status", width: 132, wide: true },
+  { key: "urgency", header: "Urgency", width: 72, wide: true },
+  { key: "source", header: "Source", width: 112, wide: true },
+  { key: "who", header: "Who", width: 218, wide: true },
+  { key: "sent", header: "Sent", width: 92, wide: true, align: "end" },
+  { key: "action", header: "Action", width: 120, align: "end", quiet: true },
 ];
 
 /** How many rows fit this window. Decided once, so the table keeps one height for the visit. */
 function rowsThatFit(): number {
-  return Math.min(12, Math.max(5, Math.floor((window.innerHeight - 336) / 60)));
+  const chrome = window.innerWidth < 640 ? 430 : 336;
+  return Math.min(12, Math.max(4, Math.floor((window.innerHeight - chrome) / 60)));
 }
 
 /**

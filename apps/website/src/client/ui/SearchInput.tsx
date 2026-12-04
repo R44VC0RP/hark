@@ -47,7 +47,7 @@ export function SearchInput({
   return (
     <div
       className={cn(
-        "raised relative flex items-center rounded-control t-quick has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-1 has-[:focus-visible]:outline-tint",
+        "raised relative flex items-center rounded-control t-quick focus-within:border-edge-focus",
         size === "md" ? "h-9" : "h-10",
         className,
       )}

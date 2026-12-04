@@ -80,7 +80,7 @@ export function SegmentedControl<T extends string>({
         return (
           <label
             className={cn(
-              "relative inline-flex cursor-pointer items-center gap-1.5 rounded-inner px-3 text-body font-medium whitespace-nowrap t-quick has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-1 has-[:focus-visible]:outline-tint",
+              "relative inline-flex cursor-pointer items-center gap-1.5 rounded-inner px-3 text-body font-medium whitespace-nowrap t-quick",
               chosen ? "text-fg" : "text-fg-muted hover:text-fg",
             )}
             data-chosen={chosen ? "" : undefined}

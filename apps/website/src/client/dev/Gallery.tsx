@@ -1,5 +1,23 @@
 import { type ReactNode, useLayoutEffect, useState } from "react";
 import {
+  AgentsIcon,
+  AppsIcon,
+  ClockIcon,
+  DevicesIcon,
+  DocsIcon,
+  ExternalIcon,
+  HomeIcon,
+  NotificationsIcon,
+  NowIcon,
+  OncallIcon,
+  PagesIcon,
+  PeopleIcon,
+  PlusIcon,
+  RepeatIcon,
+  SettingsIcon,
+  SourcesIcon,
+} from "../components/dashboard/icons";
+import {
   ArrowUpRightIcon,
   Avatar,
   AvatarStack,
@@ -10,15 +28,33 @@ import {
   CardText,
   CardTitle,
   Checkbox,
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ChevronUpDownIcon,
   Chip,
+  CloseIcon,
+  CodeBlock,
+  ConfirmDialog,
+  CopyField,
   Count,
+  Dialog,
+  DialogFooter,
+  Divider,
   DropdownMenu,
+  EmptyState,
+  Field,
+  FormError,
   IconButton,
+  Input,
   Kbd,
+  KeyValueList,
+  KeyValueRow,
   MenuDivider,
   menuItemStyles,
   Pagination,
   Progress,
+  RadioGroup,
   SearchIcon,
   SearchInput,
   SegmentedControl,
@@ -30,6 +66,7 @@ import {
   Skeleton,
   Spinner,
   StatusDot,
+  Switch,
   sidebarLinkStyles,
   Table,
   TableCell,
@@ -37,6 +74,10 @@ import {
   TableEmpty,
   TableRow,
   TableSkeleton,
+  Tabs,
+  Textarea,
+  Timeline,
+  TimelineItem,
   type Tone,
 } from "../ui";
 
@@ -60,6 +101,32 @@ const COLUMNS: TableColumn[] = [
   { key: "share", header: "Share", width: 180 },
   { key: "action", header: "Action", width: 110, align: "end", quiet: true },
 ];
+const ICONS: Array<{ name: string; icon: ReactNode }> = [
+  { name: "Now", icon: <NowIcon /> },
+  { name: "Pages", icon: <PagesIcon /> },
+  { name: "On call", icon: <OncallIcon /> },
+  { name: "Sources", icon: <SourcesIcon /> },
+  { name: "People", icon: <PeopleIcon /> },
+  { name: "Apps", icon: <AppsIcon /> },
+  { name: "Settings", icon: <SettingsIcon /> },
+  { name: "Home", icon: <HomeIcon /> },
+  { name: "Notifications", icon: <NotificationsIcon /> },
+  { name: "Agents", icon: <AgentsIcon /> },
+  { name: "Devices", icon: <DevicesIcon /> },
+  { name: "Docs", icon: <DocsIcon /> },
+  { name: "Plus", icon: <PlusIcon /> },
+  { name: "Clock", icon: <ClockIcon /> },
+  { name: "External", icon: <ExternalIcon /> },
+  { name: "Repeat", icon: <RepeatIcon /> },
+  { name: "Search", icon: <SearchIcon /> },
+  { name: "Check", icon: <CheckIcon /> },
+  { name: "ChevronRight", icon: <ChevronRightIcon /> },
+  { name: "ChevronDown", icon: <ChevronDownIcon /> },
+  { name: "UpDown", icon: <ChevronUpDownIcon /> },
+  { name: "Sidebar", icon: <SidebarIcon /> },
+  { name: "Close", icon: <CloseIcon /> },
+  { name: "ArrowUpRight", icon: <ArrowUpRightIcon /> },
+];
 
 /** One component, shown on the shell and on the well. */
 function Specimen({ name, children }: { name: string; children: ReactNode }) {
@@ -76,11 +143,18 @@ function Specimen({ name, children }: { name: string; children: ReactNode }) {
 
 export default function Gallery() {
   const [segment, setSegment] = useState("open");
+  const [tab, setTab] = useState("overview");
   const [checked, setChecked] = useState(true);
+  const [sw, setSw] = useState(true);
+  const [radio, setRadio] = useState("fan_out");
+  const [group, setGroup] = useState("all");
   const [query, setQuery] = useState("");
+  const [text, setText] = useState("");
   const [page, setPage] = useState(3);
   const [progress, setProgress] = useState(40);
   const [loading, setLoading] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   useLayoutEffect(() => {
     document.documentElement.dataset.ui = "dark";
@@ -127,10 +201,10 @@ export default function Gallery() {
         </Specimen>
 
         <Specimen name="IconButton">
-          <IconButton icon={<SidebarIcon />} label="Ghost" />
-          <IconButton icon={<SidebarIcon />} label="Secondary" variant="secondary" />
-          <IconButton icon={<SearchIcon />} label="Small" size="sm" />
-          <IconButton icon={<SearchIcon />} label="Small secondary" size="sm" variant="secondary" />
+          <IconButton icon={<SidebarIcon />} label="Toggle sidebar" />
+          <IconButton icon={<SidebarIcon />} label="Toggle sidebar" variant="secondary" />
+          <IconButton icon={<SearchIcon />} label="Search" size="sm" />
+          <IconButton icon={<SearchIcon />} label="Search" size="sm" variant="secondary" />
           <IconButton disabled icon={<SidebarIcon />} label="Disabled" variant="secondary" />
         </Specimen>
 
@@ -142,7 +216,7 @@ export default function Gallery() {
           ))}
           <Badge dot={false}>No dot</Badge>
           {TONES.map((tone) => (
-            <StatusDot key={tone} tone={tone} />
+            <StatusDot key={`dot-${tone}`} tone={tone} />
           ))}
         </Specimen>
 
@@ -150,14 +224,14 @@ export default function Gallery() {
           <Chip>New</Chip>
           <Count value={3} />
           <Count value={16} />
-          <Count value={240} />
+          <Count value={120} />
           <Kbd>/</Kbd>
           <Kbd>Esc</Kbd>
         </Specimen>
 
         <Specimen name="SegmentedControl">
           <SegmentedControl
-            label="Example filter"
+            label="Filter"
             onChange={setSegment}
             options={[
               { value: "open", label: "Open", count: 3 },
@@ -169,7 +243,22 @@ export default function Gallery() {
           />
         </Specimen>
 
-        <Specimen name="SearchInput, Select">
+        <Specimen name="Tabs">
+          <Tabs
+            className="w-full"
+            items={[
+              { value: "overview", label: "Overview" },
+              { value: "received", label: "Received", count: 14 },
+              { value: "setup", label: "Setup" },
+              { value: "disabled", label: "Archived", disabled: true },
+            ]}
+            label="Example tabs"
+            onChange={setTab}
+            value={tab}
+          />
+        </Specimen>
+
+        <Specimen name="Search, Select, Menu">
           <SearchInput
             className="w-56"
             label="Search"
@@ -177,32 +266,117 @@ export default function Gallery() {
             shortcut="/"
             value={query}
           />
-          <SearchInput
-            className="w-56"
-            label="Search"
-            onChange={setQuery}
-            size="md"
-            value={query}
+          <Select
+            aria-label="Group"
+            className="w-44"
+            onValueChange={setGroup}
+            options={[
+              { value: "all", label: "All groups" },
+              { value: "primary", label: "Platform primary" },
+              { value: "db", label: "Database secondary" },
+              { value: "archived", label: "Legacy ops", disabled: true },
+            ]}
+            value={group}
           />
-          <Select aria-label="Example" className="w-40">
-            <option>All groups</option>
-            <option>Platform primary</option>
-          </Select>
-          <Select aria-label="Example" className="w-40" disabled>
-            <option>Disabled</option>
-          </Select>
+          <Select
+            aria-label="Disabled select"
+            className="w-36"
+            disabled
+            options={[{ value: "x", label: "Disabled" }]}
+            value="x"
+          />
+          <DropdownMenu
+            label="Example menu"
+            trigger={(props) => (
+              <Button {...props}>
+                <span>Menu</span>
+                <ChevronDownIcon className="text-fg-muted" />
+              </Button>
+            )}
+          >
+            {(close) => (
+              <>
+                <button className={menuItemStyles} onClick={close} role="menuitem" type="button">
+                  <PlusIcon /> New source
+                </button>
+                <button className={menuItemStyles} onClick={close} role="menuitem" type="button">
+                  <RepeatIcon /> Rotate URL
+                </button>
+                <MenuDivider />
+                <button
+                  className={`${menuItemStyles} text-critical-fg`}
+                  onClick={close}
+                  role="menuitem"
+                  type="button"
+                >
+                  Delete
+                </button>
+              </>
+            )}
+          </DropdownMenu>
         </Specimen>
 
-        <Specimen name="Checkbox">
-          <Checkbox checked={checked} label="Checked, press me" onChange={setChecked} />
-          <Checkbox checked={false} label="Unchecked" onChange={() => {}} />
-          <Checkbox
-            aria-label="No label"
-            checked={!checked}
-            onChange={(value) => setChecked(!value)}
-          />
-          <Checkbox checked disabled label="Disabled" onChange={() => {}} />
-          <Checkbox checked={false} disabled label="Disabled" onChange={() => {}} />
+        <Specimen name="Input, Textarea, Field">
+          <div className="w-full space-y-3">
+            <Field hint="Shown as the sender on your iPhone." label="Service name" reserveMessage>
+              <Input onChange={(e) => setText(e.target.value)} placeholder="Grafana" value={text} />
+            </Field>
+            <Field error="Enter a valid HTTPS URL." label="Webhook URL" optional>
+              <Input defaultValue="http://bad" invalid mono />
+            </Field>
+            <Field label="Note">
+              <Textarea placeholder="What changed and how it was resolved." rows={2} />
+            </Field>
+            <FormError message="Could not save changes. Try again." />
+          </div>
+        </Specimen>
+
+        <Specimen name="Checkbox, Switch, Radio">
+          <div className="flex w-full flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-4">
+              <Checkbox checked={checked} label="Checked" onChange={setChecked} />
+              <Checkbox checked={false} label="Unchecked" onChange={() => {}} />
+              <Checkbox checked disabled label="Disabled" onChange={() => {}} />
+            </div>
+            <Divider />
+            <div className="flex flex-wrap items-center gap-5">
+              <Switch
+                checked={sw}
+                description="Re-alert every 60 s until claimed."
+                label="Ring until acknowledged"
+                onChange={setSw}
+              />
+              <Switch checked={false} disabled label="Disabled" onChange={() => {}} />
+            </div>
+            <Divider />
+            <RadioGroup
+              label="Escalation mode"
+              onChange={setRadio}
+              options={[
+                { value: "fan_out", label: "Fan out" },
+                { value: "hand_off", label: "Hand off" },
+              ]}
+              orientation="horizontal"
+              value={radio}
+            />
+          </div>
+        </Specimen>
+
+        <Specimen name="CopyField, CodeBlock">
+          <div className="w-full space-y-3">
+            <CopyField label="Webhook URL" secret value="https://hark.fyi/hooks/whk_demo_token" />
+            <CodeBlock
+              code={`curl -X POST https://hark.fyi/hooks/whk_demo \\\n  -H 'Content-Type: application/json' \\\n  -d '{"body":"Deploy finished"}'`}
+              label="curl"
+            />
+          </div>
+        </Specimen>
+
+        <Specimen name="Dialog">
+          <Button onClick={() => setDialogOpen(true)}>Open dialog</Button>
+          <Button onClick={() => setConfirmOpen(true)} variant="danger">
+            Confirm delete
+          </Button>
         </Specimen>
 
         <Specimen name="Progress">
@@ -216,9 +390,6 @@ export default function Gallery() {
             Advance
           </Button>
           <div className="w-32">
-            <Progress label="Empty" value={0} />
-          </div>
-          <div className="w-32">
             <Progress label="Full" value={100} />
           </div>
         </Specimen>
@@ -228,7 +399,6 @@ export default function Gallery() {
           <Avatar name="Jordan Rivera" />
           <Avatar name="Jordan Rivera" size="md" />
           <Avatar name="Northwind Platform" shape="square" size="md" />
-          <Avatar name="Northwind Platform" shape="square" />
           <AvatarStack people={PEOPLE.slice(0, 2)} />
           <AvatarStack people={PEOPLE} />
           <AvatarStack people={PEOPLE} size="xs" />
@@ -247,14 +417,6 @@ export default function Gallery() {
               <a href="#top" key="a">
                 Northwind Platform
               </a>,
-              "Pages",
-            ]}
-          />
-          <Breadcrumbs
-            items={[
-              <a href="#top" key="a">
-                Northwind Platform
-              </a>,
               <a href="#top" key="b">
                 Pages
               </a>,
@@ -266,77 +428,96 @@ export default function Gallery() {
         <Specimen name="Pagination">
           <Pagination onPage={setPage} page={Math.min(page, 6)} pageCount={6} />
           <Pagination onPage={setPage} page={page} pageCount={24} />
-          <Pagination onNext={() => {}} onPage={() => {}} page={1} pageCount={1} />
-          <Pagination nextLoading onNext={() => {}} onPage={() => {}} page={2} pageCount={2} />
         </Specimen>
 
-        <Specimen name="DropdownMenu">
-          <DropdownMenu
-            label="Example menu"
-            trigger={(props) => <Button {...props}>Open a menu</Button>}
-          >
-            {(close) => (
-              <>
-                <button className={menuItemStyles} onClick={close} role="menuitem" type="button">
-                  First item
-                </button>
-                <button className={menuItemStyles} onClick={close} role="menuitem" type="button">
-                  Second item
-                </button>
-                <MenuDivider />
-                <button
-                  aria-disabled="true"
-                  className={menuItemStyles}
-                  role="menuitem"
-                  type="button"
-                >
-                  Unavailable
-                </button>
-              </>
-            )}
-          </DropdownMenu>
+        <Specimen name="KeyValue, Timeline">
+          <div className="w-full space-y-4">
+            <KeyValueList>
+              <KeyValueRow label="Source" value="Grafana" />
+              <KeyValueRow label="Dedup key" mono value="api-p99-us-east" />
+            </KeyValueList>
+            <Timeline>
+              <TimelineItem meta="14:02" title="Paged Jordan Rivera" tone="critical" />
+              <TimelineItem meta="14:04" title="Acknowledged by Jordan Rivera" tone="warning" />
+              <TimelineItem last meta="14:18" title="Resolved by Grafana" tone="ok" />
+            </Timeline>
+          </div>
         </Specimen>
 
-        <Specimen name="Card">
-          <Card className="w-60">
-            <CardTitle>A card</CardTitle>
-            <CardText>One group of content with a border. Never inside another card.</CardText>
-            <Button className="mt-3" size="sm">
-              Action
-            </Button>
-          </Card>
+        <Specimen name="Card, EmptyState">
+          <div className="w-full space-y-3">
+            <Card>
+              <CardTitle>Get Hark on your iPhone</CardTitle>
+              <CardText>Pages ring your iPhone. None is signed in yet.</CardText>
+              <Button className="mt-3" size="sm">
+                Get the app
+              </Button>
+            </Card>
+            <EmptyState
+              action={
+                <Button size="sm" variant="primary">
+                  Add source
+                </Button>
+              }
+              description="Connect Grafana, Sentry, Datadog, or any webhook URL."
+              icon={<SourcesIcon />}
+              title="No sources yet"
+            />
+          </div>
         </Specimen>
 
-        <Specimen name="Sidebar items">
+        <Specimen name="Sidebar Items">
           <div className="w-60">
-            <SidebarNav label="Example">
+            <SidebarNav label="Sample navigation">
               <SidebarItem>
                 <a aria-current="page" className={sidebarLinkStyles} href="#top">
-                  <SidebarLabel icon={<SearchIcon />} trailing={<Count value={3} />}>
-                    Current
+                  <SidebarLabel icon={<PagesIcon />} trailing={<Count value={3} />}>
+                    Pages
                   </SidebarLabel>
                 </a>
               </SidebarItem>
               <SidebarItem>
                 <a className={sidebarLinkStyles} href="#top">
-                  <SidebarLabel icon={<SidebarIcon />}>Another</SidebarLabel>
+                  <SidebarLabel icon={<OncallIcon />}>On call</SidebarLabel>
+                </a>
+              </SidebarItem>
+              <SidebarItem>
+                <a className={sidebarLinkStyles} href="#top">
+                  <SidebarLabel icon={<SettingsIcon />}>Settings</SidebarLabel>
                 </a>
               </SidebarItem>
             </SidebarNav>
           </div>
         </Specimen>
 
-        <section className="border-t border-edge py-6">
-          <h2 className="mb-4 text-body font-medium text-fg">Table</h2>
-          <div className="sunk rounded-well bg-well p-6">
-            <Table columns={COLUMNS} label="Example rows" rows={3}>
+        <section className="grid gap-x-6 gap-y-3 border-t border-edge py-6 lg:grid-cols-[160px_minmax(0,1fr)]">
+          <div>
+            <h2 className="text-body font-medium text-fg">Icons</h2>
+            <p className="mt-1 text-small text-fg-muted">Hover any tile to preview.</p>
+          </div>
+          <div className="sunk grid grid-cols-3 gap-2 rounded-card bg-well p-4 sm:grid-cols-6 md:grid-cols-8">
+            {ICONS.map(({ name, icon }) => (
+              <div
+                className="flex cursor-default flex-col items-center justify-center gap-2 rounded-control border border-edge bg-band/60 px-2 py-3 text-fg-muted t-quick hover:border-edge-strong hover:bg-control hover:text-fg"
+                data-icon-trigger=""
+                key={name}
+              >
+                {icon}
+                <span className="truncate text-micro">{name}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="grid gap-x-6 gap-y-3 border-t border-edge py-6 lg:grid-cols-[160px_minmax(0,1fr)]">
+          <h2 className="text-body font-medium text-fg">Table</h2>
+          <div className="sunk min-w-0 rounded-card bg-well p-4">
+            <Table columns={COLUMNS} label="Sample rows" rows={3}>
               {PEOPLE.slice(0, 3).map((person, index) => (
                 <TableRow key={person.name}>
+                  <TableCell>{person.name}</TableCell>
                   <TableCell>
-                    <span className="block truncate font-medium">{person.name}</span>
-                  </TableCell>
-                  <TableCell>
-                    <Badge tone={TONES[index] ?? "neutral"}>{TONES[index]}</Badge>
+                    <Badge tone={TONES[index]}>{TONES[index]}</Badge>
                   </TableCell>
                   <TableCell>
                     <Progress label={`${person.name}'s share`} value={30 + index * 25} />
@@ -360,6 +541,35 @@ export default function Gallery() {
           </div>
         </section>
       </div>
+
+      <Dialog
+        description="Creates a webhook URL that pages whoever is on call."
+        footer={
+          <DialogFooter>
+            <Button onClick={() => setDialogOpen(false)}>Cancel</Button>
+            <Button onClick={() => setDialogOpen(false)} variant="primary">
+              Create source
+            </Button>
+          </DialogFooter>
+        }
+        onClose={() => setDialogOpen(false)}
+        open={dialogOpen}
+        title="Add alert source"
+      >
+        <Field label="Name">
+          <Input data-autofocus placeholder="Grafana" />
+        </Field>
+      </Dialog>
+
+      <ConfirmDialog
+        confirmLabel="Remove source"
+        danger
+        description="The webhook URL stops working immediately."
+        onClose={() => setConfirmOpen(false)}
+        onConfirm={() => setConfirmOpen(false)}
+        open={confirmOpen}
+        title="Remove Grafana?"
+      />
     </div>
   );
 }

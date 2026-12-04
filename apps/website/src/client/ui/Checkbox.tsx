@@ -25,7 +25,7 @@ export function Checkbox({
   return (
     <label
       className={cn(
-        "group inline-flex items-center gap-2.5 rounded-inner text-body t-quick has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-1 has-[:focus-visible]:outline-tint",
+        "group inline-flex items-center gap-2.5 rounded-inner text-body t-quick",
         disabled ? "cursor-default text-fg-disabled" : "cursor-pointer text-fg",
         className,
       )}

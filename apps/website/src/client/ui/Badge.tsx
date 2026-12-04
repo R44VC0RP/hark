@@ -42,7 +42,7 @@ export function Badge({
   return (
     <span
       className={cn(
-        "inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-badge border border-edge-strong bg-track px-2 text-small font-medium whitespace-nowrap text-fg",
+        "inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-badge border border-edge-strong bg-track px-2 text-[10.5px] leading-none font-medium tracking-[0.06em] uppercase whitespace-nowrap text-fg",
         className,
       )}
     >

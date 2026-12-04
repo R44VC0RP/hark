@@ -95,7 +95,7 @@ export function AvatarStack({
       className={cn("inline-flex items-center", className)}
       role="img"
     >
-      <div className="-space-x-1.5 flex items-center">
+      <div className="-space-x-1 flex items-center">
         {shown.map((person, index) => (
           <Avatar
             className="ring-2 ring-well"
