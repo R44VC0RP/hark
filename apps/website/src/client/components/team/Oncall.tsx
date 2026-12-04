@@ -19,7 +19,6 @@ import {
   ONCALL_RING_MAX_REPEATS_DEFAULT,
   ONCALL_RING_MAX_REPEATS_LIMIT,
   TEAM_NAME_MAX_CHARS,
-  useTeam,
 } from "../../lib/teams";
 import { useConfirm } from "../ConfirmDialog";
 import {
@@ -68,11 +67,18 @@ export function rotationSummary(group: OncallGroupDto): string {
 }
 
 /**
- * Sends a test page to a group, after asking first: it rings like a real one.
- * Render `dialog` once, and `status` / `error` wherever they fit the screen.
+ * Pages whoever is on call in a group, after asking first: this is a real
+ * page that rings and escalates. Render `dialog` once, and `status` /
+ * `error` wherever they fit the screen.
  */
-export function useSendTestPage() {
-  const team = useTeam();
+export function usePageOnCall({
+  viewerName,
+  onSent,
+}: {
+  viewerName: string;
+  /** The page exists; refresh whatever shows pages. */
+  onSent?: () => unknown;
+}) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -81,9 +87,9 @@ export function useSendTestPage() {
   const send = async (group: OncallGroupDto) => {
     const target = group.current?.person.name ?? "everyone in the group";
     const confirmed = await confirm({
-      title: "Send a test page",
-      message: `Page ${target} now? It rings like a real page and moves on to the next step if nobody acknowledges it.`,
-      confirmLabel: "Send test page",
+      title: "Page whoever is on call",
+      message: `This is a real page. It rings ${target} until someone acknowledges it, and moves on to the next step if nobody does.`,
+      confirmLabel: "Send the page",
     });
     if (!confirmed) return;
     setBusy(true);
@@ -91,18 +97,18 @@ export function useSendTestPage() {
     setStatus(null);
     try {
       const response = await api.createOncallPage(group.id, {
-        title: `Test page from ${team.viewer.name}`,
+        title: `Test page from ${viewerName}`,
         body: "This is a test. Acknowledge it to confirm on-call works.",
       });
       const notified = response.page.notified[0]?.name ?? target;
       setStatus(
         response.deduplicated
           ? "Merged into the test page that is already open."
-          : `Test page sent to ${notified}. Acknowledge it from the iPhone, or from Now.`,
+          : `Paged ${notified}. Acknowledge it from the iPhone, or from Now.`,
       );
-      await Promise.all([team.refreshPages(), team.refreshGroups()]);
+      await onSent?.();
     } catch (err) {
-      setError(errorMessage(err, "Could not send the test page"));
+      setError(errorMessage(err, "Could not send the page"));
     } finally {
       setBusy(false);
     }
@@ -305,17 +311,21 @@ export function GroupModal({
   group,
   groups,
   members,
+  initialName = "",
   onClose,
   onSaved,
 }: {
   teamId: string;
   group: OncallGroupDto | null;
   groups: OncallGroupDto[];
+  /** For a new group, the rotation starts with everyone, in this order. */
   members: TeamMemberDto[];
+  /** A new group's name, already filled in. */
+  initialName?: string;
   onClose: () => void;
   onSaved: (group: OncallGroupDto) => void;
 }) {
-  const [name, setName] = useState(group?.name ?? "");
+  const [name, setName] = useState(group?.name ?? initialName);
   const [rotation, setRotation] = useState<string[]>(
     group
       ? group.rotation.members

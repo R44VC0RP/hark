@@ -15,7 +15,11 @@ import { Docs } from "./pages/Docs";
 import { DashboardHome } from "./pages/dashboard/Overview";
 import { Setup } from "./pages/dashboard/Setup";
 import { TeamLayout } from "./pages/dashboard/TeamLayout";
-import { NewTeam, TeamApps, TeamPeople, TeamSettings } from "./pages/dashboard/TeamMore";
+import { AgentRecipe } from "./pages/dashboard/setup/Agent";
+import { AppRecipe } from "./pages/dashboard/setup/App";
+import { OncallRecipe } from "./pages/dashboard/setup/Oncall";
+import { WebhookRecipe } from "./pages/dashboard/setup/Webhook";
+import { TeamApps, TeamPeople, TeamSettings } from "./pages/dashboard/TeamMore";
 import { TeamNow } from "./pages/dashboard/TeamNow";
 import { TeamOncall } from "./pages/dashboard/TeamOncall";
 import { TeamOncallGroup } from "./pages/dashboard/TeamOncallGroup";
@@ -46,8 +50,15 @@ export function App() {
           <Route path="apps" element={<AppsTab />} />
           <Route path="devices" element={<DevicesTab />} />
           <Route path="setup" element={<Setup />} />
+          <Route path="setup/webhook" element={<WebhookRecipe />} />
+          <Route path="setup/agent" element={<AgentRecipe />} />
+          <Route path="setup/app" element={<AppRecipe />} />
+          <Route path="setup/oncall" element={<OncallRecipe />} />
           <Route path="teams" element={<Navigate replace to="/dashboard" />} />
-          <Route path="teams/new" element={<NewTeam />} />
+          <Route
+            path="teams/new"
+            element={<Navigate replace to="/dashboard/setup/oncall?new=1" />}
+          />
           <Route path="teams/:teamId" element={<TeamLayout />}>
             <Route index element={<TeamNow />} />
             <Route path="pages" element={<TeamPages />} />

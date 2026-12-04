@@ -49,7 +49,7 @@ interface NavItem {
 }
 
 /** Screens that belong to neither workspace; the shell keeps showing the one used last. */
-const NEUTRAL_PATHS = ["/dashboard/setup", "/dashboard/teams/new"];
+const NEUTRAL_PATHS = ["/dashboard/setup"];
 const SETUP_PATH = "/dashboard/setup";
 
 function personalNav(): NavItem[] {
@@ -398,7 +398,7 @@ function WorkspaceSwitcher({
               <Link
                 className={`${menuRow} text-ink-muted`}
                 onClick={close}
-                to="/dashboard/teams/new"
+                to="/dashboard/setup/oncall?new=1"
               >
                 <span className="grid size-7 shrink-0 place-items-center rounded-lg border border-dashed border-line-strong">
                   <PlusIcon />

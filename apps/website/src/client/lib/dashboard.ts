@@ -9,7 +9,7 @@ import type {
   ServiceDto,
   TeamDto,
 } from "@hark/contracts";
-import { createContext, useContext } from "react";
+import { createContext, useContext, useEffect, useRef } from "react";
 import type { OncallMeResponse } from "./api";
 
 /** Open pages in one team: every open one, and how many nobody has acknowledged. */
@@ -47,6 +47,11 @@ export interface DashboardData {
   refreshActivity: () => Promise<void>;
   refreshOncall: () => Promise<void>;
   refreshTeams: () => Promise<void>;
+  /** Devices only: cheap enough to poll while a setup step waits for the iPhone. */
+  refreshDevices: () => Promise<void>;
+  refreshApps: () => Promise<void>;
+  /** Agent tokens and MCP clients: polled while a setup step waits for an agent to connect. */
+  refreshAgents: () => Promise<void>;
   setApps: React.Dispatch<React.SetStateAction<AppDto[] | null>>;
   setTeams: React.Dispatch<React.SetStateAction<TeamDto[] | "unsupported" | null>>;
   setApiTokens: React.Dispatch<React.SetStateAction<ApiTokenDto[] | null>>;
@@ -123,4 +128,21 @@ export function writeWorkspace(value: string): void {
   } catch {
     // Private windows can refuse storage; the dashboard then opens the first team.
   }
+}
+
+/**
+ * Calls `callback` every `intervalMs` while `active`, skipping hidden tabs.
+ * Setup steps use it to watch for the real thing (a device, a request, a
+ * join) more often than the dashboard's own 10 second refresh.
+ */
+export function usePoll(callback: () => unknown, active: boolean, intervalMs = 3000): void {
+  const latest = useRef(callback);
+  latest.current = callback;
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") void latest.current();
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [active, intervalMs]);
 }

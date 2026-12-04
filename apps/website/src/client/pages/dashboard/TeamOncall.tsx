@@ -22,7 +22,7 @@ import {
   GroupModal,
   PagingSettings,
   rotationSummary,
-  useSendTestPage,
+  usePageOnCall,
 } from "../../components/team/Oncall";
 import { primaryButtonSmall, rowButton, secondaryButton } from "../../components/ui";
 import { useTeam } from "../../lib/teams";
@@ -175,7 +175,10 @@ export function TeamOncall() {
 
 function GroupCard({ group, now }: { group: OncallGroupDto; now: number }) {
   const team = useTeam();
-  const test = useSendTestPage();
+  const test = usePageOnCall({
+    viewerName: team.viewer.name,
+    onSent: () => Promise.all([team.refreshPages(), team.refreshGroups()]),
+  });
   const current = group.current;
   const next = group.upcoming.find((shift) => shift.startsAt !== current?.startsAt);
   const to = `${team.base}/oncall/${group.id}`;
@@ -225,7 +228,7 @@ function GroupCard({ group, now }: { group: OncallGroupDto; now: number }) {
           onClick={() => void test.send(group)}
           type="button"
         >
-          {test.busy ? "Sending…" : "Send a test page"}
+          {test.busy ? "Sending…" : "Page whoever is on call"}
         </button>
       </div>
       {test.status ? (

@@ -1,5 +1,5 @@
 import type { AppDto } from "@hark/contracts";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import {
   AppIcon,
@@ -183,107 +183,6 @@ export function TeamSettings() {
         }}
         team={team.team}
       />
-    </div>
-  );
-}
-
-const SETUP_STEPS = [
-  "Create a team",
-  "Invite the people who share on-call with you",
-  "Set the rotation: who takes turns, and who is paged if they don't answer",
-  "Connect a source: a monitoring tool, a script or an agent",
-  "Send a test page and acknowledge it on your iPhone",
-];
-
-/** `/dashboard/teams/new`: step one of setting up on-call. */
-export function NewTeam() {
-  const { setTeams, teams } = useDashboard();
-  const navigate = useNavigate();
-  const [name, setName] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const nameRef = useRef<HTMLInputElement>(null);
-
-  // The name is the only thing to do on this screen, so start there.
-  useEffect(() => {
-    nameRef.current?.focus();
-  }, []);
-
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      const { team } = await api.createTeam({ name: name.trim() });
-      setTeams((current) =>
-        [...(Array.isArray(current) ? current : []), team].sort((a, b) =>
-          a.name.localeCompare(b.name),
-        ),
-      );
-      navigate(`/dashboard/teams/${encodeURIComponent(team.id)}`);
-    } catch (err) {
-      setError(errorMessage(err, "Could not create the team"));
-      setBusy(false);
-    }
-  };
-
-  if (teams === "unsupported") {
-    return <EmptyState title="Teams aren't available on this server." />;
-  }
-
-  return (
-    <div className="max-w-[40rem]">
-      <PageHeader
-        description="A team shares an on-call rotation: one person is on call, pages ring them until they acknowledge, and the next person is paged if they don't."
-        title="New team"
-      />
-      <form className="hark-glass rounded-3xl p-5 sm:p-6" onSubmit={submit}>
-        <Field
-          hint="Your company, or the group that shares on-call. You can rename it later."
-          label="Team name"
-        >
-          <input
-            className={INPUT}
-            maxLength={TEAM_NAME_MAX_CHARS}
-            onChange={(event) => setName(event.target.value)}
-            placeholder="Platform"
-            ref={nameRef}
-            required
-            value={name}
-          />
-        </Field>
-        <ErrorText>{error}</ErrorText>
-        <div className="mt-5">
-          <button
-            className={primaryButtonSmall}
-            disabled={busy || name.trim().length === 0}
-            type="submit"
-          >
-            {busy ? "Creating…" : "Create team"}
-          </button>
-        </div>
-      </form>
-
-      <section aria-labelledby="new-team-steps" className="mt-8">
-        <h2 className="text-[15px] font-medium text-white" id="new-team-steps">
-          From here to your first page
-        </h2>
-        <ol className="mt-3 space-y-2">
-          {SETUP_STEPS.map((step, index) => (
-            <li className="flex items-start gap-3 text-[15px] text-ink-muted" key={step}>
-              <span
-                aria-hidden="true"
-                className={`grid size-6 shrink-0 place-items-center rounded-full text-[12px] font-medium tabular-nums ${
-                  index === 0 ? "bg-white text-green" : "ring-1 ring-line-strong ring-inset"
-                }`}
-              >
-                {index + 1}
-              </span>
-              <span className={index === 0 ? "text-white" : ""}>{step}</span>
-            </li>
-          ))}
-        </ol>
-      </section>
     </div>
   );
 }

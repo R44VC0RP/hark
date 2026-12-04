@@ -87,3 +87,22 @@ export function useTeam(): TeamData {
   if (!value) throw new Error("useTeam must be used inside a team screen");
   return value;
 }
+
+/** Mail hosts that say nothing about where someone works. */
+const PERSONAL_MAIL =
+  /^(gmail|googlemail|icloud|me|mac|outlook|hotmail|live|msn|yahoo|ymail|proton|protonmail|pm|hey|fastmail|aol|gmx|duck|example)\./i;
+
+/**
+ * A first guess at a team's name, so the field is never empty: the company
+ * in a work email's domain ("northwind.dev" gives "Northwind"), otherwise
+ * "Casey's team".
+ */
+export function suggestTeamName(user: { name?: string | null; email: string }): string {
+  const domain = user.email.split("@")[1] ?? "";
+  const label = domain.split(".")[0] ?? "";
+  if (label && !PERSONAL_MAIL.test(domain)) {
+    return `${label.charAt(0).toUpperCase()}${label.slice(1)}`.slice(0, TEAM_NAME_MAX_CHARS);
+  }
+  const first = (user.name ?? "").trim().split(/\s+/)[0];
+  return first ? `${first}'s team` : "My team";
+}

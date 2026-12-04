@@ -1,0 +1,182 @@
+import { useEffect, useState } from "react";
+import { authClient } from "../../lib/auth";
+import { useDashboard, usePoll } from "../../lib/dashboard";
+import { APP_STORE_URL } from "../SiteChrome";
+import { primaryButtonSmall } from "../ui";
+import { CheckIcon, DevicesIcon } from "./icons";
+import { QrCode } from "./QrCode";
+
+/**
+ * Getting Hark onto an iPhone, wherever the dashboard needs it. At a desk the
+ * App Store link is a QR code to scan with the phone (with the plain link
+ * beside it); on an iPhone or iPad it is a button. Either way it names the
+ * account to sign in with, because a different one lands in another account.
+ */
+
+/** True on an iPhone or iPad, where the App Store link opens the store directly. */
+export function isAppleMobile(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return (
+    /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    // iPadOS reports itself as a Mac; a Mac has no touch points.
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
+}
+
+const PROVIDER_NAMES: Record<string, string> = { apple: "Apple", google: "Google" };
+
+/** "Apple" or "Google" when the signed-in account uses exactly one of them, else `null`. */
+export function useSignInProvider(enabled = true): string | null {
+  const [provider, setProvider] = useState<string | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    authClient
+      .listAccounts()
+      .then((result) => {
+        if (cancelled) return;
+        const names = new Set(
+          (result.data ?? [])
+            .map((account) => PROVIDER_NAMES[account.providerId])
+            .filter((name): name is string => Boolean(name)),
+        );
+        setProvider(names.size === 1 ? ([...names][0] ?? null) : null);
+      })
+      .catch(() => {
+        // Without the answer the copy says "the same Apple or Google account".
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled]);
+  return provider;
+}
+
+/** "Sign in there with Google, as jordan@example.com." */
+export function sameAccountSentence(email: string | null, provider: string | null): string {
+  const how = provider ? `with ${provider}` : "with the same Apple or Google account";
+  return email
+    ? `Sign in there ${how}, as ${email}. A different account won't have your teams or webhooks.`
+    : `Sign in there ${how} you use on this site.`;
+}
+
+/** The App Store link as a QR code (desk) or a button (iPhone), with the account to sign in with. */
+export function GetTheApp({ email }: { email: string | null }) {
+  const provider = useSignInProvider(email !== null);
+  const onPhone = isAppleMobile();
+  if (onPhone) {
+    return (
+      <div>
+        <a className={primaryButtonSmall} href={APP_STORE_URL} rel="noopener noreferrer">
+          Get Hark on the App Store
+        </a>
+        <p className="mt-2.5 text-sm text-pretty text-ink-muted">
+          {sameAccountSentence(email, provider)}
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-4">
+      <QrCode label="QR code for Hark on the App Store" size={124} value={APP_STORE_URL} />
+      <div className="min-w-0 flex-1 basis-56 text-sm text-ink-muted">
+        <p className="text-[15px] text-white">Point your iPhone's camera at the code.</p>
+        <p className="mt-1.5 text-pretty">
+          Or open{" "}
+          <a
+            className="hark-link break-all"
+            href={APP_STORE_URL}
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            {APP_STORE_URL.replace("https://", "")}
+          </a>{" "}
+          on the phone.
+        </p>
+        <p className="mt-1.5 text-pretty">{sameAccountSentence(email, provider)}</p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The iPhone every setup ends on. While none is signed in it shows how to get
+ * the app and watches for the phone; once one is, it says which.
+ */
+export function PhoneStrip({
+  quietWhenReady = false,
+  title = "Get Hark on your iPhone",
+  reason = "Hark delivers to your iPhone, so every setup ends there.",
+}: {
+  /** Render nothing once an iPhone is signed in. */
+  quietWhenReady?: boolean;
+  title?: string;
+  /** Why the phone matters on this screen. */
+  reason?: string;
+}) {
+  const { devices, user, refreshDevices } = useDashboard();
+  const phone = devices?.find((device) => device.active) ?? null;
+  const waiting = devices !== null && !phone;
+  usePoll(refreshDevices, waiting, 3000);
+
+  if (devices === null) return null;
+  if (phone) {
+    if (quietWhenReady) return null;
+    return (
+      <div className="flex items-center gap-3 rounded-3xl bg-white/[0.04] px-5 py-3.5 ring-1 ring-line ring-inset">
+        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-mint text-green">
+          <CheckIcon />
+        </span>
+        <p className="min-w-0 text-[15px] text-ink">
+          <span className="font-medium text-white">{phone.deviceName ?? "Your iPhone"}</span> is
+          signed in. Everything you set up is delivered to it.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <section
+      aria-labelledby="phone-strip-title"
+      className="rounded-3xl bg-warn/[0.07] p-4 ring-1 ring-warn/35 ring-inset sm:p-5"
+    >
+      <div className="flex items-center gap-3">
+        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-white/12 text-white">
+          <DevicesIcon />
+        </span>
+        <div className="min-w-0">
+          <h2 className="text-[17px] leading-6 font-medium text-white" id="phone-strip-title">
+            {title}
+          </h2>
+          <p className="text-sm text-ink-muted">
+            {devices.length > 0
+              ? "Your iPhone is signed out. Open Hark and sign in again."
+              : reason}
+          </p>
+        </div>
+      </div>
+      <div className="mt-4">
+        <GetTheApp email={user.email} />
+      </div>
+      <Listening className="mt-4">Waiting for your iPhone to sign in…</Listening>
+    </section>
+  );
+}
+
+/** A status line with a soft pulse: Hark is watching for the real thing to happen. */
+export function Listening({
+  children,
+  className = "",
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <p className={`flex items-center gap-2.5 text-sm text-ink-muted ${className}`} role="status">
+      <span aria-hidden="true" className="relative flex size-2 shrink-0">
+        <span className="absolute inset-0 animate-ping rounded-full bg-mint opacity-60 motion-reduce:animate-none" />
+        <span className="relative size-2 rounded-full bg-mint" />
+      </span>
+      {children}
+    </p>
+  );
+}

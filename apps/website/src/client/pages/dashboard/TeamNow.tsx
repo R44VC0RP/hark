@@ -1,5 +1,10 @@
-import type { OncallGroupDto, OncallPageDto, OncallPersonDto } from "@hark/contracts";
-import { useEffect, useState } from "react";
+import type {
+  OncallGroupDto,
+  OncallPageDto,
+  OncallPersonDto,
+  TeamInviteDto,
+} from "@hark/contracts";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
 import {
   Badge,
@@ -17,6 +22,7 @@ import {
   useNow,
 } from "../../components/DashboardKit";
 import { LadderSummary } from "../../components/dashboard/EscalationLadder";
+import { PhoneStrip } from "../../components/dashboard/GetTheApp";
 import { CheckIcon } from "../../components/dashboard/icons";
 import {
   fullTime,
@@ -25,11 +31,11 @@ import {
   pageOwner,
   pageTiming,
 } from "../../components/dashboard/pages";
-import { useSendTestPage } from "../../components/team/Oncall";
-import { primaryButtonSmall, secondaryButton, textLink } from "../../components/ui";
+import { textLink } from "../../components/ui";
 import { api } from "../../lib/api";
 import { useDashboard } from "../../lib/dashboard";
-import { type TeamData, useTeam } from "../../lib/teams";
+import { useTeam } from "../../lib/teams";
+import { OncallSetup, type OncallSetupData, oncallSetupState, openInvites } from "./setup/Oncall";
 
 /**
  * `/dashboard/teams/:teamId`: the team's home. Answers, top to bottom: is
@@ -40,16 +46,23 @@ export function TeamNow() {
   const team = useTeam();
   const now = useNow();
   const { groups, openPages, recentPages } = team;
-  const setup = useTeamSetup(team);
   const resolved = (recentPages ?? []).filter((page) => page.status === "resolved").slice(0, 3);
 
   return (
     <div>
       <PageHeader title="Now" />
 
+      <div className="mb-5 empty:hidden">
+        <PhoneStrip
+          quietWhenReady
+          reason="No iPhone is signed in to your account, so a page has nowhere to ring."
+          title="You can't be paged yet"
+        />
+      </div>
+
       <Summary now={now} />
 
-      {setup && !setup.complete ? <SetupSteps setup={setup} /> : null}
+      <NowSetup />
 
       <section aria-labelledby="open-pages-title" className="mt-9">
         <SectionTitle
@@ -277,14 +290,7 @@ function Readiness() {
   const settings = oncall?.settings;
   if (!settings) return null;
   if (settings.devices.length === 0) {
-    return (
-      <p className="mt-2 text-[13px] text-warn">
-        No iPhone signed in, so pages can't reach you.{" "}
-        <Link className="underline underline-offset-2" to="/dashboard/setup">
-          Get the app
-        </Link>
-      </p>
-    );
+    return <p className="mt-2 text-[13px] text-warn">No iPhone signed in: you can't be paged.</p>;
   }
   return (
     <p className="mt-2 text-[13px] text-ink-faint">
@@ -408,201 +414,73 @@ function ResolvedRow({ page, to, now }: { page: OncallPageDto; to: string; now: 
 }
 
 // ---------------------------------------------------------------------------
-// Setup: the five steps from a new team to its first page
+// Setup: the recipe's four steps, on the team's own home until they are done
 // ---------------------------------------------------------------------------
 
-interface TeamSetup {
-  invited: boolean;
-  /** Invites sent but not accepted yet (managers only; `null` when unknown). */
-  pendingInvites: number | null;
-  rotation: boolean;
-  source: boolean;
-  tested: boolean;
-  complete: boolean;
-}
-
-/**
- * Works the steps out from what the team already has. "A source is connected"
- * is read from the pages themselves (one that didn't come from a team member),
- * until the API lists a team's sources.
- */
-function useTeamSetup(team: TeamData): TeamSetup | null {
-  const { groups, recentPages, members, manage } = team;
-  const [pendingInvites, setPendingInvites] = useState<number | null>(null);
-  const alone = team.team.memberCount <= 1;
+function NowSetup() {
+  const team = useTeam();
   const teamId = team.team.id;
+  const [invites, setInvites] = useState<TeamInviteDto[] | null>(null);
+  const { manage } = team;
+
+  const reloadInvites = useCallback(async () => {
+    if (!manage) {
+      setInvites([]);
+      return;
+    }
+    try {
+      setInvites(openInvites((await api.listTeamInvites(teamId)).invites));
+    } catch {
+      setInvites((current) => current ?? []);
+    }
+  }, [manage, teamId]);
 
   useEffect(() => {
-    if (!manage || !alone) return;
-    let cancelled = false;
-    api
-      .listTeamInvites(teamId)
-      .then(({ invites }) => {
-        if (cancelled) return;
-        const open = invites.filter(
-          (invite) =>
-            !invite.acceptedAt && !invite.revokedAt && new Date(invite.expiresAt) > new Date(),
-        );
-        setPendingInvites(open.length);
-      })
-      .catch(() => {
-        if (!cancelled) setPendingInvites(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [manage, alone, teamId]);
+    void reloadInvites();
+  }, [reloadInvites]);
 
-  if (groups === null || recentPages === null) return null;
-  const names = new Set(members.map((member) => member.name));
-  const invited = !alone;
-  const rotation = groups.length > 0;
-  const source = recentPages.some((page) => !names.has(page.source));
-  const tested = recentPages.length > 0;
-  return {
-    invited,
-    pendingInvites,
-    rotation,
-    source,
-    tested,
-    complete: invited && rotation && source && tested,
+  const data: OncallSetupData = {
+    members: team.members,
+    groups: team.groups,
+    pages: team.recentPages,
+    invites,
+    reloadMembers: team.refreshTeam,
+    reloadGroups: team.refreshGroups,
+    reloadPages: team.refreshPages,
+    reloadInvites,
   };
-}
-
-function SetupSteps({ setup }: { setup: TeamSetup }) {
-  const team = useTeam();
-  const test = useSendTestPage();
-  const firstGroup = team.groups?.[0] ?? null;
-  const waitingOnInvite = !setup.invited && (setup.pendingInvites ?? 0) > 0;
-  const steps = [
-    {
-      key: "team",
-      title: "Create a team",
-      done: true,
-      summary: `${team.team.name} exists.`,
-      action: null,
-    },
-    {
-      key: "invite",
-      title: "Invite people",
-      done: setup.invited,
-      summary: waitingOnInvite
-        ? `${setup.pendingInvites} ${setup.pendingInvites === 1 ? "invite is" : "invites are"} out. This ticks itself off when someone joins.`
-        : "Send a join link to the people who share on-call with you.",
-      action: team.manage ? (
-        <Link
-          className={waitingOnInvite ? secondaryButton : primaryButtonSmall}
-          to={`${team.base}/people?invite=1`}
-        >
-          {waitingOnInvite ? "Invite someone else" : "Invite people"}
-        </Link>
-      ) : null,
-    },
-    {
-      key: "rotation",
-      title: "Set the rotation",
-      done: setup.rotation,
-      summary: "Choose who takes turns being on call and who is paged if they don't answer.",
-      action: team.manage ? (
-        <Link className={primaryButtonSmall} to={`${team.base}/oncall?new=1`}>
-          Set the rotation
-        </Link>
-      ) : null,
-    },
-    {
-      key: "source",
-      title: "Connect a source",
-      done: setup.source,
-      summary: "Point a monitoring tool, a script or an agent at the group so real alerts page it.",
-      action: (
-        <Link className={primaryButtonSmall} to={`${team.base}/sources`}>
-          Connect a source
-        </Link>
-      ),
-    },
-    {
-      key: "test",
-      title: "Send a test page",
-      done: setup.tested,
-      summary: firstGroup
-        ? `Page whoever is on call in ${firstGroup.name} and acknowledge it from the iPhone.`
-        : "Once there's a rotation, page whoever is on call to prove it rings.",
-      action: firstGroup ? (
-        <button
-          className={primaryButtonSmall}
-          disabled={test.busy}
-          onClick={() => void test.send(firstGroup)}
-          type="button"
-        >
-          {test.busy ? "Sending…" : "Send a test page"}
-        </button>
-      ) : null,
-    },
-  ];
-  const done = steps.filter((step) => step.done).length;
-  // Without a rotation nothing later can be done, so that step leads even before anyone joins.
-  const currentKey = steps.find((step) => !step.done)?.key;
+  const state = oncallSetupState(team.team, data);
+  if (state.loading || state.complete) return null;
+  const done = [true, state.invited || state.solo, state.rotation, Boolean(state.proven)].filter(
+    Boolean,
+  ).length;
 
   return (
-    <section aria-labelledby="team-setup-title" className="hark-glass mt-5 rounded-3xl p-4 sm:p-6">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 className="text-[20px] leading-7 font-medium text-white" id="team-setup-title">
+    <section aria-labelledby="team-setup-title" className="mt-7">
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 className="text-[17px] leading-6 font-medium text-white" id="team-setup-title">
           Finish setting up on-call
         </h2>
         <p className="text-sm text-ink-muted tabular-nums">
-          {done} of {steps.length} done
+          {done} of 4 done ·{" "}
+          <Link
+            className="underline underline-offset-4 hover:text-white"
+            to={`/dashboard/setup/oncall?team=${encodeURIComponent(teamId)}`}
+          >
+            or ask your agent
+          </Link>
         </p>
       </div>
-      {team.manage ? null : (
-        <p className="mt-1 text-sm text-ink-muted">A team owner or admin does the steps below.</p>
-      )}
-      <ol className="mt-4 space-y-1">
-        {steps.map((step, index) => {
-          const current = step.key === currentKey;
-          return (
-            <li
-              className={`flex gap-3 rounded-2xl px-3 py-3 ${current ? "bg-white/[0.06]" : ""}`}
-              key={step.key}
-            >
-              <span
-                aria-hidden="true"
-                className={`grid size-7 shrink-0 place-items-center rounded-full text-[13px] font-medium tabular-nums ${
-                  step.done
-                    ? "bg-mint text-green"
-                    : current
-                      ? "bg-white text-green"
-                      : "text-ink-muted ring-1 ring-line-strong ring-inset"
-                }`}
-              >
-                {step.done ? <CheckIcon /> : index + 1}
-              </span>
-              <div className="min-w-0 flex-1 sm:flex sm:items-center sm:justify-between sm:gap-4">
-                <div className="min-w-0">
-                  <h3
-                    className={`leading-7 font-medium ${step.done ? "text-ink-muted" : "text-white"}`}
-                  >
-                    {step.title}
-                    <span className="sr-only">{step.done ? " (done)" : ""}</span>
-                  </h3>
-                  {step.done ? null : (
-                    <p className="text-sm text-pretty text-ink-muted">{step.summary}</p>
-                  )}
-                </div>
-                {!step.done && current && step.action ? (
-                  <div className="mt-3 shrink-0 sm:mt-0">{step.action}</div>
-                ) : null}
-              </div>
-            </li>
-          );
-        })}
-      </ol>
-      {test.status ? (
-        <p className="mt-3 rounded-2xl bg-white/12 px-4 py-2.5 text-sm text-white" role="status">
-          {test.status}
-        </p>
-      ) : null}
-      <ErrorText>{test.error}</ErrorText>
-      {test.dialog}
+      <OncallSetup
+        data={data}
+        embedded
+        onChanged={() => {
+          void team.refreshTeam();
+          void team.refreshGroups();
+          void team.refreshPages();
+        }}
+        team={team.team}
+      />
     </section>
   );
 }

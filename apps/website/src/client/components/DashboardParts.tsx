@@ -23,42 +23,6 @@ export function CopyLine({ value, label }: { value: string; label: string }) {
   );
 }
 
-/** Circular progress for the setup checklist. */
-export function ProgressRing({ done, total }: { done: number; total: number }) {
-  const radius = 24;
-  const circumference = 2 * Math.PI * radius;
-  const progress = total === 0 ? 0 : done / total;
-  return (
-    <span className="relative grid size-16 shrink-0 place-items-center">
-      <svg aria-hidden="true" className="absolute inset-0 -rotate-90" viewBox="0 0 64 64">
-        <circle
-          cx="32"
-          cy="32"
-          fill="none"
-          r={radius}
-          stroke="rgb(255 255 255 / 0.14)"
-          strokeWidth="5"
-        />
-        <circle
-          className="transition-[stroke-dashoffset] duration-700 ease-out motion-reduce:transition-none"
-          cx="32"
-          cy="32"
-          fill="none"
-          r={radius}
-          stroke="var(--color-mint)"
-          strokeDasharray={circumference}
-          strokeDashoffset={circumference * (1 - progress)}
-          strokeLinecap="round"
-          strokeWidth="5"
-        />
-      </svg>
-      <span className="text-[15px] font-medium text-white tabular-nums">
-        {done}/{total}
-      </span>
-    </span>
-  );
-}
-
 function StatusDot({ status }: { status: string }) {
   const color =
     status === "accepted" || status === "delivered"

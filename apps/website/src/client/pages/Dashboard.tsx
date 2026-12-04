@@ -166,6 +166,35 @@ export function DashboardLayout() {
     }
   }, []);
 
+  const refreshDevices = useCallback(async () => {
+    try {
+      setDevices((await api.listDevices()).devices);
+    } catch {
+      // Keep the last list; the next full refresh reports a real failure.
+    }
+  }, []);
+
+  const refreshApps = useCallback(async () => {
+    try {
+      setApps((await api.listApps()).apps);
+    } catch {
+      // Keep the last list.
+    }
+  }, []);
+
+  const refreshAgents = useCallback(async () => {
+    try {
+      const [tokenState, clientState] = await Promise.all([
+        api.listApiTokens(),
+        oauthApi.listClients(),
+      ]);
+      setApiTokens(tokenState.tokens);
+      setMcpClients(clientState.clients);
+    } catch {
+      // Keep the last lists.
+    }
+  }, []);
+
   const refreshOncall = useCallback(async () => {
     try {
       setOncall(await api.getMyOncall());
@@ -251,6 +280,9 @@ export function DashboardLayout() {
             refreshActivity,
             refreshOncall,
             refreshTeams,
+            refreshDevices,
+            refreshApps,
+            refreshAgents,
             setApps,
             setTeams,
             setApiTokens,
@@ -281,6 +313,9 @@ export function DashboardLayout() {
       refreshActivity,
       refreshOncall,
       refreshTeams,
+      refreshDevices,
+      refreshApps,
+      refreshAgents,
     ],
   );
 
@@ -349,24 +384,6 @@ export function DashboardNotFound() {
       </Link>
     </div>
   );
-}
-
-/** Setup checklist progress, or `null` while the data it needs is loading. */
-export function setupProgress(data: DashboardData) {
-  const { devices, services, apiTokens, mcpClients, events } = data;
-  if (devices === null || services === null || apiTokens === null || events === null) return null;
-  const hasDevice = devices.length > 0;
-  const steps = {
-    app: hasDevice,
-    signIn: hasDevice,
-    agent:
-      services.length > 0 ||
-      apiTokens.some((token) => token.revokedAt === null) ||
-      (mcpClients?.length ?? 0) > 0,
-    test: events.length > 0,
-  };
-  const done = Object.values(steps).filter(Boolean).length;
-  return { steps, done, total: 4 };
 }
 
 // ---------------------------------------------------------------------------

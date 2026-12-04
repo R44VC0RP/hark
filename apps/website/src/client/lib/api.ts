@@ -9,6 +9,7 @@ import type {
   DeviceAuthorizationRequestDto,
   DeviceDto,
   EventDto,
+  InboxActivityPageDto,
   LiveActivityDto,
   OncallGroupCreateInput,
   OncallGroupDto,
@@ -140,6 +141,9 @@ export const api = {
   getPricingPlans: () => request<PricingPlansDto>("/api/billing/plans"),
   listEvents: (limit = 50) => request<{ events: EventDto[] }>(`/api/events?limit=${limit}`),
   listLiveActivities: () => request<{ activities: LiveActivityDto[] }>("/api/activities"),
+  /** Everything delivered to the viewer, newest first; `notification:` ids came from an agent. */
+  listActivityFeed: (filter: "all" | "notification" | "live_activity" | "response" = "all") =>
+    request<InboxActivityPageDto>(`/api/activity-feed?filter=${filter}`),
   listApps: () => request<{ apps: AppDto[] }>("/api/apps"),
   updateAppSharing: (id: string, input: AppSharingInput) =>
     request<{ app: AppDto }>(`/api/apps/${id}`, {

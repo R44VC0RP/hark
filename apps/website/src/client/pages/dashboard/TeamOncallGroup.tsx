@@ -30,7 +30,7 @@ import {
   Overrides,
   rotationSummary,
   UpcomingShifts,
-  useSendTestPage,
+  usePageOnCall,
 } from "../../components/team/Oncall";
 import {
   primaryButtonSmall,
@@ -54,7 +54,10 @@ export function TeamOncallGroup() {
   const navigate = useNavigate();
   const now = useNow();
   const narrow = useNarrowScreen();
-  const test = useSendTestPage();
+  const test = usePageOnCall({
+    viewerName: team.viewer.name,
+    onSent: () => Promise.all([team.refreshPages(), team.refreshGroups()]),
+  });
   const { confirm, dialog } = useConfirm();
   const [editing, setEditing] = useState(false);
   const [weeks, setWeeks] = useState(0);
@@ -120,7 +123,7 @@ export function TeamOncallGroup() {
               onClick={() => void test.send(group)}
               type="button"
             >
-              {test.busy ? "Sending…" : "Send a test page"}
+              {test.busy ? "Sending…" : "Page whoever is on call"}
             </button>
             {team.manage ? (
               <button className={primaryButtonSmall} onClick={() => setEditing(true)} type="button">
