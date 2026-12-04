@@ -25,7 +25,7 @@ import { TeamOncall } from "./pages/dashboard/TeamOncall";
 import { TeamOncallGroup } from "./pages/dashboard/TeamOncallGroup";
 import { TeamPageDetail } from "./pages/dashboard/TeamPageDetail";
 import { TeamPages } from "./pages/dashboard/TeamPages";
-import { TeamSources } from "./pages/dashboard/TeamSources";
+import { TeamSourceDetail, TeamSources } from "./pages/dashboard/TeamSources";
 import { Join } from "./pages/Join";
 import { Landing } from "./pages/Landing";
 import { Launched } from "./pages/Launched";
@@ -65,6 +65,7 @@ export function App() {
             <Route path="oncall" element={<TeamOncall />} />
             <Route path="oncall/:groupId" element={<TeamOncallGroup />} />
             <Route path="sources" element={<TeamSources />} />
+            <Route path="sources/:serviceId" element={<TeamSourceDetail />} />
             <Route path="people" element={<TeamPeople />} />
             <Route path="apps" element={<TeamApps />} />
             <Route path="settings" element={<TeamSettings />} />

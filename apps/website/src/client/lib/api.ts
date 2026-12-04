@@ -3,7 +3,9 @@ import type {
   ApiTokenCreatedResponse,
   ApiTokenCreateInput,
   ApiTokenDto,
+  AppCreateResponse,
   AppDto,
+  AppPreviewDto,
   AppShareInput,
   AppSharingInput,
   DeviceAuthorizationRequestDto,
@@ -24,6 +26,7 @@ import type {
   ServiceCreatedResponse,
   ServiceCreateInput,
   ServiceDto,
+  ServiceReceivedDto,
   ServiceUpdateInput,
   TeamCreateInput,
   TeamDto,
@@ -135,6 +138,14 @@ export const api = {
       body: JSON.stringify(input),
     }),
   deleteService: (id: string) => request<{ ok: true }>(`/api/services/${id}`, { method: "DELETE" }),
+  /** The newest requests a service received, and what Hark did with each. Owner and team admins only. */
+  listServiceReceived: (serviceId: string, limit = 20) =>
+    request<{ received: ServiceReceivedDto[] }>(
+      `/api/services/${id(serviceId)}/received?limit=${limit}`,
+    ),
+  /** A team's sources: the services that page one of its on-call groups. */
+  listTeamServices: (teamId: string) =>
+    request<{ services: ServiceDto[] }>(`/api/teams/${id(teamId)}/services`),
   listDevices: () => request<{ devices: DeviceDto[] }>("/api/devices"),
   removeDevice: (id: string) => request<{ ok: true }>(`/api/devices/${id}`, { method: "DELETE" }),
   listEvents: (limit = 50) => request<{ events: EventDto[] }>(`/api/events?limit=${limit}`),
@@ -143,6 +154,11 @@ export const api = {
   listActivityFeed: (filter: "all" | "notification" | "live_activity" | "response" = "all") =>
     request<InboxActivityPageDto>(`/api/activity-feed?filter=${filter}`),
   listApps: () => request<{ apps: AppDto[] }>("/api/apps"),
+  /** The name and icon a site gives itself, to prefill a new app. */
+  previewApp: (url: string) => send<AppPreviewDto>("/api/apps/preview", "POST", { url }),
+  /** Adds an app to the caller's own apps. Servers without the route answer a bare 404. */
+  createApp: (input: { name: string; url: string; iconUrl?: string }) =>
+    send<AppCreateResponse>("/api/apps", "POST", input),
   updateAppSharing: (id: string, input: AppSharingInput) =>
     request<{ app: AppDto }>(`/api/apps/${id}`, {
       method: "PATCH",
@@ -197,6 +213,9 @@ export const api = {
     send<{ group: OncallGroupDto }>(`/api/oncall/${id(groupId)}`, "PATCH", input),
   deleteOncallGroup: (groupId: string) => send<unknown>(`/api/oncall/${id(groupId)}`, "DELETE"),
   getMyOncall: () => request<OncallMeResponse>("/api/oncall/me"),
+  /** Rings only the caller's own devices, to prove Hark reaches them. It never pages anyone else. */
+  ringMe: (groupId: string) =>
+    send<OncallPageCreateResponse>("/api/oncall/test-page", "POST", { groupId }),
   /** The signed-in person's paging preferences; they apply in every group. */
   getOncallSettings: () => request<{ settings: OncallSettingsDto }>("/api/oncall/settings"),
   updateOncallSettings: (input: OncallSettingsUpdateInput) =>

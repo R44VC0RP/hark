@@ -30,6 +30,7 @@ const DYNAMIC_ROUTES: Array<[RegExp, string]> = [
   [/^\/join(\/|$)/, "/join/:code"],
   [/^\/dashboard\/teams\/[^/]+\/pages\/[^/]+$/, "/dashboard/teams/:teamId/pages/:pageId"],
   [/^\/dashboard\/teams\/[^/]+\/oncall\/[^/]+$/, "/dashboard/teams/:teamId/oncall/:groupId"],
+  [/^\/dashboard\/teams\/[^/]+\/sources\/[^/]+$/, "/dashboard/teams/:teamId/sources/:serviceId"],
   ...TEAM_SCREENS.map((screen): [RegExp, string] => [
     new RegExp(`^/dashboard/teams/[^/]+/${screen}$`),
     `/dashboard/teams/:teamId/${screen}`,

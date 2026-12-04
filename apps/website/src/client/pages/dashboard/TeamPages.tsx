@@ -317,7 +317,7 @@ function PageRow({
   const [error, setError] = useState<string | null>(null);
   const people: OncallPersonDto[] =
     page.status === "resolved"
-      ? page.resolvedBy
+      ? page.resolvedBy && !page.resolvedVia
         ? [page.resolvedBy]
         : []
       : page.status === "acknowledged"

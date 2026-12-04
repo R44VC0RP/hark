@@ -211,7 +211,11 @@ export function TeamPageDetail() {
             />
             {page.status === "resolved" ? (
               <p className="text-sm text-ink-muted">
-                {page.resolvedBy ? `${page.resolvedBy.name} resolved this` : "Resolved"}
+                {page.resolvedVia
+                  ? `${page.resolvedVia} reported that the problem is over, which resolved this`
+                  : page.resolvedBy
+                    ? `${page.resolvedBy.name} resolved this`
+                    : "Resolved"}
                 {page.resolvedAt
                   ? `, ${durationLabel(
                       new Date(page.resolvedAt).getTime() - new Date(page.createdAt).getTime(),
@@ -354,11 +358,11 @@ function StatusSteps({ page, now }: { page: OncallPageDto; now: number }) {
       at: page.resolvedAt,
       note:
         resolved !== null
-          ? `after ${durationLabel(resolved - created)}`
+          ? `${page.resolvedVia ? `by ${page.resolvedVia}, ` : ""}after ${durationLabel(resolved - created)}`
           : acknowledged !== null
             ? "Being worked on"
             : "Not yet",
-      person: page.resolvedBy,
+      person: page.resolvedVia ? null : page.resolvedBy,
     },
   ];
   return (
@@ -421,7 +425,8 @@ function Timeline({ page }: { page: OncallPageDto }) {
   return (
     <ol>
       {events.map((event, index) => {
-        const entry = timelineEntry(event);
+        const bySource = event.kind === "resolved" && Boolean(page.resolvedVia);
+        const entry = timelineEntry(event, page.resolvedVia);
         const last = index === events.length - 1;
         return (
           <li
@@ -451,7 +456,7 @@ function Timeline({ page }: { page: OncallPageDto }) {
             <div className={`min-w-0 ${last ? "" : "pb-4"}`}>
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px] leading-6 text-white">
                 {entry.title}
-                <PersonStack people={event.people} />
+                {bySource ? null : <PersonStack people={event.people} />}
               </p>
               {entry.detail ? <p className="text-[13px] text-ink-faint">{entry.detail}</p> : null}
             </div>

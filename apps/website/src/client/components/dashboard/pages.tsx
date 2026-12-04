@@ -50,6 +50,8 @@ const namesOf = (people: OncallPersonDto[]) => nameList(people.map((person) => p
 /** Who has the page right now, in a few words. */
 export function pageOwner(page: OncallPageDto): string {
   if (page.status === "resolved") {
+    // A source that reported the recovery closed it; `resolvedBy` is then only that source's owner.
+    if (page.resolvedVia) return `Resolved by ${page.resolvedVia}`;
     return page.resolvedBy ? `Resolved by ${page.resolvedBy.name}` : "Resolved";
   }
   if (page.status === "acknowledged") {
@@ -79,12 +81,22 @@ export function pageTiming(page: OncallPageDto, now: number): string {
 }
 
 /** One line of a page's history: what happened, and the step it belongs to. */
-export function timelineEntry(event: OncallPageEventDto): { title: string; detail: string | null } {
+export function timelineEntry(
+  event: OncallPageEventDto,
+  /** The page's `resolvedVia`: the source whose recovery report closed it, if one did. */
+  resolvedVia?: string | null,
+): { title: string; detail: string | null } {
   const who = namesOf(event.people);
   if (event.kind === "acknowledged") {
     return { title: who ? `${who} acknowledged` : "Acknowledged", detail: null };
   }
   if (event.kind === "resolved") {
+    if (resolvedVia) {
+      return {
+        title: `${resolvedVia} reported that the problem is over`,
+        detail: "That resolved the page.",
+      };
+    }
     return { title: who ? `${who} resolved it` : "Resolved", detail: null };
   }
   const step = event.level === null ? null : `Step ${event.level + 1}`;
