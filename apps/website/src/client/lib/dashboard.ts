@@ -1,7 +1,6 @@
 import type {
   ApiTokenDto,
   AppDto,
-  BillingDto,
   DeviceDto,
   EventDto,
   LiveActivityDto,
@@ -28,7 +27,6 @@ export interface DashboardData {
   /** `"unsupported"` when the server predates teams; the tab stays hidden. */
   teams: TeamDto[] | "unsupported" | null;
   teamsError: string | null;
-  billing: BillingDto | null;
   /** `null` until loaded, or when the viewer is in no team. */
   oncall: OncallMeResponse | null;
   mcpClients: OAuthClientGrantDto[] | null;
@@ -52,19 +50,6 @@ export function useDashboard(): DashboardData {
   const value = useContext(DashboardContext);
   if (!value) throw new Error("useDashboard must be used inside the dashboard layout");
   return value;
-}
-
-/** Notifications used this month, from the billing limits and what's left. */
-export function notificationUsage(billing: BillingDto | null): {
-  used: number;
-  limit: number;
-  unlimited: boolean;
-} | null {
-  if (!billing) return null;
-  const limit = billing.limits.notificationsPerMonth;
-  const remaining = billing.usage.notificationsRemaining;
-  if (remaining === null) return { used: 0, limit, unlimited: true };
-  return { used: Math.max(0, limit - remaining), limit, unlimited: false };
 }
 
 /** Open pages for the viewer, unacknowledged first. */

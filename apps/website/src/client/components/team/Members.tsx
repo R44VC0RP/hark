@@ -7,14 +7,7 @@ import type {
 } from "@hark/contracts";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api";
-import {
-  canManage,
-  needsTeamPlan,
-  ROLE_LABELS,
-  seatsLabel,
-  TEAM_SEAT_PRICE_MONTHLY,
-  withArticle,
-} from "../../lib/teams";
+import { canManage, ROLE_LABELS, withArticle } from "../../lib/teams";
 import { useConfirm } from "../ConfirmDialog";
 import { CopyField } from "../CopyField";
 import {
@@ -32,92 +25,6 @@ import {
   Select,
 } from "../DashboardKit";
 import { primaryButtonSmall, rowButton, rowDangerButton, secondaryButton } from "../ui";
-
-/** Seat usage plus the Team plan checkout / billing portal entry points. */
-export function SeatsPanel({ team, activating }: { team: TeamDto; activating: boolean }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const needsPlan = needsTeamPlan(team);
-  const manage = canManage(team.role);
-  // Only the owner can open team checkout or the billing portal.
-  const owner = team.role === "owner";
-  const paid = team.plan === "team";
-  const startingCost = team.seats.used * TEAM_SEAT_PRICE_MONTHLY;
-
-  const redirect = async (kind: "checkout" | "portal") => {
-    setBusy(true);
-    setError(null);
-    try {
-      const { url } =
-        kind === "checkout"
-          ? await api.startTeamCheckout(team.id)
-          : await api.openTeamBillingPortal(team.id);
-      window.location.assign(url);
-    } catch (err) {
-      setError(errorMessage(err, "Could not open billing"));
-      setBusy(false);
-    }
-  };
-
-  return (
-    <section aria-labelledby="seats-heading" className="hark-glass rounded-3xl p-5">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h2 id="seats-heading" className="text-[17px] font-medium text-white">
-            Seats
-          </h2>
-          <p className="mt-0.5 text-[26px] leading-tight font-medium tracking-[-0.015em] text-white tabular-nums">
-            {seatsLabel(team)}
-          </p>
-        </div>
-        {owner && (paid || needsPlan) ? (
-          <div className="flex flex-wrap gap-2">
-            {paid ? (
-              <button
-                className={secondaryButton}
-                disabled={busy}
-                onClick={() => void redirect("portal")}
-                type="button"
-              >
-                {busy ? "Opening…" : "Manage billing"}
-              </button>
-            ) : (
-              <button
-                className={primaryButtonSmall}
-                disabled={busy || activating}
-                onClick={() => void redirect("checkout")}
-                type="button"
-              >
-                {busy ? "Opening…" : "Start Team plan"}
-              </button>
-            )}
-          </div>
-        ) : null}
-      </div>
-      <p className="mt-3 text-sm leading-relaxed text-ink-muted">
-        ${TEAM_SEAT_PRICE_MONTHLY} per seat per month. Every member is a seat, the owner included.
-        {paid && manage && team.seats.billable > 0
-          ? ` ${team.seats.billable} paid ${team.seats.billable === 1 ? "seat" : "seats"} · $${
-              team.seats.billable * TEAM_SEAT_PRICE_MONTHLY
-            }/month.`
-          : ""}
-        {paid && manage && !owner ? " The team owner manages billing." : ""}
-      </p>
-      {activating ? (
-        <p className="mt-3 rounded-2xl bg-white/12 px-4 py-3 text-[15px] text-white" role="status">
-          Payment received. Starting the Team plan…
-        </p>
-      ) : needsPlan ? (
-        <p className="mt-3 rounded-2xl bg-warn/12 px-4 py-3 text-sm text-white ring-1 ring-warn/40 ring-inset">
-          {owner
-            ? `This team needs the Team plan to add people, share apps and page. It starts at $${startingCost}/month for ${seatsLabel(team)} and follows the member count.`
-            : "This team needs the Team plan to add people, share apps and page. Ask the owner to start the Team plan."}
-        </p>
-      ) : null}
-      <ErrorText>{error}</ErrorText>
-    </section>
-  );
-}
 
 export function MembersSection({
   team,
@@ -220,7 +127,7 @@ export function MembersSection({
       <SectionHeading
         id="members-heading"
         title="Members"
-        description={`${members.length} ${members.length === 1 ? "person" : "people"} · ${seatsLabel(team)}`}
+        description={`${members.length} ${members.length === 1 ? "person" : "people"}`}
         action={
           manage ? (
             <button className={rowButton} onClick={() => setInviting(true)} type="button">
@@ -421,7 +328,7 @@ function InviteModal({
         <Field
           hint={
             role === "admin"
-              ? "Uses team apps and also manages members, invites, seats and on-call."
+              ? "Uses team apps and also manages members, invites and on-call."
               : "Uses team apps and can be added to on-call rotations."
           }
           label="Role"
@@ -434,20 +341,13 @@ function InviteModal({
             <option value="admin">Admin</option>
           </Select>
         </Field>
-        {needsTeamPlan(team) ? (
-          <p className="rounded-2xl bg-warn/12 px-4 py-3 text-sm text-white ring-1 ring-warn/40 ring-inset">
-            {team.role === "owner"
-              ? `Start the Team plan before inviting anyone. Each person is one more $${TEAM_SEAT_PRICE_MONTHLY}/month seat.`
-              : "This team needs the Team plan before anyone can join. Ask the owner to start it."}
-          </p>
-        ) : null}
       </div>
       <ErrorText>{error}</ErrorText>
       <div className="mt-6 flex justify-end gap-2">
         <button className={secondaryButton} disabled={busy} onClick={onClose} type="button">
           Cancel
         </button>
-        <button className={primaryButtonSmall} disabled={busy || needsTeamPlan(team)} type="submit">
+        <button className={primaryButtonSmall} disabled={busy} type="submit">
           {busy ? "Creating…" : "Create invite"}
         </button>
       </div>

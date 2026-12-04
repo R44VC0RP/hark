@@ -13,7 +13,7 @@ import {
   SectionHeading,
   TeamMark,
 } from "../components/DashboardKit";
-import { LeaveOrDelete, MembersSection, SeatsPanel } from "../components/team/Members";
+import { LeaveOrDelete, MembersSection } from "../components/team/Members";
 import { OncallSection } from "../components/team/Oncall";
 import { PagesSection } from "../components/team/Pages";
 import { primaryButton, primaryButtonSmall, rowButton, secondaryButton } from "../components/ui";
@@ -27,7 +27,7 @@ type LoadState =
   | { kind: "error"; message: string }
   | { kind: "ready"; team: TeamDto; members: TeamMemberDto[] };
 
-/** `/dashboard/teams/:teamId`: members, seats, on-call groups and pages for one team. */
+/** `/dashboard/teams/:teamId`: members, on-call groups and pages for one team. */
 export function TeamPage() {
   const { teamId = "" } = useParams();
   const { data: session } = useSession();
@@ -35,9 +35,6 @@ export function TeamPage() {
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [renaming, setRenaming] = useState(false);
   const [pagesKey, setPagesKey] = useState(0);
-  const [activating, setActivating] = useState(
-    () => new URLSearchParams(window.location.search).get("billing") === "success",
-  );
 
   const load = useCallback(async () => {
     try {
@@ -57,30 +54,6 @@ export function TeamPage() {
   useEffect(() => {
     if (session) void load();
   }, [session, load]);
-
-  // After team checkout the seat count can lag Stripe's webhook by a moment.
-  useEffect(() => {
-    if (!session || !activating) return;
-    let cancelled = false;
-    let attempts = 0;
-    let timeout: number | undefined;
-    const poll = async () => {
-      attempts += 1;
-      const team = await load();
-      if (cancelled) return;
-      if (team?.plan === "team" || attempts >= 6) {
-        setActivating(false);
-        window.history.replaceState(null, "", window.location.pathname);
-        return;
-      }
-      timeout = window.setTimeout(() => void poll(), 2_000);
-    };
-    timeout = window.setTimeout(() => void poll(), 1_000);
-    return () => {
-      cancelled = true;
-      if (timeout !== undefined) window.clearTimeout(timeout);
-    };
-  }, [session, activating, load]);
 
   // The dashboard layout signs out visitors and shows its own loading state.
   if (!session) return null;
@@ -155,8 +128,6 @@ export function TeamPage() {
               </button>
             ) : null}
           </div>
-
-          <SeatsPanel activating={activating} team={state.team} />
 
           <MembersSection
             members={state.members}

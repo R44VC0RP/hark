@@ -6,8 +6,6 @@ import type {
   AppDto,
   AppShareInput,
   AppSharingInput,
-  BillingDto,
-  BillingRedirectResponse,
   DeviceAuthorizationRequestDto,
   DeviceDto,
   EventDto,
@@ -139,10 +137,7 @@ export const api = {
   deleteService: (id: string) => request<{ ok: true }>(`/api/services/${id}`, { method: "DELETE" }),
   listDevices: () => request<{ devices: DeviceDto[] }>("/api/devices"),
   removeDevice: (id: string) => request<{ ok: true }>(`/api/devices/${id}`, { method: "DELETE" }),
-  getBilling: () => request<BillingDto>("/api/billing"),
   getPricingPlans: () => request<PricingPlansDto>("/api/billing/plans"),
-  openBillingPortal: () =>
-    request<BillingRedirectResponse>("/api/billing/portal", { method: "POST" }),
   listEvents: (limit = 50) => request<{ events: EventDto[] }>(`/api/events?limit=${limit}`),
   listLiveActivities: () => request<{ activities: LiveActivityDto[] }>("/api/activities"),
   listApps: () => request<{ apps: AppDto[] }>("/api/apps"),
@@ -188,10 +183,6 @@ export const api = {
   acceptTeamInvite: (code: string) =>
     send<TeamJoinResponse>(`/api/team-invites/${id(code)}/accept`, "POST"),
   listTeamApps: (teamId: string) => request<{ apps: AppDto[] }>(`/api/teams/${id(teamId)}/apps`),
-  startTeamCheckout: (teamId: string) =>
-    send<BillingRedirectResponse>(`/api/teams/${id(teamId)}/billing/checkout`, "POST"),
-  openTeamBillingPortal: (teamId: string) =>
-    send<BillingRedirectResponse>(`/api/teams/${id(teamId)}/billing/portal`, "POST"),
 
   // On-call
   listOncallGroups: (teamId: string) =>

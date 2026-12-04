@@ -15,12 +15,11 @@ import {
   curlExample,
   isFailedEvent,
   ProgressRing,
-  UsageMeter,
 } from "../../components/DashboardParts";
 import { IOS_DOWNLOAD_URL } from "../../components/SiteChrome";
 import { primaryButtonSmall, rowButton, secondaryButton, textLink } from "../../components/ui";
 import { api } from "../../lib/api";
-import { notificationUsage, openPages, useDashboard } from "../../lib/dashboard";
+import { openPages, useDashboard } from "../../lib/dashboard";
 import { setupProgress } from "../Dashboard";
 
 /** `/dashboard`: setup checklist for new accounts, then a calm status summary. */
@@ -50,8 +49,7 @@ export function Overview() {
       {setup && setup.done < setup.total ? <SetupChecklist setup={setup} /> : null}
       {setup && setup.done === setup.total ? <StatusStrip /> : null}
 
-      <div className="mt-5 grid gap-4 sm:grid-cols-2">
-        <UsageCard />
+      <div className="mt-5">
         <IphoneCard />
       </div>
 
@@ -516,25 +514,6 @@ function StatusStrip() {
 
 function activeDevice(devices: DeviceDto[] | null): DeviceDto | undefined {
   return devices?.find((device) => device.active);
-}
-
-function UsageCard() {
-  const { billing } = useDashboard();
-  const usage = notificationUsage(billing);
-  return (
-    <div className="hark-glass flex flex-col rounded-3xl p-5">
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <h2 className="text-sm text-ink-faint">Notifications this month</h2>
-        <Link
-          className="text-[13px] text-ink-muted transition-colors hover:text-white"
-          to="/dashboard/billing"
-        >
-          {billing ? (billing.plan === "pro" ? "Hark Pro" : "Free plan") : "Plan"}
-        </Link>
-      </div>
-      {usage ? <UsageMeter {...usage} /> : <p className="text-ink-faint">Loading…</p>}
-    </div>
-  );
 }
 
 function IphoneCard() {

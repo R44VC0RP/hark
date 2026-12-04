@@ -6,7 +6,6 @@ import { CliAuthorize } from "./pages/CliAuthorize";
 import {
   AgentsTab,
   AppsTab,
-  BillingTab,
   DashboardLayout,
   DevicesTab,
   NotificationsTab,
@@ -40,7 +39,6 @@ export function App() {
           <Route path="teams" element={<TeamsTab />} />
           <Route path="teams/:teamId" element={<TeamPage />} />
           <Route path="devices" element={<DevicesTab />} />
-          <Route path="billing" element={<BillingTab />} />
           <Route path="*" element={<NotFound />} />
         </Route>
         <Route path="/join" element={<Join />} />

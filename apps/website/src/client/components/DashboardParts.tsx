@@ -23,45 +23,6 @@ export function CopyLine({ value, label }: { value: string; label: string }) {
   );
 }
 
-/** Notifications used vs the monthly allowance, as a bar. */
-export function UsageMeter({
-  used,
-  limit,
-  unlimited,
-}: {
-  used: number;
-  limit: number;
-  unlimited: boolean;
-}) {
-  const ratio = unlimited || limit <= 0 ? 0 : Math.min(1, used / limit);
-  const fill = ratio >= 1 ? "bg-danger-strong" : ratio >= 0.8 ? "bg-warn" : "bg-mint";
-  return (
-    <div>
-      <p className="flex items-baseline gap-1.5">
-        <span className="text-[26px] leading-none font-medium tracking-[-0.015em] text-white tabular-nums">
-          {numberFormat.format(used)}
-        </span>
-        <span className="text-[15px] text-ink-muted">
-          {unlimited ? "sent · unlimited" : `of ${numberFormat.format(limit)}`}
-        </span>
-      </p>
-      {unlimited ? null : (
-        <div aria-hidden="true" className="mt-3 h-2 overflow-hidden rounded-full bg-white/12">
-          <div
-            className={`h-full rounded-full ${fill} transition-[width] duration-500 ease-out motion-reduce:transition-none`}
-            style={{ width: `${Math.max(ratio * 100, used > 0 ? 1.5 : 0)}%` }}
-          />
-        </div>
-      )}
-      {unlimited ? null : (
-        <p className="mt-2 text-[13px] text-ink-faint tabular-nums">
-          {numberFormat.format(Math.max(0, limit - used))} left this month
-        </p>
-      )}
-    </div>
-  );
-}
-
 /** Circular progress for the setup checklist. */
 export function ProgressRing({ done, total }: { done: number; total: number }) {
   const radius = 24;

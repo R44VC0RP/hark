@@ -1,14 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 
-export type DashboardTabId =
-  | "overview"
-  | "notifications"
-  | "agents"
-  | "apps"
-  | "teams"
-  | "devices"
-  | "billing";
+export type DashboardTabId = "overview" | "notifications" | "agents" | "apps" | "teams" | "devices";
 
 const TABS: { id: DashboardTabId; label: string; to: string }[] = [
   { id: "overview", label: "Overview", to: "/dashboard" },
@@ -17,7 +10,6 @@ const TABS: { id: DashboardTabId; label: string; to: string }[] = [
   { id: "apps", label: "Apps", to: "/dashboard/apps" },
   { id: "teams", label: "Teams", to: "/dashboard/teams" },
   { id: "devices", label: "Devices", to: "/dashboard/devices" },
-  { id: "billing", label: "Billing", to: "/dashboard/billing" },
 ];
 
 /** Centered column every dashboard tab uses. */

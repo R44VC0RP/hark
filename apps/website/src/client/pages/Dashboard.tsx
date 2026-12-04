@@ -1,7 +1,6 @@
 import type {
   ApiTokenDto,
   AppDto,
-  BillingDto,
   DeviceDto,
   EventDto,
   LiveActivityDto,
@@ -11,7 +10,7 @@ import type {
   TeamDto,
 } from "@hark/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, Outlet, useNavigate } from "react-router";
+import { Outlet, useNavigate } from "react-router";
 import { AppsSection } from "../components/AppsSection";
 import { useConfirm } from "../components/ConfirmDialog";
 import { CopyField } from "../components/CopyField";
@@ -24,15 +23,8 @@ import {
   relativeTime,
   SECTION,
   SectionHeading,
-  TeamMark,
 } from "../components/DashboardKit";
-import {
-  ActivityItem,
-  CopyLine,
-  curlExample,
-  numberFormat,
-  UsageMeter,
-} from "../components/DashboardParts";
+import { ActivityItem, CopyLine, curlExample } from "../components/DashboardParts";
 import { DASHBOARD_COLUMN, DashboardTabs } from "../components/DashboardTabs";
 import { McpClientsSection } from "../components/McpClientsSection";
 import { SiteFooter } from "../components/SiteChrome";
@@ -46,15 +38,8 @@ import {
 } from "../components/ui";
 import { api, isMissingRoute, type OncallMeResponse } from "../lib/api";
 import { useSession } from "../lib/auth";
-import {
-  DashboardContext,
-  type DashboardData,
-  notificationUsage,
-  openPages,
-  useDashboard,
-} from "../lib/dashboard";
+import { DashboardContext, type DashboardData, openPages, useDashboard } from "../lib/dashboard";
 import { oauthApi } from "../lib/oauth-api";
-import { TEAM_SEAT_PRICE_MONTHLY, teamSummary } from "../lib/teams";
 
 /**
  * Tab bodies drop the top rule of their first section and set its heading at
@@ -72,7 +57,7 @@ export function TabPage({ title, children }: { title: string; children: React.Re
   );
 }
 
-function agentPrompt(webhookUrl: string, devices: DeviceDto[], deviceRouting: boolean): string {
+function agentPrompt(webhookUrl: string): string {
   const schema = {
     $schema: "https://json-schema.org/draft/2020-12/schema",
     type: "object",
@@ -104,24 +89,6 @@ function agentPrompt(webhookUrl: string, devices: DeviceDto[], deviceRouting: bo
         maxLength: 2048,
         description: "Optional destination opened when the notification is tapped.",
       },
-      // Only accounts with device routing (legacy Hark Pro) may send deviceIds;
-      // everyone else gets a 402, so the schema leaves it out for them.
-      ...(deviceRouting
-        ? {
-            deviceIds: {
-              type: "array",
-              minItems: 1,
-              maxItems: 50,
-              uniqueItems: true,
-              items: {
-                type: "string",
-                ...(devices.length > 0 ? { enum: devices.map((device) => device.id) } : {}),
-              },
-              description:
-                "Optional routing targets. Omit to notify every active registered device.",
-            },
-          }
-        : {}),
     },
   };
 
@@ -139,18 +106,7 @@ function agentPrompt(webhookUrl: string, devices: DeviceDto[], deviceRouting: bo
     curlExample(webhookUrl),
     "",
     "Use body for the notification message. title, imageUrl, and url are optional per-request overrides of the service defaults.",
-    ...(deviceRouting
-      ? [
-          "Omit deviceIds to deliver to all devices. Include one or more IDs to route only to those devices.",
-        ]
-      : ["Every request is delivered to the account's active iPhone."]),
-    ...(deviceRouting && devices.length > 0
-      ? [
-          "",
-          "Registered devices:",
-          ...devices.map((device) => `- ${device.deviceName ?? "iPhone"}: ${device.id}`),
-        ]
-      : []),
+    "Every request is delivered to the account's registered iPhone.",
   ].join("\n");
 }
 
@@ -170,7 +126,6 @@ export function DashboardLayout() {
   const [apps, setApps] = useState<AppDto[] | null>(null);
   const [teams, setTeams] = useState<TeamDto[] | "unsupported" | null>(null);
   const [teamsError, setTeamsError] = useState<string | null>(null);
-  const [billing, setBilling] = useState<BillingDto | null>(null);
   const [oncall, setOncall] = useState<OncallMeResponse | null>(null);
   const [mcpClients, setMcpClients] = useState<OAuthClientGrantDto[] | null>(null);
   const [creating, setCreating] = useState(false);
@@ -182,23 +137,20 @@ export function DashboardLayout() {
 
   const refresh = useCallback(async () => {
     try {
-      const [svc, dev, tokenState, activity, liveActivityState, billingState, appState] =
-        await Promise.all([
-          api.listServices(),
-          api.listDevices(),
-          api.listApiTokens(),
-          api.listEvents(),
-          api.listLiveActivities(),
-          api.getBilling(),
-          api.listApps(),
-        ]);
+      const [svc, dev, tokenState, activity, liveActivityState, appState] = await Promise.all([
+        api.listServices(),
+        api.listDevices(),
+        api.listApiTokens(),
+        api.listEvents(),
+        api.listLiveActivities(),
+        api.listApps(),
+      ]);
       setServices(svc.services);
       setApps(appState.apps);
       setDevices(dev.devices);
       setApiTokens(tokenState.tokens);
       setEvents(activity.events);
       setLiveActivities(liveActivityState.activities);
-      setBilling(billingState);
     } catch {
       setError("Could not load your dashboard data. Please refresh and try again.");
     }
@@ -242,16 +194,6 @@ export function DashboardLayout() {
     }
   }, []);
 
-  // Team checkout returns here with `?team=<id>&billing=success`; the team page
-  // shows the activation.
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const teamId = params.get("team");
-    if (teamId && params.get("billing") === "success") {
-      navigate(`/dashboard/teams/${encodeURIComponent(teamId)}?billing=success`, { replace: true });
-    }
-  }, [navigate]);
-
   useEffect(() => {
     if (!isPending && !session) {
       navigate("/", { replace: true });
@@ -287,7 +229,6 @@ export function DashboardLayout() {
             apps,
             teams,
             teamsError,
-            billing,
             oncall,
             mcpClients,
             refresh,
@@ -315,7 +256,6 @@ export function DashboardLayout() {
       apps,
       teams,
       teamsError,
-      billing,
       oncall,
       mcpClients,
       refresh,
@@ -367,14 +307,7 @@ export function DashboardLayout() {
             </div>
           ) : null}
 
-          {reveal ? (
-            <WebhookReveal
-              deviceRouting={billing?.features.deviceRouting ?? false}
-              devices={devices?.filter((device) => device.active) ?? []}
-              reveal={reveal}
-              onDismiss={() => setReveal(null)}
-            />
-          ) : null}
+          {reveal ? <WebhookReveal reveal={reveal} onDismiss={() => setReveal(null)} /> : null}
 
           <Outlet />
         </main>
@@ -430,13 +363,9 @@ export function setupProgress(data: DashboardData) {
 // ---------------------------------------------------------------------------
 
 export function NotificationsTab() {
-  const { services, devices, billing, liveActivities, events, refreshActivity, createService } =
+  const { services, devices, liveActivities, events, refreshActivity, createService } =
     useDashboard();
-  const activeDeviceCount = devices?.filter((device) => device.active).length ?? null;
-  const deliveryDeviceCount =
-    activeDeviceCount === null || billing?.limits.devices === null
-      ? activeDeviceCount
-      : Math.min(activeDeviceCount, billing?.limits.devices ?? activeDeviceCount);
+  const deliveryDeviceCount = devices?.filter((device) => device.active).length ?? null;
 
   return (
     <TabPage title="Notifications">
@@ -520,20 +449,10 @@ export function TeamsTab() {
 }
 
 export function DevicesTab() {
-  const { devices, billing, refresh } = useDashboard();
+  const { devices, refresh } = useDashboard();
   return (
     <TabPage title="Devices">
-      <Devices devices={devices} billing={billing} onRemoved={() => void refresh()} />
-    </TabPage>
-  );
-}
-
-export function BillingTab() {
-  const { billing, teams } = useDashboard();
-  return (
-    <TabPage title="Billing">
-      <PlanSection billing={billing} />
-      {Array.isArray(teams) ? <TeamBillingSection teams={teams} /> : null}
+      <Devices devices={devices} onRemoved={() => void refresh()} />
     </TabPage>
   );
 }
@@ -664,174 +583,10 @@ function AgentTokens({
   );
 }
 
-// ---------------------------------------------------------------------------
-// Billing
-// ---------------------------------------------------------------------------
-
-function PlanSection({ billing }: { billing: BillingDto | null }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const usage = notificationUsage(billing);
-
-  const openPortal = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      window.location.assign((await api.openBillingPortal()).url);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not open billing");
-      setBusy(false);
-    }
-  };
-
-  if (!billing) {
-    return (
-      <section aria-labelledby="plan-heading" className={SECTION}>
-        <SectionHeading id="plan-heading" title="Plan" />
-        <p className="py-4 text-ink-faint">Loading plan…</p>
-      </section>
-    );
-  }
-
-  const { limits } = billing;
-  const pro = billing.plan === "pro";
-  const rows = [
-    limits.devices === null
-      ? "Unlimited active iPhones"
-      : `${limits.devices} active iPhone${limits.devices === 1 ? "" : "s"}`,
-    ...(billing.features.deviceRouting ? ["Route notifications to specific devices"] : []),
-    `${numberFormat.format(limits.notificationsPerMonth)} notifications per month`,
-    `${numberFormat.format(limits.servicePerMinute)} requests per minute per service`,
-    `${numberFormat.format(limits.accountPerMinute)} requests per minute per account`,
-  ];
-
-  return (
-    <section aria-labelledby="plan-heading" className={SECTION}>
-      <SectionHeading
-        id="plan-heading"
-        title="Billing"
-        description="Your personal plan. Teams are billed separately, per team."
-      />
-      <div className="hark-glass rounded-3xl p-5 sm:p-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0">
-            <p className="text-sm text-ink-faint">Current plan</p>
-            <p className="mt-0.5 flex items-center gap-2 text-[22px] leading-tight font-medium text-white">
-              {pro ? "Hark Pro" : "Free"}
-              {pro ? <Badge tone="outline">Legacy</Badge> : <Badge tone="ok">Personal use</Badge>}
-            </p>
-            <p className="mt-1 text-[15px] text-ink-muted">
-              {pro
-                ? "Hark Pro is no longer sold. Your plan keeps working as long as you stay subscribed."
-                : "Free for personal use, no card needed."}
-            </p>
-          </div>
-          {pro ? (
-            <button
-              type="button"
-              disabled={busy || !billing.configured}
-              onClick={() => void openPortal()}
-              className={primaryButtonSmall}
-            >
-              {busy ? "Opening…" : billing.configured ? "Manage billing" : "Billing unavailable"}
-            </button>
-          ) : (
-            <Link className={secondaryButton} to="/pricing">
-              Compare plans
-            </Link>
-          )}
-        </div>
-
-        {usage ? (
-          <div className="mt-6 border-t border-line pt-5">
-            <p className="mb-2 text-sm text-ink-faint">Notifications this month</p>
-            <UsageMeter {...usage} />
-          </div>
-        ) : null}
-
-        <ul className="mt-6 grid gap-x-6 gap-y-2.5 border-t border-line pt-5 sm:grid-cols-2">
-          {rows.map((row) => (
-            <li className="flex gap-2 text-sm leading-snug text-ink" key={row}>
-              <span
-                className="mt-[7px] size-1.5 shrink-0 rounded-full bg-mint"
-                aria-hidden="true"
-              />
-              <span>{row}</span>
-            </li>
-          ))}
-        </ul>
-        {error ? (
-          <p className="mt-3 text-sm text-danger" role="alert">
-            {error}
-          </p>
-        ) : null}
-      </div>
-    </section>
-  );
-}
-
-function TeamBillingSection({ teams }: { teams: TeamDto[] }) {
-  return (
-    <section aria-labelledby="team-billing-heading" className={SECTION}>
-      <SectionHeading
-        id="team-billing-heading"
-        title="Team billing"
-        description={`The Team plan is $${TEAM_SEAT_PRICE_MONTHLY} per seat per month, every member including the owner. Manage it from each team's page.`}
-      />
-      {teams.length === 0 ? (
-        <EmptyState title="You're not in any teams">
-          <Link className="hark-link" to="/dashboard/teams">
-            Create a team
-          </Link>{" "}
-          to share apps and page whoever's on call.
-        </EmptyState>
-      ) : (
-        <ul className={LIST_PANEL}>
-          {teams.map((team) => (
-            <li key={team.id}>
-              <Link
-                className="group -mx-4 flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-white/4 sm:-mx-5 sm:px-5"
-                to={`/dashboard/teams/${team.id}`}
-              >
-                <TeamMark name={team.name} />
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-2">
-                    <span className="truncate font-medium text-white">{team.name}</span>
-                    {team.plan === "team" ? (
-                      <Badge tone="ok">Team plan</Badge>
-                    ) : (
-                      <Badge tone="outline">No plan</Badge>
-                    )}
-                  </span>
-                  <span className="block truncate text-[13px] text-ink-faint">
-                    {team.plan === "team"
-                      ? `${team.seats.billable} billable ${team.seats.billable === 1 ? "seat" : "seats"} · $${numberFormat.format(team.seats.billable * TEAM_SEAT_PRICE_MONTHLY)}/month`
-                      : teamSummary(team)}
-                  </span>
-                </span>
-                <span
-                  aria-hidden="true"
-                  className="shrink-0 text-ink-muted transition-transform group-hover:translate-x-0.5"
-                >
-                  →
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
 function WebhookReveal({
-  deviceRouting,
-  devices,
   reveal,
   onDismiss,
 }: {
-  deviceRouting: boolean;
-  devices: DeviceDto[];
   reveal: ServiceCreatedResponse & { kind: "created" | "rotated" };
   onDismiss: () => void;
 }) {
@@ -845,7 +600,7 @@ function WebhookReveal({
 
   const copyAgentPrompt = async () => {
     try {
-      await navigator.clipboard.writeText(agentPrompt(reveal.webhookUrl, devices, deviceRouting));
+      await navigator.clipboard.writeText(agentPrompt(reveal.webhookUrl));
       setAgentPromptCopied(true);
     } catch {
       // Clipboard access can be unavailable outside a secure context.
@@ -1062,16 +817,7 @@ function ServiceModal({
   );
 }
 
-function Devices({
-  devices,
-  billing,
-  onRemoved,
-}: {
-  devices: DeviceDto[] | null;
-  billing: BillingDto | null;
-  onRemoved: () => void;
-}) {
-  const activeDevices = devices?.filter((device) => device.active) ?? [];
+function Devices({ devices, onRemoved }: { devices: DeviceDto[] | null; onRemoved: () => void }) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { confirm, dialog } = useConfirm();
@@ -1101,16 +847,7 @@ function Devices({
       <SectionHeading
         id="devices-heading"
         title="Devices"
-        description={
-          billing?.features.deviceRouting ? (
-            <>
-              Omit <InlineCode>deviceIds</InlineCode> to notify all active devices, or pass IDs to
-              route a webhook to specific ones.
-            </>
-          ) : (
-            "Webhooks, prompts and Live Activities go to your active iPhone."
-          )
-        }
+        description="Webhooks, prompts, pages and Live Activities go to your active iPhone."
       />
       {devices === null ? <p className="py-4 text-ink-faint">Loading devices…</p> : null}
       {devices?.length === 0 ? (
@@ -1163,12 +900,6 @@ function Devices({
             </li>
           ))}
         </ul>
-      ) : null}
-      {billing?.plan === "free" && activeDevices.length >= 1 ? (
-        <p className="mt-3 text-sm text-ink-faint">
-          Free includes one active iPhone. Remove this one before signing in on another. Joining a
-          team doesn't change this limit.
-        </p>
       ) : null}
       {error ? (
         <p className="mt-3 text-sm text-danger" role="alert">

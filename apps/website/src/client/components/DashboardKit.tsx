@@ -302,7 +302,7 @@ export function Segmented<T extends string>({
 }
 
 /**
- * Dialog shell matching the service and plan dialogs: glass panel over a
+ * Dialog shell matching the service dialog: glass panel over a
  * blurred backdrop, Escape and backdrop close, and focus moved to the first
  * `[data-autofocus]` element (or the panel) on open.
  */
@@ -440,12 +440,6 @@ export function DashboardHeader({ children }: { children?: React.ReactNode }) {
       >
         <Link className="text-ink-muted transition-colors duration-150 hover:text-white" to="/docs">
           Docs
-        </Link>
-        <Link
-          className="text-ink-muted transition-colors duration-150 hover:text-white"
-          to="/pricing"
-        >
-          Pricing
         </Link>
         {children}
         <AccountMenu />

@@ -1,8 +1,6 @@
 import type * as Contracts from "@hark/contracts";
 import type { AppDto, TeamDto, TeamRole } from "@hark/contracts";
 
-export { TEAM_SEAT_PRICE_MONTHLY } from "../../shared/pricing";
-
 // Contract constants mirrored as typed literals; importing the values would
 // bundle zod into the client.
 export const TEAM_NAME_MAX_CHARS: typeof Contracts.TEAM_NAME_MAX_CHARS = 60;
@@ -14,6 +12,7 @@ export const ONCALL_RING_INTERVAL_MAX_SECONDS: typeof Contracts.ONCALL_RING_INTE
 export const ONCALL_RING_INTERVAL_DEFAULT_SECONDS: typeof Contracts.ONCALL_RING_INTERVAL_DEFAULT_SECONDS = 60;
 export const ONCALL_RING_MAX_REPEATS_LIMIT: typeof Contracts.ONCALL_RING_MAX_REPEATS_LIMIT = 30;
 export const ONCALL_RING_MAX_REPEATS_DEFAULT: typeof Contracts.ONCALL_RING_MAX_REPEATS_DEFAULT = 10;
+/** Still read by the invite page (pages/Join.tsx) for servers that refuse a join with 402. */
 export const API_ERROR_CODE_SEAT_LIMIT: typeof Contracts.API_ERROR_CODE_SEAT_LIMIT = "seat_limit";
 
 export const ROLE_LABELS: Record<TeamRole, string> = {
@@ -33,28 +32,10 @@ export function canManage(role: TeamRole): boolean {
   return role === "owner" || role === "admin";
 }
 
-/** "3 seats": every member is one seat. */
-export function seatsLabel(team: TeamDto): string {
-  const { used } = team.seats;
-  return `${used} ${used === 1 ? "seat" : "seats"}`;
-}
-
-/**
- * The team has no Team plan yet, so the server refuses new members, sharing
- * apps into it, on-call groups and pages (402 `seat_limit`). Every seat is
- * paid, so an unpaid team has no seats to spare (`available` is 0); comped
- * teams, paid teams and servers without billing report `available: null`.
- */
-export function needsTeamPlan(team: TeamDto): boolean {
-  return team.seats.available !== null && team.seats.used >= team.seats.available;
-}
-
 export function teamSummary(team: TeamDto): string {
   return [
     ROLE_LABELS[team.role],
     `${team.memberCount} ${team.memberCount === 1 ? "member" : "members"}`,
-    seatsLabel(team),
-    ...(needsTeamPlan(team) ? ["Needs the Team plan"] : []),
     ...(team.oncallGroupCount > 0
       ? [`${team.oncallGroupCount} on-call ${team.oncallGroupCount === 1 ? "group" : "groups"}`]
       : []),

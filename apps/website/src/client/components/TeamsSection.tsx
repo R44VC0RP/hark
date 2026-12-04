@@ -2,9 +2,8 @@ import type { TeamDto } from "@hark/contracts";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { api } from "../lib/api";
-import { TEAM_NAME_MAX_CHARS, TEAM_SEAT_PRICE_MONTHLY, teamSummary } from "../lib/teams";
+import { TEAM_NAME_MAX_CHARS, teamSummary } from "../lib/teams";
 import {
-  Badge,
   EmptyState,
   ErrorText,
   errorMessage,
@@ -45,8 +44,7 @@ export function TeamsSection({
       {teams === null && !error ? <p className="py-4 text-ink-faint">Loading teams…</p> : null}
       {teams?.length === 0 ? (
         <EmptyState title="No teams yet">
-          Create a team to share apps and set up on-call rotations. Teams use the Team plan: $
-          {TEAM_SEAT_PRICE_MONTHLY} per seat per month, every member including you.
+          Create a team to share apps and set up on-call rotations.
         </EmptyState>
       ) : null}
       {teams && teams.length > 0 ? (
@@ -59,10 +57,7 @@ export function TeamsSection({
               >
                 <TeamMark name={team.name} />
                 <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-2">
-                    <span className="truncate font-medium text-white">{team.name}</span>
-                    {team.plan === "team" ? <Badge>Team plan</Badge> : null}
-                  </span>
+                  <span className="block truncate font-medium text-white">{team.name}</span>
                   <span className="line-clamp-2 block text-[13px] text-ink-faint sm:truncate">
                     {teamSummary(team)}
                   </span>
@@ -121,7 +116,7 @@ function CreateTeamModal({
   return (
     <Modal
       busy={busy}
-      description={`You'll be the owner. Start the Team plan ($${TEAM_SEAT_PRICE_MONTHLY} per seat per month, you included) to add people, share apps and page.`}
+      description="You'll be the owner. Invite people, share apps and set up on-call next."
       onClose={onClose}
       onSubmit={submit}
       title="New team"
