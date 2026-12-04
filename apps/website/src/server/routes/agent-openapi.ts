@@ -3,6 +3,7 @@ import {
   type ApiTokenScope,
   agentNotificationCreateSchema,
   appCreateSchema,
+  appPreviewSchema,
   appShareSchema,
   appUpdateSchema,
   CRITICAL_ALERT_STATES,
@@ -303,6 +304,10 @@ const schemas: Record<string, JsonSchema> = {
     },
     ["replaced", "idempotent", "message"],
   ),
+  AppPreview: {
+    ...object({ name: nullableStr, iconUrl: nullableStr }),
+    description: "What Hark read from the site; either may be null when the site does not say.",
+  },
   AppSummary: object({ id: str, name: str, origin: str, iconUrl: nullableStr }),
   App: {
     allOf: [
@@ -884,6 +889,15 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
       response: wrap("app", ref("App")),
       description:
         "Only the person who added the app can move it. Other members are notified unless `notify` is false, and each approves sign-in for themselves.",
+    },
+  },
+  "/apps/preview": {
+    post: {
+      summary: "Read a site's name and icon before adding it as an app",
+      scopes: ["apps:read"],
+      request: appPreviewSchema,
+      response: ref("AppPreview"),
+      description: "Answers 429 when called more than 20 times a minute.",
     },
   },
   "/teams": {

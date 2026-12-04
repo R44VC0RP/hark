@@ -392,6 +392,14 @@ export const MCP_TOOLS: McpToolSpec[] = [
     path: { id: { arg: "appId", description: "App ID." } },
   },
   {
+    name: "apps_preview",
+    untrusted: true,
+    title: "Read a site's name and icon",
+    operation: "POST /apps/preview",
+    kind: "read",
+    openWorld: true,
+  },
+  {
     name: "apps_create",
     title: "Add a web app",
     operation: "POST /apps",
