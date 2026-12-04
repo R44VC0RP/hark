@@ -388,7 +388,7 @@ function Summary({ now }: { now: number }) {
           </>
         ) : (
           <>
-            <p className={`${value} flex min-w-0 items-center gap-2`}>
+            <div className={`${value} flex min-w-0 items-center gap-2`}>
               <AvatarStack max={3} people={onCallNow} size="sm" />
               <span className="min-w-0 truncate">
                 {nameList(
@@ -400,7 +400,7 @@ function Summary({ now }: { now: number }) {
                   2,
                 )}
               </span>
-            </p>
+            </div>
             <p className={note}>
               {groups.length === 1 ? groups[0]?.name : `Across ${groups.length} groups`}
             </p>
