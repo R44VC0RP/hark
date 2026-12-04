@@ -7,7 +7,6 @@ import {
   GetTheApp,
   isAppleMobile,
   Listening,
-  sameAccountSentence,
   useSignInProvider,
 } from "../components/dashboard/GetTheApp";
 import { CheckIcon } from "../components/dashboard/icons";
@@ -285,7 +284,6 @@ function AcceptAs({
 
 /** After accepting at a desk: what is left before this person can be paged, watched live. */
 function Joined({ response, email }: { response: TeamJoinResponse; email: string | null }) {
-  const provider = useSignInProvider();
   const [devices, setDevices] = useState<DeviceDto[] | null>(null);
   const load = useCallback(async () => {
     try {
@@ -337,14 +335,10 @@ function Joined({ response, email }: { response: TeamJoinResponse; email: string
             Pages ring your iPhone, so the team can't reach you until the app is signed in.
           </p>
           <GetTheApp email={email} />
-          <ol className="mt-4 space-y-1.5 text-sm text-ink-muted">
-            <li>1. Install Hark from the App Store.</li>
-            <li>2. {sameAccountSentence(email, provider).replace(" there", "")}</li>
-            <li>
-              3. Allow notifications when Hark asks, and Critical Alerts so pages ring through
-              silent mode.
-            </li>
-          </ol>
+          <p className="mt-4 text-sm text-pretty text-ink-muted">
+            When Hark asks, allow notifications, and Critical Alerts so pages ring through silent
+            mode.
+          </p>
           <Listening className="mt-4">Waiting for your iPhone to sign in…</Listening>
         </div>
       )}
