@@ -1,9 +1,4 @@
-import type {
-  DocFieldRow,
-  DocPlanRow,
-  DocRouteRow,
-  DocStylePreview,
-} from "../../../shared/docs/content";
+import type { DocFieldRow, DocRouteRow, DocStylePreview } from "../../../shared/docs/content";
 import { type DocAnchorId, type DocSectionId, docLabel } from "../../../shared/docs/nav";
 import { Inlines } from "./inlines";
 
@@ -435,26 +430,5 @@ export function StylePreviews({ styles }: { styles: DocStylePreview[] }) {
         </figure>
       ))}
     </div>
-  );
-}
-
-export function PlanTable({ caption, rows }: { caption: string; rows: DocPlanRow[] }) {
-  return (
-    <TableShell caption={caption} compact>
-      <HeadRow headers={["Limit", "Free", "Legacy Pro"]} />
-      <tbody className="divide-y divide-line border-y border-line">
-        {rows.map((row) => (
-          <tr key={row.limit}>
-            <th className="py-3 pr-4 text-sm font-normal text-ink-muted" scope="row">
-              {row.limit}
-            </th>
-            <td className="py-3 pr-4 font-mono text-[13px] whitespace-nowrap text-white">
-              {row.free}
-            </td>
-            <td className="py-3 font-mono text-[13px] whitespace-nowrap text-white">{row.pro}</td>
-          </tr>
-        ))}
-      </tbody>
-    </TableShell>
   );
 }

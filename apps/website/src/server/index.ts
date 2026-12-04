@@ -74,15 +74,7 @@ if (existsSync(clientDir)) {
   // Vite's content-hashed /assets/* never change and can be cached for good.
   const shell = (path: string) =>
     serveStatic({ path, onFound: (_path, c) => c.header("Cache-Control", "no-cache") });
-  const documentRoutes = [
-    "/",
-    "/docs",
-    "/pricing",
-    "/a/launched",
-    "/privacy",
-    "/terms",
-    "/dashboard",
-  ];
+  const documentRoutes = ["/", "/docs", "/a/launched", "/privacy", "/terms", "/dashboard"];
   for (const path of documentRoutes) {
     const file = path === "/" ? "index.html" : `${path.slice(1)}/index.html`;
     if (existsSync(resolve(clientDir, file))) {

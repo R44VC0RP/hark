@@ -1,4 +1,3 @@
-import { Link } from "react-router";
 import { APP_STORE_URL, PAGE_COLUMN, SiteFooter, SiteHeader } from "../components/SiteChrome";
 import { primaryButton } from "../components/ui";
 
@@ -63,15 +62,10 @@ export function Launched() {
 
             <section className="border-t border-line py-8">
               <h2 className="text-[clamp(22px,3vw,26px)] leading-[1.15] font-medium tracking-[-0.015em] text-white">
-                Free for personal use
+                Free
               </h2>
               <p className="mt-1.5 max-w-[34rem] text-pretty">
-                Hark is free for one iPhone, with approvals, Live Activities and web apps included.
-                Teams that share apps and on-call pay per seat.{" "}
-                <Link className="hark-link" to="/pricing">
-                  See pricing
-                </Link>
-                .
+                Hark is free, teams and on-call included.
               </p>
             </section>
 

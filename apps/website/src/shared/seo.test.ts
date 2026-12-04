@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { staticPricingPlans, TEAM_SEAT_PRICE_MONTHLY } from "./pricing";
 import {
   absoluteUrl,
   homeStructuredData,
@@ -43,10 +42,8 @@ describe("SEO metadata", () => {
     expect(JSON.parse(json)).toEqual(data);
     expect(json).toContain('"SoftwareApplication"');
     expect(json).toContain('"VideoObject"');
-    expect(json).toContain('"name":"Hark Free","price":"0"');
-    expect(json).toContain(`"name":"Hark Team"`);
-    expect(json).toContain(`"price":"${TEAM_SEAT_PRICE_MONTHLY}"`);
-    expect(json).not.toContain("Hark Pro");
+    expect(json).toContain('"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}');
+    expect(json).not.toContain("/pricing");
     expect(SOCIAL_IMAGE_URL).toBe("https://hark.fyi/ogimage.png");
   });
 
@@ -62,11 +59,6 @@ describe("SEO metadata", () => {
     expect(json).toContain('"datePublished":"2026-08-01T12:00:00-04:00"');
     expect(json).toContain('"mainEntityOfPage"');
     expect(json).toContain('"author":{"@id":"https://hark.fyi/#provider"}');
-  });
-
-  it("uses the same public pricing facts in the fallback catalog", () => {
-    const plans = staticPricingPlans().plans;
-    expect(plans.map((plan) => [plan.name, plan.priceMonthly])).toEqual([["Free", 0]]);
   });
 });
 

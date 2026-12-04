@@ -178,6 +178,8 @@ app.use(MCP_PATH, noStoreByDefault);
 
 app.get("/api/health", (c) => c.json({ ok: true }));
 app.get("/oss", (c) => c.redirect("https://github.com/R44VC0RP/hark/"));
+// Hark is free and the pricing page is gone; old links land on the home page.
+app.on("GET", ["/pricing", "/pricing/"], (c) => c.redirect("/", 301));
 
 // Mounted before the static handler in index.ts so the generated markdown wins
 // over anything with the same name in dist/client.

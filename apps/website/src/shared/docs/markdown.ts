@@ -17,8 +17,6 @@ import {
 } from "./content";
 import { docLabel } from "./nav";
 
-const PRO_LINE = "**Legacy Hark Pro only** — Hark Pro is no longer sold; other accounts get `402`.";
-
 /** The "For agents" primer, shared by `/docs.md`, `/agents.md` and `/llms.txt`. */
 function agentPrimer(): string {
   return `## For agents\n\n${AGENT_PRIMER.join("\n\n").replace(/\n\n- /g, "\n- ")}`;
@@ -55,11 +53,6 @@ function tableBlock(block: DocTableBlock): string {
         ["Route", "Purpose"],
         block.rows.map((row) => [`\`${row.method} ${row.path}\``, row.detail]),
       );
-    case "plan":
-      return table(
-        ["Limit", "Free", "Legacy Pro"],
-        block.rows.map((row) => [row.limit, row.free, row.pro]),
-      );
   }
 }
 
@@ -94,12 +87,10 @@ export function docsMarkdown(): string {
 
   for (const section of DOC_CONTENT) {
     parts.push(`## ${docLabel(section.id)}`);
-    if (section.pro) parts.push(PRO_LINE);
     parts.push(section.lead);
 
     for (const subsection of section.subsections) {
       parts.push(`### ${docLabel(subsection.id)}`);
-      if (subsection.pro) parts.push(PRO_LINE);
       for (const block of subsection.blocks) parts.push(blockToMarkdown(block));
     }
   }
@@ -129,7 +120,6 @@ ${agentPrimer()}
 ## Product
 
 - [Home](https://hark.fyi/): product overview and webhook example.
-- [Pricing](https://hark.fyi/pricing): free for personal use, $5 per team seat.
 - [Hark for iPhone](https://apps.apple.com/us/app/hark-developer-notifications/id6794121509): required iOS app.
 - [Source](https://github.com/R44VC0RP/hark): Hark website, iOS app, CLI, and agent skill.
 
@@ -142,7 +132,6 @@ ${agentPrimer()}
 ## Notes
 
 - Webhook API requests are authenticated by the token in the URL; harkctl uses a scoped agent token. Treat both as credentials.
-- Interactive responses, response callbacks, Live Activities, and web apps work on the Free plan, on both the webhook and agent APIs.
-- Hark Pro is no longer sold. Existing Pro accounts keep more than one active iPhone, \`deviceIds\` / \`--device\` routing, higher per-minute rate limits, and a larger allowance; everyone else should omit \`deviceIds\`.
+- Hark is free. Interactive responses, response callbacks, Live Activities, web apps, teams, and on-call work on both the webhook and agent APIs.
 `;
 }

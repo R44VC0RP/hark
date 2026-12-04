@@ -16,7 +16,6 @@
  * Headings are *not* stored here: they come from `./nav.ts` by id, so the
  * sidebar, the in-page headings, and the markdown outline always agree.
  */
-import { FREE_NOTIFICATIONS, TEAM_SEAT_PRICE_MONTHLY } from "../pricing";
 import type { DocItemId, DocSectionId } from "./nav";
 
 /** Placeholder webhook URL used throughout the docs samples. */
@@ -34,18 +33,11 @@ export interface DocRouteRow {
   detail: string;
 }
 
-export interface DocPlanRow {
-  limit: string;
-  free: string;
-  pro: string;
-}
-
 export type DocTableBlock =
   | { kind: "table"; variant: "field"; caption: string; rows: DocFieldRow[] }
   /** Same shape as `field`, headed "Flag" for CLI options. */
   | { kind: "table"; variant: "flag"; caption: string; rows: DocFieldRow[] }
-  | { kind: "table"; variant: "route"; caption: string; rows: DocRouteRow[] }
-  | { kind: "table"; variant: "plan"; caption: string; rows: DocPlanRow[] };
+  | { kind: "table"; variant: "route"; caption: string; rows: DocRouteRow[] };
 
 export type DocBlock =
   | { kind: "p"; text: string }
@@ -69,14 +61,11 @@ export interface DocStylePreview {
 
 export interface DocSubsection {
   id: DocItemId;
-  /** Marks a capability only legacy Hark Pro accounts have (Pro is no longer sold). */
-  pro?: true;
   blocks: DocBlock[];
 }
 
 export interface DocSection {
   id: DocSectionId;
-  pro?: true;
   /** Intro paragraph shown above the first subsection. */
   lead: string;
   subsections: DocSubsection[];
@@ -97,7 +86,7 @@ export const SUPPORT_EMAIL = "support@hark.fyi";
 
 /**
  * "For agents" primer at the top of `/docs.md`, `/agents.md` and `/llms.txt`:
- * what Hark is, the fastest way in, pricing facts and where to report problems.
+ * what Hark is, the fastest way in, limits and where to report problems.
  * Markdown only; the HTML docs start at the quickstart.
  */
 export const AGENT_PRIMER: string[] = [
@@ -107,8 +96,8 @@ export const AGENT_PRIMER: string[] = [
   '- CLI: `npm install -g harkctl` then `harkctl auth login` (browser device authorization; Node.js 22+), then e.g. `harkctl notify "Deploy finished"` or `harkctl notify ask "Ship it?" --approval --wait`.',
   "- REST: a scoped agent token (`Authorization: Bearer hark_…`) against `https://hark.fyi/api/agent`, described by the OpenAPI document at https://hark.fyi/api/agent/openapi.json. Webhook services (`POST https://hark.fyi/hooks/whk_…`) need no token beyond the secret URL.",
   "- Skill: `npx skills add R44VC0RP/hark --skill hark` installs the Hark agent skill.",
-  `Pricing: free for personal use (one active iPhone, ${FREE_NOTIFICATIONS.toLocaleString("en-US")} notifications a month, 60 requests/minute per service and 300 per account), with prompts, response callbacks, Live Activities and web apps included. Teams pay $${TEAM_SEAT_PRICE_MONTHLY} per seat per month, every member including the owner: without the Team plan, adding people, sharing apps into the team, creating on-call groups and paging return \`402\` (code \`seat_limit\`). Only the owner can start it, from the team page on hark.fyi; agents cannot start checkout. Hark Pro is no longer sold; \`deviceIds\` / \`--device\` routing works only for existing Pro accounts and returns \`402\` elsewhere, so omit it.`,
-  "Human-only (no tool or route can do these): answering prompts, approving web app sign-in, accepting team invites, acknowledging or escalating pages, creating API tokens, registering devices, and starting checkout or the billing portal.",
+  "Hark is free: no plans or seat limits. The only limits are 300 requests a minute per service and 1,500 per account.",
+  "Human-only (no tool or route can do these): answering prompts, approving web app sign-in, accepting team invites, acknowledging or escalating pages, creating API tokens, and registering devices.",
   `Problems: report a Hark bug or request straight to the Hark team with the \`feedback_submit\` MCP tool, \`harkctl feedback "<what happened>" --context "<command and error>"\` or \`POST /api/agent/feedback\` (any agent token), with the user's go-ahead. Or open an issue at ${ISSUES_URL} or email ${SUPPORT_EMAIL}. Never include a token or webhook URL.`,
 ];
 
@@ -273,7 +262,7 @@ export const DOC_CONTENT: DocSection[] = [
               },
               {
                 name: "deviceIds",
-                type: "string[], legacy Pro",
+                type: "string[]",
                 detail:
                   "1 to 50 device IDs from the dashboard. Omit to notify every active device.",
               },
@@ -417,15 +406,14 @@ export const DOC_CONTENT: DocSection[] = [
       },
       {
         id: "device-routing",
-        pro: true,
         blocks: [
           {
             kind: "p",
-            text: "By default a request fans out to every active iOS device on the account, most recently seen first. Free accounts have one active iPhone, so leave `deviceIds` out.",
+            text: "By default a request fans out to every active iOS device on the account, most recently seen first.",
           },
           {
             kind: "p",
-            text: "Accounts on legacy Hark Pro (no longer sold) can pass a non-empty `deviceIds` array to target specific iPhones. Copy the stable device IDs from the dashboard. IDs that do not belong to the account return `400 Invalid device selection`; owned but inactive or non-iOS devices in the list are skipped silently.",
+            text: "Pass a non-empty `deviceIds` array to target specific iPhones. Copy the stable device IDs from the dashboard. IDs that do not belong to the account return `400 Invalid device selection`; owned but inactive or non-iOS devices in the list are skipped silently.",
           },
           {
             kind: "code",
@@ -435,33 +423,22 @@ export const DOC_CONTENT: DocSection[] = [
   "deviceIds": ["dev_your_iphone_id"]
 }`,
           },
-          {
-            kind: "p",
-            text: "Sending `deviceIds` from an account without device routing returns `402`.",
-          },
         ],
       },
       {
         id: "rate-limits",
         blocks: [
           {
-            kind: "table",
-            variant: "plan",
-            caption: "Plan limits",
-            rows: [
-              { limit: "Requests per minute, per service", free: "60", pro: "300" },
-              { limit: "Requests per minute, per account", free: "300", pro: "1,500" },
-              { limit: "Notifications per month", free: "10,000", pro: "100,000" },
-              { limit: "Active devices", free: "1", pro: "Unlimited" },
+            kind: "bullets",
+            items: [
+              "300 requests per minute, per service",
+              "1,500 requests per minute, per account",
+              "No monthly notification quota and no device limit",
             ],
           },
           {
-            kind: "note",
-            text: "Every account is on Free unless it already had Hark Pro, which is no longer sold; existing subscribers keep its limits. Team plans pay for team seats and never change anyone's personal limits.",
-          },
-          {
             kind: "p",
-            text: "The per-minute counters use a rolling 60-second window and are shared across notifications, interactive responses, and Live Activity operations. A limited request returns `429` with a `Retry-After: 60` header and `retryAfterSeconds` in the body. Exhausting the monthly allowance also returns `429`, without a retry hint.",
+            text: "The per-minute counters use a rolling 60-second window and are shared across notifications, interactive responses, and Live Activity operations. A limited request returns `429` with a `Retry-After: 60` header and `retryAfterSeconds` in the body.",
           },
         ],
       },
@@ -485,15 +462,9 @@ export const DOC_CONTENT: DocSection[] = [
               { name: "200", type: "ok", detail: "Accepted, or an idempotent replay." },
               { name: "202", type: "ok", detail: "An identical request is still processing." },
               { name: "400", type: "error", detail: "Invalid payload, key, or device selection." },
-              {
-                name: "402",
-                type: "error",
-                detail:
-                  "`deviceIds` on an account without device routing (legacy Hark Pro only), or `oncall` for a team without the Team plan.",
-              },
               { name: "404", type: "error", detail: "Unknown webhook token." },
               { name: "409", type: "error", detail: "Idempotency key reused with a new payload." },
-              { name: "429", type: "error", detail: "Rate limit or monthly allowance exhausted." },
+              { name: "429", type: "error", detail: "Rate limit exceeded." },
               { name: "502", type: "error", detail: "Every push target was rejected by Expo." },
             ],
           },
@@ -508,7 +479,7 @@ export const DOC_CONTENT: DocSection[] = [
         blocks: [
           {
             kind: "p",
-            text: "Any notification can carry a fixed response type, on every plan. Supported types are `approval` (Approve or Deny), `yes_no` (Yes or No), and `text` (a short free-form reply).",
+            text: "Any notification can carry a fixed response type. Supported types are `approval` (Approve or Deny), `yes_no` (Yes or No), and `text` (a short free-form reply).",
           },
           {
             kind: "code",
@@ -827,7 +798,7 @@ curl -X POST ${EXAMPLE_ENDPOINT}/events/evt_Cxns2IdbF4H0TJYq/cancel`,
               },
               {
                 name: "deviceIds",
-                type: "string[], legacy Pro",
+                type: "string[]",
                 detail: "1 to 50 device IDs. Omit to target every capable device.",
               },
             ],
@@ -941,7 +912,7 @@ curl -X POST ${EXAMPLE_ENDPOINT}/events/evt_Cxns2IdbF4H0TJYq/cancel`,
           },
           {
             kind: "p",
-            text: "Live Activity operations count against the same per-minute and monthly limits as notifications, so a chatty progress loop consumes the same budget. Throttle to meaningful state changes.",
+            text: "Live Activity operations count against the same per-minute limits as notifications, so a chatty progress loop consumes the same budget. Throttle to meaningful state changes.",
           },
           {
             kind: "note",
@@ -1083,7 +1054,7 @@ harkctl permissions doctor`,
               {
                 name: "--device",
                 type: "id, repeatable",
-                detail: "Target specific iPhones. Legacy Hark Pro accounts only.",
+                detail: "Target specific iPhones.",
               },
               {
                 name: "--project",
@@ -1122,7 +1093,7 @@ harkctl permissions doctor`,
           },
           {
             kind: "note",
-            text: "Sends from one connection share the webhook per-minute budgets — the requester counts like a service, the account window spans everything — and the same monthly notification allowance.",
+            text: "Sends from one connection share the webhook per-minute budgets — the requester counts like a service, the account window spans everything.",
           },
         ],
       },
@@ -1340,7 +1311,7 @@ harkctl apps remove app_...`,
   },
   {
     id: "teams",
-    lead: "A team shares web apps and on-call groups between Hark accounts. Everyone keeps their own phone, inbox, and sign-in decisions; the team only decides what is shared.",
+    lead: "A team shares web apps and on-call groups between Hark accounts. Teams are free, with any number of members. Everyone keeps their own phone, inbox, and sign-in decisions; the team only decides what is shared.",
     subsections: [
       {
         id: "teams-roles",
@@ -1358,7 +1329,7 @@ harkctl apps remove app_...`,
                 name: "owner",
                 type: "one per team",
                 detail:
-                  "Everything an admin can do, plus deleting the team, managing billing, and transferring ownership. The owner must transfer ownership before leaving.",
+                  "Everything an admin can do, plus deleting the team and transferring ownership. The owner must transfer ownership before leaving.",
               },
               {
                 name: "admin",
@@ -1377,23 +1348,6 @@ harkctl apps remove app_...`,
           {
             kind: "p",
             text: "Transferring ownership (setting someone's role to `owner`) makes the previous owner an admin. Removing a member takes effect immediately: they stop receiving Hark passes for the team's apps and leave every rotation.",
-          },
-        ],
-      },
-      {
-        id: "teams-seats",
-        blocks: [
-          {
-            kind: "p",
-            text: `Every member uses a seat, the owner included. The Team plan is $${TEAM_SEAT_PRICE_MONTHLY} per seat per month, billed to the team (not to anyone's personal plan) for its current member count. Personal use stays free, and a team never changes its members' personal limits.`,
-          },
-          {
-            kind: "p",
-            text: "Anyone can create a team and set it up, but until it has the Team plan, creating or accepting invites, sharing apps into it, creating on-call groups and raising pages return `402` with a message naming the Team plan (code `seat_limit`). Only the team owner can start the Team plan or open the billing portal, from the team page in the dashboard; agents cannot.",
-          },
-          {
-            kind: "note",
-            text: "Pages count against the notification allowance of whoever raised them (the agent's or service's owner), like any other notification. Team notices such as invites and shared apps are free.",
           },
         ],
       },
@@ -1665,7 +1619,7 @@ harkctl oncall settings set --ring-until-ack on --ring-interval group`,
         blocks: [
           {
             kind: "p",
-            text: "Add `oncall` to a webhook payload to page a group instead of notifying your own devices. The service owner must belong to the group's team, the team needs the [Team plan](#teams-seats) (otherwise `402`), and `oncall` cannot be combined with `deviceIds` or `response`. The `Idempotency-Key` header becomes the page's dedup key, so retries merge into the open page.",
+            text: "Add `oncall` to a webhook payload to page a group instead of notifying your own devices. The service owner must belong to the group's team, and `oncall` cannot be combined with `deviceIds` or `response`. The `Idempotency-Key` header becomes the page's dedup key, so retries merge into the open page.",
           },
           {
             kind: "code",
@@ -1916,7 +1870,7 @@ harkctl oncall settings set --ring-until-ack on --ring-interval group`,
               {
                 method: "GET",
                 path: "/api/agent/billing",
-                detail: "Plan, limits, and remaining usage. `billing:read`.",
+                detail: "Rate limits and features, the same for everyone. `billing:read`.",
               },
               {
                 method: "POST",
@@ -1965,7 +1919,6 @@ harkctl tokens list   # needs --scope tokens:manage at login`,
               "Creating API tokens: a token that could mint tokens could grant itself any scope and outlive its own revocation. Agents can list and revoke tokens with `tokens:manage`.",
               "App sign-in: approving sign-in, issuing Hark passes, and choosing whether your name and email are shared stay on the phone. Moving an app's URL to a new origin clears its approval.",
               "Registering devices, which needs the iPhone's push token.",
-              "Starting checkout or opening the billing portal, for you or a team.",
               "Accepting a team invite: joining a team is your decision.",
               "Acknowledging or escalating a page: an acknowledgement tells the team a person is on it.",
             ],
@@ -2090,7 +2043,7 @@ harkctl tokens list   # needs --scope tokens:manage at login`,
           },
           {
             kind: "note",
-            text: "The human-only actions above are never tools: answering prompts, acknowledging or escalating pages, accepting invites, approving app sign-in, changing sharing or issuing passes, creating tokens, and billing checkout. Webhook URLs and join links in tool results are shown once and flagged as secrets.",
+            text: "The human-only actions above are never tools: answering prompts, acknowledging or escalating pages, accepting invites, approving app sign-in, changing sharing or issuing passes, and creating tokens. Webhook URLs and join links in tool results are shown once and flagged as secrets.",
           },
         ],
       },

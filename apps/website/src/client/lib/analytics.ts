@@ -41,7 +41,6 @@ const STATIC_ROUTES = new Set([
   "/dashboard/billing",
   "/cli/authorize",
   "/docs",
-  "/pricing",
   "/a/launched",
   "/privacy",
   "/terms",

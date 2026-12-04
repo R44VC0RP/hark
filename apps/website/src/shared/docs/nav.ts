@@ -75,7 +75,6 @@ export const DOC_NAV = [
     label: "Teams",
     items: [
       { id: "teams-roles", label: "Teams and roles" },
-      { id: "teams-seats", label: "Seats and pricing" },
       { id: "teams-invites", label: "Invite people" },
       { id: "teams-apps", label: "Team apps" },
     ],
