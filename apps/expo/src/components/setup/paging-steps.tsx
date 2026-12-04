@@ -1,0 +1,70 @@
+import type { CriticalAlertState } from "@hark/contracts";
+import { useState } from "react";
+import { Linking } from "react-native";
+import { requestCriticalAlerts } from "../../lib/critical-alerts";
+import { isPad } from "../../lib/layout";
+import { StepRow } from "./step-row";
+
+/**
+ * Asks for Critical Alerts as a setup step, for people a team can page. The
+ * row is the explanation iOS's prompt doesn't give; Allow shows the prompt
+ * at once. A denial never blocks setup: pages still ring, only not on silent.
+ */
+export function CriticalAlertsStep({
+  state,
+  blocked,
+  onChange,
+}: {
+  state: CriticalAlertState | null;
+  /** Notifications aren't on yet: iOS would not show the prompt. */
+  blocked: boolean;
+  onChange: (state: CriticalAlertState) => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const allow = async () => {
+    setAsking(true);
+    try {
+      onChange(await requestCriticalAlerts());
+    } finally {
+      setAsking(false);
+    }
+  };
+  const subtitle =
+    state === "authorized"
+      ? isPad
+        ? "On. Pages ring even when muted or in a Focus."
+        : "On. Pages ring through silent mode."
+      : state === "denied"
+        ? isPad
+          ? "Off. Pages still ring, but not when muted or in a Focus."
+          : "Off. Pages still ring, but not on silent."
+        : isPad
+          ? "Pages ring at full volume, even when muted or in a Focus."
+          : "Pages ring at full volume, even on silent or in Sleep.";
+  return (
+    <StepRow
+      action={
+        state === "authorized"
+          ? null
+          : state === "denied"
+            ? { title: "Open Settings", onPress: () => void Linking.openSettings() }
+            : {
+                title: "Allow",
+                busy: asking,
+                disabled: blocked || state === null,
+                onPress: () => void allow(),
+              }
+      }
+      blocked={blocked}
+      done={state === "authorized"}
+      subtitle={subtitle}
+      symbol="bell.and.waves.left.and.right"
+      title="Allow Critical Alerts"
+    />
+  );
+}
+
+/** Critical Alerts is decided once allowed or denied (or the build can't ask). */
+export function criticalAlertsDecided(state: CriticalAlertState | null): boolean {
+  return state !== null && state !== "notDetermined";
+}

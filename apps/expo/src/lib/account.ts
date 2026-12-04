@@ -17,6 +17,7 @@ import {
 import { deviceNoun, isPad } from "./layout";
 import { refreshLiveActivityTokenSync } from "./live-activities";
 import { leaveAppTo } from "./navigation";
+import { clearSetupChoices } from "./setup";
 import { clearAllWebsiteData } from "./website-data";
 
 /**
@@ -110,8 +111,13 @@ async function unregisterPushToken(): Promise<void> {
   if (expoPushToken) await api.unregisterDevice({ expoPushToken });
 }
 
-/** Forgets the device registration, queued responses, badge and web-app sessions. */
+/**
+ * Forgets the device registration, queued responses, badge, web-app sessions
+ * and the choices made in Set Up (Skip for Now, Continue Without
+ * Notifications), so the next account starts Set Up afresh.
+ */
 async function clearDevice(): Promise<void> {
+  clearSetupChoices();
   await Promise.all([
     SecureStore.deleteItemAsync(EXPO_TOKEN_KEY),
     SecureStore.deleteItemAsync(APNS_TOKEN_KEY),
