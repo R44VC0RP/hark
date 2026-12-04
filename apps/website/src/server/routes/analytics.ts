@@ -64,7 +64,9 @@ export const analyticsRoute = new Hono().post("/events", async (c) => {
     return c.json({ error: "Web analytics must come from the Hark site" }, 403);
   }
 
-  const session = await auth.api.getSession({ headers: c.req.raw.headers }).catch(() => null);
+  const session = await auth.api
+    .getSession({ headers: c.req.raw.headers, query: { disableRefresh: true } })
+    .catch(() => null);
   if (input.surface === "ios" && !session && !IOS_PRE_AUTH_EVENTS.has(input.name)) {
     return c.json({ error: "Sign in to send this event" }, 401);
   }

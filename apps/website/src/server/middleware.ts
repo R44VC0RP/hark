@@ -49,7 +49,13 @@ export const requireAuth = createMiddleware<AuthedEnv>(async (c, next) => {
   if (!SAFE_METHODS.has(c.req.method) && hasForeignOrigin(c)) {
     return c.json({ error: "Forbidden" }, 403);
   }
-  const session = await auth.api.getSession({ headers: c.req.raw.headers });
+  // Read without sliding the DB expiry: API routes do not forward Better Auth's
+  // Set-Cookie header, so refreshing here would silence the next /get-session
+  // refresh and leave the client's stored cookie expiring on its old date.
+  const session = await auth.api.getSession({
+    headers: c.req.raw.headers,
+    query: { disableRefresh: true },
+  });
   if (!session) {
     return c.json({ error: "Unauthorized" }, 401);
   }
