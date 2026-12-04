@@ -884,7 +884,7 @@ function PeoplePicker({
         </div>
       ) : null}
       {userIds.length === 0 ? (
-        <span className="text-[13px] text-ink-faint">Choose who this level pages.</span>
+        <span className="text-[13px] text-ink-faint">Choose who this step pages.</span>
       ) : null}
     </div>
   );
