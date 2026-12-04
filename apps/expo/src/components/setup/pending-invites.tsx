@@ -8,7 +8,8 @@ import { StepRow } from "./step-row";
 
 /**
  * Invites sent to the signed-in person's address, for someone who installed
- * Hark without opening the link (Set Up, right after sign-in). Join accepts
+ * Hark without opening the link (Set Up, right after sign-in) or is already
+ * past Set Up (the Teams tab, `prominent` like its other headers). Join accepts
  * one by its ID (codes are stored hashed, so there is no link to open) and
  * the row goes away; `onChange` gets what is left and whether a team was
  * joined, so Set Up can ask what that team needs.
@@ -17,10 +18,12 @@ export function PendingInvites({
   invites,
   email,
   onChange,
+  prominent,
 }: {
   invites: PendingTeamInviteDto[];
   email: string | null | undefined;
   onChange: (invites: PendingTeamInviteDto[], joined: boolean) => void;
+  prominent?: boolean;
 }) {
   const [joining, setJoining] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -58,6 +61,7 @@ export function PendingInvites({
           `Sent to ${email}.`
         ) : undefined
       }
+      prominent={prominent}
       title="Invites"
     >
       {invites.map((invite) => (
