@@ -10,6 +10,7 @@ import { refreshDirectory } from "../../src/lib/app-directory";
 import { useSession } from "../../src/lib/auth";
 import { haptic } from "../../src/lib/haptics";
 import { PREVIEW_TEAM_ID, previewInvite } from "../../src/lib/inbox-preview";
+import { isPad } from "../../src/lib/layout";
 import { backOr } from "../../src/lib/navigation";
 import { memberCountLabel, PENDING_JOIN_CODE_KEY, roleLabel } from "../../src/lib/teams";
 import { Avatar } from "../../src/ui/avatar";
@@ -21,10 +22,11 @@ import { metrics, palette, space } from "../../src/ui/tokens";
 const simulatorPreview = __DEV__ && !Device.isDevice;
 const AVATAR = 64;
 /**
- * Short iPhones (SE, 667 pt): a smaller avatar, title and message, tighter
- * and with no space above, so the details and their footnote end above the
- * Join button at rest instead of under it (SS-05, the rule V-01 set for the
- * Page sheet).
+ * Short iPhones (SE, 667 pt) and iPad, whose form sheet is about 660 pt tall
+ * in a much taller window: a smaller avatar, title and message, tighter and
+ * with no space above, so the details (Joining As, Switch Account…) end above
+ * the Join button at rest instead of under it (SS-05, the rule V-01 set for
+ * the Page sheet).
  */
 const SHORT_SCREEN = 700;
 const SHORT_AVATAR = 40;
@@ -49,7 +51,8 @@ export default function JoinTeamSheet() {
   /** The invite is bound to another email: the server refused it for this account. */
   const [wrongAccount, setWrongAccount] = useState(false);
   const signedOut = !isPending && !session && !simulatorPreview;
-  const short = useWindowDimensions().height < SHORT_SCREEN;
+  const { height } = useWindowDimensions();
+  const short = isPad || height < SHORT_SCREEN;
 
   useEffect(() => {
     // Remember the invite so it reopens right after sign-in.
