@@ -9,6 +9,7 @@ import { PagesAccessory } from "../../src/components/pages-accessory";
 import { useDirectory, useDirectoryRefresh } from "../../src/lib/app-directory";
 import { useSession } from "../../src/lib/auth";
 import { DEVICE_ID_KEY } from "../../src/lib/interactions";
+import { continuedWithoutNotifications } from "../../src/lib/setup";
 import { pagesNeedingResponse } from "../../src/lib/teams";
 import { colors, palette } from "../../src/ui/tokens";
 
@@ -26,7 +27,8 @@ function countLabel(count: number): string | undefined {
 /**
  * The signed-in app (DESIGN.md 5.0). Native tabs mount every tab at once, so
  * nothing renders until the session and this device's registration are
- * known; signed out goes to Sign In, unregistered to Set Up.
+ * known; signed out goes to Sign In, unregistered to Set Up (unless the
+ * person continued there without notifications).
  */
 export default function TabsLayout() {
   const { data: session, isPending } = useSession();
@@ -48,7 +50,9 @@ export default function TabsLayout() {
   if (!sessionKnown || deviceId === undefined) {
     return <View style={{ flex: 1, backgroundColor: colors.background }} />;
   }
-  if (deviceId === "") return <Redirect href="/home" />;
+  // Unregistered goes to Set Up, unless the person chose to continue there
+  // without notifications (the Inbox then says they are off).
+  if (deviceId === "" && !continuedWithoutNotifications()) return <Redirect href="/home" />;
   return <SignedInTabs />;
 }
 

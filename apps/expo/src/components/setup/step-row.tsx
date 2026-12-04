@@ -1,5 +1,6 @@
 import { type SFSymbol, SymbolView } from "expo-symbols";
 import { StyleSheet, View } from "react-native";
+import { useLayout } from "../../lib/layout";
 import { spoken } from "../../ui/a11y";
 import { Button } from "../../ui/button";
 import { Cell, useStackedRows } from "../../ui/list";
@@ -16,10 +17,14 @@ export interface StepAction {
   disabled?: boolean;
 }
 
+/** Labels longer than this ("Open Settings") go under the text on iPhone widths. */
+const LONG_ACTION = 10;
+
 /**
  * One setup step (Set Up, Get Ready for Pages): its symbol (a checkmark once
  * done), what it does, and the button that does it. At accessibility text
- * sizes the button moves under the text so nothing truncates.
+ * sizes, and for a long label on iPhone widths, the button moves under the
+ * text, so the title never wraps beside it ("Allow / Notifications").
  */
 export function StepRow({
   title,
@@ -37,7 +42,8 @@ export function StepRow({
   blocked?: boolean;
   action: StepAction | null;
 }) {
-  const stacked = useStackedRows();
+  const { regular } = useLayout();
+  const stacked = useStackedRows() || (!regular && (action?.title.length ?? 0) > LONG_ACTION);
   const symbolView = (
     <SymbolView
       name={done ? "checkmark.circle.fill" : symbol}

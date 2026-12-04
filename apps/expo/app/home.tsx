@@ -21,6 +21,8 @@ import { useSession } from "../src/lib/auth";
 import { criticalAlertsEnabled, readCriticalAlertState } from "../src/lib/critical-alerts";
 import { deviceNoun, isPad } from "../src/lib/layout";
 import {
+  continuedWithoutNotifications,
+  continueWithoutNotifications,
   type NotificationPermission,
   notificationPermission,
   pagesOwner,
@@ -51,9 +53,10 @@ const WORDMARK_MAX_SCALE = 1.4;
  *   Alerts, then Done, which opens On Call. "Skip for Now" leaves the rest
  *   to the Teams tab's Finish Paging Setup card.
  *
- * Solo developers keep one row and land in the Inbox, as before. Recent
- * Deliveries show webhooks arriving while they set up. Sign out and delete
- * account live in the More menu.
+ * Denied notifications offer "Continue Without Notifications" (the Inbox
+ * then says they are off). Solo developers keep one row and land in the
+ * Inbox, as before. Recent Deliveries show webhooks arriving while they set
+ * up. Sign out and delete account live in the More menu.
  */
 export default function SetUpScreen() {
   const { data: session, isPending } = useSession();
@@ -205,6 +208,9 @@ export default function SetUpScreen() {
     return <View style={styles.pending} />;
   }
   if (ready && !paging) return <Redirect href="/inbox" />;
+  if (permission === "denied" && continuedWithoutNotifications()) {
+    return <Redirect href="/inbox" />;
+  }
 
   const owner = pagesOwner(teams);
   const headline = !paging
@@ -296,6 +302,22 @@ export default function SetUpScreen() {
           ) : null}
         </Section>
 
+        {/*
+          A denial never locks the app: the person can look around, and the
+          Inbox keeps saying notifications are off until they turn them on.
+        */}
+        {permission === "denied" ? (
+          <Button
+            accessibilityHint="Opens Hark. Nothing can notify this device until notifications are on."
+            onPress={() => {
+              continueWithoutNotifications();
+              router.replace("/inbox");
+            }}
+            style={styles.finish}
+            title="Continue Without Notifications"
+            variant="plain"
+          />
+        ) : null}
         {paging && ready ? (
           pagingDone ? (
             <Button

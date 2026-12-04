@@ -22,6 +22,7 @@ import { ANSWER_LABELS, projectNameFor } from "../../../src/components/inbox/for
 import { LiveActivityRow } from "../../../src/components/inbox/live-activity-row";
 import { ProjectRow } from "../../../src/components/inbox/project-row";
 import { type RequestAction, RequestRow } from "../../../src/components/inbox/request-row";
+import { NotificationsOffRow } from "../../../src/components/setup/notifications-off-row";
 import { ApiError, api } from "../../../src/lib/api";
 import { publishInboxCounts, useDirectory } from "../../../src/lib/app-directory";
 import { useSession } from "../../../src/lib/auth";
@@ -501,6 +502,7 @@ export default function InboxScreen() {
           )
         ) : (
           <>
+            <NotificationsOffRow />
             {requests.length > 0 ? (
               <Section detail={needsYouDetail} prominent title="Needs You">
                 {requests.map(({ item, outcome }) => (

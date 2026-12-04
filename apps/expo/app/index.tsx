@@ -19,6 +19,7 @@ import { api } from "../src/lib/api";
 import { signInWithApple } from "../src/lib/apple-auth";
 import { authClient, useSession } from "../src/lib/auth";
 import { deviceNoun } from "../src/lib/layout";
+import { continuedWithoutNotifications } from "../src/lib/setup";
 import { PENDING_JOIN_CODE_KEY } from "../src/lib/teams";
 import { Text } from "../src/ui/text";
 import { colors, radius, space } from "../src/ui/tokens";
@@ -76,7 +77,7 @@ function useSignedInRoute(signedIn: boolean): "/inbox" | "/home" | undefined {
       .then((setUp) => {
         if (!current) return;
         if (setUp) void registerThisDevice().catch(() => {});
-        setRoute(setUp ? "/inbox" : "/home");
+        setRoute(setUp || continuedWithoutNotifications() ? "/inbox" : "/home");
       });
     return () => {
       current = false;
