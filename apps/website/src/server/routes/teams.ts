@@ -4,6 +4,7 @@ import {
   MAX_PENDING_INVITES_PER_TEAM,
   MAX_TEAMS_PER_ACCOUNT,
   oncallGroupCreateSchema,
+  type ServiceDto,
   sanitizeDisplayText,
   TEAM_INVITE_TTL_SECONDS,
   type TeamInviteCreateResponse,
@@ -48,6 +49,7 @@ import {
   requireScopes,
 } from "../middleware";
 import { requestKey } from "./device-authorization";
+import { listTeamServices } from "./services";
 
 /** The person acting: a signed-in user, or the owner of an agent token. */
 export interface Actor {
@@ -434,6 +436,27 @@ async function listTeamApps(actor: Actor, teamId: string): Promise<Outcome> {
   return result({ apps: rows.map((row) => toAppDto(row, actor.id)) });
 }
 
+async function listServices(actor: Actor, teamId: string): Promise<Outcome> {
+  const current = await membership(teamId, actor.id);
+  if (!current) return TEAM_NOT_FOUND;
+  return result({
+    services: await listTeamServices(teamId, { userId: actor.id, role: current.role }),
+  });
+}
+
+/** Agents never read webhook URLs, so the field is dropped. */
+async function listServicesForAgent(actor: Actor, teamId: string): Promise<Outcome> {
+  const current = await membership(teamId, actor.id);
+  if (!current) return TEAM_NOT_FOUND;
+  const services: ServiceDto[] = await listTeamServices(teamId, {
+    userId: actor.id,
+    role: current.role,
+  });
+  return result({
+    services: services.map(({ webhookUrl: _webhookUrl, ...service }) => service),
+  });
+}
+
 async function listGroups(actor: Actor, teamId: string): Promise<Outcome> {
   if (!(await membership(teamId, actor.id))) return TEAM_NOT_FOUND;
   const groups = await db
@@ -591,6 +614,9 @@ export const teamsSessionRoute = new Hono<AuthedEnv>()
   .post("/:id/oncall", async (c) =>
     send(c, await createGroup(sessionActor(c), c.req.param("id"), await readJson(c))),
   )
+  .get("/:id/services", async (c) =>
+    send(c, await listServices(sessionActor(c), c.req.param("id"))),
+  )
   .get("/:id/pages", async (c) =>
     send(c, await teamPages(sessionActor(c), c.req.param("id"), (name) => c.req.query(name))),
   );
@@ -666,6 +692,9 @@ export const teamsAgentRoute = new Hono<AgentEnv>()
   )
   .post("/:id/oncall", requireScopes("oncall:write"), async (c) =>
     withAgent(c, async (actor) => createGroup(actor, c.req.param("id"), await readJson(c))),
+  )
+  .get("/:id/services", requireScopes("oncall:read", "services:read"), async (c) =>
+    withAgent(c, (actor) => listServicesForAgent(actor, c.req.param("id"))),
   )
   .get("/:id/pages", requireScopes("oncall:read"), async (c) =>
     withAgent(c, (actor) => teamPages(actor, c.req.param("id"), (name) => c.req.query(name))),

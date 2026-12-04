@@ -9,6 +9,7 @@ import {
   FEEDBACK_LIMIT_PER_DAY,
   FEEDBACK_LIMIT_PER_HOUR,
   feedbackCreateSchema,
+  INBOUND_FORMATS,
   INBOX_ACTIVITY_KINDS,
   INBOX_PAGE_MAX_LIMIT,
   INTERACTION_KINDS,
@@ -32,6 +33,8 @@ import {
   oncallPageCreateSchema,
   oncallPageResolveSchema,
   oncallSettingsUpdateSchema,
+  SERVICE_RECEIVED_ACTIONS,
+  SERVICE_RECEIVED_OUTCOMES,
   serviceCreateSchema,
   serviceUpdateSchema,
   TEAM_ROLES,
@@ -142,7 +145,49 @@ const schemas: Record<string, JsonSchema> = {
     url: nullableStr,
     createdAt: dateTime,
     updatedAt: dateTime,
+    oncallGroup: {
+      anyOf: [ref("ServiceOncallGroup"), { type: "null" }],
+      description: "The on-call group this service pages; null when it notifies its owner.",
+    },
+    lastReceived: {
+      anyOf: [ref("ServiceReceived"), { type: "null" }],
+      description: "The latest request received on the webhook URL; null when none.",
+    },
   }),
+  ServiceOncallGroup: object({ id: str, name: str, teamId: str, teamName: str }),
+  ServiceReceived: object({
+    id: {
+      ...str,
+      description:
+        "An event ID (`evt_…`) for notifications, an alert ID (`sal_…`) for paging requests.",
+    },
+    at: dateTime,
+    format: {
+      enum: [...INBOUND_FORMATS],
+      description:
+        "Formats Hark recognises on a service's webhook URL. `hark` is Hark's own JSON; `generic` is any other request, read on a best-effort basis.",
+    },
+    action: {
+      enum: [...SERVICE_RECEIVED_ACTIONS],
+      description: "`notify` reached the owner's devices; `trigger` and `resolve` acted on a page.",
+    },
+    title: str,
+    outcome: { enum: [...SERVICE_RECEIVED_OUTCOMES] },
+    pageId: {
+      ...nullableStr,
+      description: "The page it opened, merged into or resolved; null for notifications.",
+    },
+    test: { ...bool, description: "`true` when the sending tool marked the request as a test." },
+  }),
+  TeamService: {
+    allOf: [
+      ref("AgentService"),
+      object({
+        owner: { ...object({ userId: str, name: str }), description: "Who owns the service." },
+        manageable: { ...bool, description: "Whether the caller may edit, rotate or delete it." },
+      }),
+    ],
+  },
   ServiceCreated: object({
     service: {
       allOf: [ref("AgentService"), object({ webhookUrl: nullableStr })],
@@ -364,6 +409,20 @@ const schemas: Record<string, JsonSchema> = {
     image: nullableStr,
     role: ref("TeamRole"),
     joinedAt: dateTime,
+    readiness: {
+      ...object({
+        devices: { ...int, description: "Active iPhones and iPads registered for push." },
+        criticalAlerts: {
+          anyOf: [{ enum: [...CRITICAL_ALERT_STATES] }, { type: "null" }],
+          description: "Best Critical Alerts state across those devices; null when none reported.",
+        },
+        lastTestAcknowledgedAt: {
+          ...nullableDateTime,
+          description: "When the person last acknowledged their own test page; null when never.",
+        },
+      }),
+      description: "Whether Hark can reach a team member, for the People list.",
+    },
   }),
   TeamInvite: object({
     id: str,
@@ -483,6 +542,12 @@ const schemas: Record<string, JsonSchema> = {
     acknowledgedAt: nullableDateTime,
     resolvedBy: { anyOf: [ref("OncallPerson"), { type: "null" }] },
     resolvedAt: nullableDateTime,
+    resolvedVia: {
+      ...nullableStr,
+      description:
+        "Service name when a service's recovery report resolved the page (`resolvedBy` is then that service's owner).",
+    },
+    test: { ...bool, description: "`true` for a person's own test page." },
     source: str,
     createdAt: dateTime,
   }),
@@ -536,6 +601,9 @@ export interface AgentOperation {
 const idParam = (name = "id") => ({ name, in: "path" as const, schema: str });
 const idempotencyHeader = { name: "Idempotency-Key", in: "header" as const, schema: str };
 const wrap = (key: string, schema: JsonSchema) => object({ [key]: schema });
+
+const SERVICE_ONCALL_GROUP =
+  "`oncallGroupId` makes the service page that on-call group instead of notifying its owner's devices. The owner must belong to the group's team; a group outside your teams answers 400. `null` goes back to notifying the owner.";
 
 export type AgentMethod = "get" | "post" | "patch" | "delete";
 
@@ -592,6 +660,7 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
       request: serviceCreateSchema,
       status: 201,
       response: ref("ServiceCreated"),
+      description: SERVICE_ONCALL_GROUP,
     },
   },
   "/services/{id}": {
@@ -602,17 +671,29 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
       response: wrap("service", ref("AgentService")),
     },
     patch: {
-      summary: "Update a webhook service's title, avatar, or tap URL",
+      summary: "Update a webhook service's title, avatar, tap URL, or on-call group",
       scopes: ["services:write"],
       params: [idParam()],
       request: serviceUpdateSchema,
       response: wrap("service", ref("AgentService")),
+      description: SERVICE_ONCALL_GROUP,
     },
     delete: {
       summary: "Delete a webhook service",
       scopes: ["services:write"],
       params: [idParam()],
       response: ok,
+    },
+  },
+  "/services/{id}/received": {
+    get: {
+      summary: "List what Hark received on a service's webhook URL, newest first",
+      scopes: ["services:read"],
+      params: [
+        idParam(),
+        { name: "limit", in: "query", schema: { ...int, minimum: 1, maximum: 50, default: 20 } },
+      ],
+      response: wrap("received", arrayOf(ref("ServiceReceived"))),
     },
   },
   "/services/{id}/rotate": {
@@ -895,6 +976,14 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
       scopes: ["teams:read", "apps:read"],
       params: [idParam()],
       response: wrap("apps", arrayOf(ref("App"))),
+    },
+  },
+  "/teams/{id}/services": {
+    get: {
+      summary: "List the services that page a team's on-call groups",
+      scopes: ["oncall:read", "services:read"],
+      params: [idParam()],
+      response: wrap("services", arrayOf(ref("TeamService"))),
     },
   },
   "/teams/{id}/oncall": {

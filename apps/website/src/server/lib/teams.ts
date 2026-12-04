@@ -1,4 +1,7 @@
 import {
+  type CriticalAlertState,
+  criticalAlertStateSchema,
+  type MemberReadinessDto,
   sanitizeDisplayText,
   type TeamDto,
   type TeamInviteDto,
@@ -14,6 +17,8 @@ import {
   device,
   oncallGroup,
   oncallOverride,
+  oncallPreference,
+  service,
   team,
   teamInvite,
   teamMember,
@@ -132,6 +137,66 @@ export async function listTeams(userId: string): Promise<TeamDto[]> {
   return Promise.all(rows.map((row) => toTeamDto(row.team, row.role as TeamRole)));
 }
 
+function criticalState(value: string | null): CriticalAlertState | null {
+  const parsed = criticalAlertStateSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+const CRITICAL_RANK: Record<CriticalAlertState, number> = {
+  authorized: 3,
+  notDetermined: 2,
+  denied: 1,
+  unavailable: 0,
+};
+
+/** Nothing reported yet: no active iPhone, no Critical Alerts permission, no test ack. */
+function blankReadiness(): MemberReadinessDto {
+  return { devices: 0, criticalAlerts: null, lastTestAcknowledgedAt: null };
+}
+
+/**
+ * Readiness for a whole member list in two queries: each person's active
+ * iPhones, the best Critical Alerts state among them, and when they last
+ * acknowledged a test page.
+ */
+async function readinessFor(userIds: string[]): Promise<Map<string, MemberReadinessDto>> {
+  const readiness = new Map<string, MemberReadinessDto>();
+  if (userIds.length === 0) return readiness;
+  const [devices, preferences] = await Promise.all([
+    db
+      .select({ userId: device.userId, criticalAlerts: device.criticalAlerts })
+      .from(device)
+      .where(
+        and(inArray(device.userId, userIds), eq(device.active, true), eq(device.platform, "ios")),
+      ),
+    db
+      .select({
+        userId: oncallPreference.userId,
+        lastTestAcknowledgedAt: oncallPreference.lastTestAcknowledgedAt,
+      })
+      .from(oncallPreference)
+      .where(inArray(oncallPreference.userId, userIds)),
+  ]);
+  for (const row of devices) {
+    const entry = readiness.get(row.userId) ?? blankReadiness();
+    entry.devices += 1;
+    const state = criticalState(row.criticalAlerts);
+    if (
+      state !== null &&
+      (entry.criticalAlerts === null || CRITICAL_RANK[state] > CRITICAL_RANK[entry.criticalAlerts])
+    ) {
+      entry.criticalAlerts = state;
+    }
+    readiness.set(row.userId, entry);
+  }
+  for (const row of preferences) {
+    const entry = readiness.get(row.userId) ?? blankReadiness();
+    entry.lastTestAcknowledgedAt = row.lastTestAcknowledgedAt?.toISOString() ?? null;
+    readiness.set(row.userId, entry);
+  }
+  return readiness;
+}
+
 export async function listMembers(teamId: string): Promise<TeamMemberDto[]> {
   const rows = await db
     .select({ member: teamMember, user: userTable })
@@ -139,6 +204,7 @@ export async function listMembers(teamId: string): Promise<TeamMemberDto[]> {
     .innerJoin(userTable, eq(userTable.id, teamMember.userId))
     .where(eq(teamMember.teamId, teamId))
     .orderBy(asc(teamMember.joinedAt), asc(userTable.name));
+  const readiness = await readinessFor(rows.map(({ user }) => user.id));
   const order: Record<string, number> = { owner: 0, admin: 1, member: 2 };
   return rows
     .map(
@@ -149,6 +215,7 @@ export async function listMembers(teamId: string): Promise<TeamMemberDto[]> {
         image: user.image,
         role: member.role as TeamRole,
         joinedAt: member.joinedAt.toISOString(),
+        readiness: readiness.get(user.id) ?? blankReadiness(),
       }),
     )
     .sort((a, b) => (order[a.role] ?? 3) - (order[b.role] ?? 3));
@@ -217,7 +284,8 @@ export function revokeInvitesBy(executor: Tx | typeof db, teamId: string, userId
 /**
  * Removes a member and everything that only made sense while they belonged:
  * their sign-in state for the team's apps (so no further pass is issued),
- * their place in on-call rotations, and their overrides.
+ * their place in on-call rotations, and their overrides. Their services that
+ * page one of the team's groups pass to a remaining member.
  */
 export function removeMember(teamId: string, userId: string): boolean {
   return db.transaction((tx) => {
@@ -254,6 +322,32 @@ export function removeMember(teamId: string, userId: string): boolean {
           ),
         )
         .run();
+      // Their services that page a group keep working: the owner takes them,
+      // else the longest-serving admin, else the longest-serving member.
+      const remaining = tx
+        .select({ userId: teamMember.userId, role: teamMember.role })
+        .from(teamMember)
+        .where(eq(teamMember.teamId, teamId))
+        .orderBy(asc(teamMember.joinedAt), asc(teamMember.userId))
+        .all();
+      const successor =
+        remaining.find((member) => member.role === "owner") ??
+        remaining.find((member) => member.role === "admin") ??
+        remaining[0];
+      if (successor) {
+        tx.update(service)
+          .set({ userId: successor.userId, updatedAt: now })
+          .where(
+            and(
+              eq(service.userId, userId),
+              inArray(
+                service.oncallGroupId,
+                groups.map((group) => group.id),
+              ),
+            ),
+          )
+          .run();
+      }
     }
     return true;
   });
