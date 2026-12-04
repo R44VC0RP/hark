@@ -28,6 +28,7 @@ import type {
   OncallSettingsDto,
   OncallSettingsUpdateInput,
   OncallShiftDto,
+  PendingTeamInviteDto,
   ServiceCreatedResponse,
   ServiceDto,
   TeamDto,
@@ -215,6 +216,15 @@ export const api = {
   /** Public: works signed out. */
   previewTeamInvite: (code: string) =>
     request<TeamInvitePreviewDto>(`/api/team-invites/${encodeURIComponent(code)}`),
+  /** Open invites bound to the signed-in person's verified address, for teams they're not on. */
+  listPendingInvites: () =>
+    request<{ invites: PendingTeamInviteDto[] }>("/api/team-invites/pending"),
+  /** 404 when it was used, revoked or expired since. */
+  acceptPendingInvite: (inviteId: string) =>
+    request<TeamJoinResponse>(`/api/team-invites/pending/${encodeURIComponent(inviteId)}/accept`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
   acceptTeamInvite: (code: string) =>
     request<TeamJoinResponse>(`/api/team-invites/${encodeURIComponent(code)}/accept`, {
       method: "POST",

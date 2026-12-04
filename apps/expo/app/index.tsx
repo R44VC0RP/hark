@@ -236,7 +236,9 @@ export default function SignInScreen() {
             variant="body"
           >
             {invite
-              ? `${invite.invitedBy} invited you. Sign in to join the team on this ${deviceNoun}.`
+              ? invite.emailHint
+                ? `${invite.invitedBy} invited ${invite.emailHint}. Sign in with that address to join the team on this ${deviceNoun}.`
+                : `${invite.invitedBy} invited you. Sign in to join the team on this ${deviceNoun}.`
               : "Sign in to receive source-branded notifications from every service you connect."}
           </Text>
         </View>

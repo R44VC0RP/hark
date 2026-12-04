@@ -1,4 +1,4 @@
-import type { CriticalAlertState, EventDto } from "@hark/contracts";
+import type { CriticalAlertState, EventDto, PendingTeamInviteDto } from "@hark/contracts";
 import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
 import { Redirect, router, Stack } from "expo-router";
@@ -11,6 +11,7 @@ import {
   criticalAlertsDecided,
   TestPageStep,
 } from "../src/components/setup/paging-steps";
+import { PendingInvites } from "../src/components/setup/pending-invites";
 import { StepRow } from "../src/components/setup/step-row";
 import {
   confirmDeleteAccount,
@@ -59,6 +60,10 @@ const WORDMARK_MAX_SCALE = 1.4;
  *   rings), then Done, which opens On Call. "Skip for Now" leaves the rest
  *   to the Teams tab's Finish Paging Setup card.
  *
+ * Invites waiting for the person's address come first (someone invited by
+ * email who installed without the link): Join puts them on the team, and
+ * the rows follow what it needs. "Not Now" leaves them for later.
+ *
  * Denied notifications offer "Continue Without Notifications" (the Inbox
  * then says they are off). Solo developers keep one row and land in the
  * Inbox, as before. Recent Deliveries show webhooks arriving while they set
@@ -78,6 +83,9 @@ export default function SetUpScreen() {
   /** The teams were loaded for this account since Set Up opened (or failed to load). */
   const [teamsLoaded, setTeamsLoaded] = useState(false);
   const [skipped, setSkipped] = useState(pagingSetupSkipped);
+  /** Invites for this person's address; `null` until read. */
+  const [invites, setInvites] = useState<PendingTeamInviteDto[] | null>(null);
+  const [invitesDeferred, setInvitesDeferred] = useState(false);
   const autoRegistrationAttempted = useRef(false);
   const eventsJson = useRef("");
 
@@ -109,9 +117,20 @@ export default function SetUpScreen() {
     return () => appState.remove();
   }, [refreshPermissions]);
 
+  const refreshInvites = useCallback(async () => {
+    try {
+      setInvites((await api.listPendingInvites()).invites);
+    } catch {
+      // Offline, or a server without pending invites: Set Up goes on without them.
+      setInvites([]);
+    }
+  }, []);
+
   useEffect(() => {
-    if (session) void refreshTeams();
-  }, [session, refreshTeams]);
+    if (!session) return;
+    void refreshTeams();
+    void refreshInvites();
+  }, [session, refreshTeams, refreshInvites]);
 
   useEffect(() => {
     void SecureStore.getItemAsync(EXPO_TOKEN_KEY)
@@ -191,7 +210,7 @@ export default function SetUpScreen() {
   const onRefresh = async () => {
     setRefreshing(true);
     try {
-      await Promise.all([refreshEvents(), refreshPermissions(), refreshTeams()]);
+      await Promise.all([refreshEvents(), refreshPermissions(), refreshTeams(), refreshInvites()]);
     } finally {
       setRefreshing(false);
     }
@@ -204,6 +223,7 @@ export default function SetUpScreen() {
   const registered = registration === "registered";
   const ready = allowed && registered;
   const offerCritical = paging && criticalAlertsEnabled();
+  const offeredInvites = invitesDeferred ? [] : (invites ?? []);
   const pagingDone =
     (!offerCritical || criticalAlertsDecided(critical)) && testPage.kind === "done";
 
@@ -212,10 +232,10 @@ export default function SetUpScreen() {
   // Until permissions, the stored registration and the teams are read (a
   // moment), the rows would show the wrong steps: Allow for notifications
   // that are already on, or a solo screen for someone on call.
-  if (permission === null || !storageHydrated || !teamsLoaded) {
+  if (permission === null || !storageHydrated || !teamsLoaded || invites === null) {
     return <View style={styles.pending} />;
   }
-  if (ready && !paging) return <Redirect href="/inbox" />;
+  if (ready && !paging && offeredInvites.length === 0) return <Redirect href="/inbox" />;
   if (permission === "denied" && continuedWithoutNotifications()) {
     return <Redirect href="/inbox" />;
   }
@@ -284,6 +304,17 @@ export default function SetUpScreen() {
           {headline}
         </Text>
 
+        {offeredInvites.length > 0 ? (
+          <PendingInvites
+            email={session?.user.email}
+            invites={offeredInvites}
+            onChange={(rest, joined) => {
+              setInvites(rest);
+              if (joined) void refreshTeams();
+            }}
+          />
+        ) : null}
+
         <Section
           footer={
             lastError ? (
@@ -329,6 +360,15 @@ export default function SetUpScreen() {
             variant="plain"
           />
         ) : null}
+        {!paging && ready && offeredInvites.length > 0 ? (
+          <Button
+            accessibilityHint="Opens the Inbox. Invites stay open until they expire."
+            onPress={() => setInvitesDeferred(true)}
+            style={styles.finish}
+            title="Not Now"
+            variant="plain"
+          />
+        ) : null}
         {paging && ready ? (
           pagingDone ? (
             <Button
@@ -345,6 +385,8 @@ export default function SetUpScreen() {
               onPress={() => {
                 skipPagingSetup();
                 setSkipped(true);
+                // Skipping leaves Set Up for the Inbox; open invites wait too.
+                setInvitesDeferred(true);
               }}
               style={styles.finish}
               title="Skip for Now"

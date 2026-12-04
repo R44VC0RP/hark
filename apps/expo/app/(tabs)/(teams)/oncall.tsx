@@ -30,6 +30,7 @@ import {
   previewTeams,
   previewViewer,
 } from "../../../src/lib/inbox-preview";
+import { pagingSetupRemaining, pagingTeams, useDeviceReadiness } from "../../../src/lib/setup";
 import { escalationPolicySummary, isUnsupportedRoute, onPageClaimed } from "../../../src/lib/teams";
 import { spoken } from "../../../src/ui/a11y";
 import { Avatar } from "../../../src/ui/avatar";
@@ -157,12 +158,16 @@ export default function OncallScreen() {
   useEffect(() => onPageClaimed(() => void reload()), [reload]);
 
   // The rotation notice (`hark://oncall?setup=1`) opens On Call with its
-  // paging steps on top; once, so Back from them stays on On Call.
+  // paging steps on top when something is left to set up on this device
+  // (plain On Call otherwise); once, so Back from them stays on On Call.
+  const [readiness] = useDeviceReadiness();
   useEffect(() => {
-    if (params.setup !== "1") return;
+    if (params.setup !== "1" || !readiness || !directory) return;
     router.setParams({ setup: undefined });
-    router.push("/paging-setup");
-  }, [params.setup, router]);
+    if (pagingSetupRemaining(pagingTeams(directory.teams), readiness)) {
+      router.push("/paging-setup");
+    }
+  }, [params.setup, readiness, directory, router]);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), TICK_MS);

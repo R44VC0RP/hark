@@ -11,7 +11,7 @@ import { useSession } from "../../src/lib/auth";
 import { haptic } from "../../src/lib/haptics";
 import { PREVIEW_TEAM_ID, previewInvite } from "../../src/lib/inbox-preview";
 import { isPad } from "../../src/lib/layout";
-import { backOr } from "../../src/lib/navigation";
+import { backOr, leaveSheetThenPush } from "../../src/lib/navigation";
 import { memberCountLabel, PENDING_JOIN_CODE_KEY, roleLabel } from "../../src/lib/teams";
 import { Avatar } from "../../src/ui/avatar";
 import { EmptyState, ErrorState, isNetworkError, LoadingState } from "../../src/ui/empty-state";
@@ -37,6 +37,13 @@ type LoadFailure = { kind: "unavailable" | "network" | "other"; message?: string
  * Join a team from an invite link (DESIGN.md 5.19): who invited you, to
  * what, and one prominent Join in the sheet's bottom toolbar. Signed out,
  * the code is saved and the invite reopens right after sign-in.
+ *
+ * The preview says how the invite relates to the person looking (`viewer`),
+ * so the sheet answers before anyone taps Join: already on the team (they
+ * accepted it on the web, or earlier here) says so and opens the team; an
+ * invite bound to another address says whose it is and offers Switch
+ * Account. Older servers answer without `viewer`; Join then finds out
+ * (403, or `joined: false`).
  */
 export default function JoinTeamSheet() {
   const { data: session, isPending } = useSession();
@@ -95,6 +102,20 @@ export default function JoinTeamSheet() {
   // Sign In shows the invite while the person signs in.
   if (signedOut) return <Redirect href={{ pathname: "/", params: { invite: code } }} />;
   const email = session?.user.email ?? null;
+  const viewer = invite?.viewer;
+  /** Already on the team: told by the preview, or by Join's answer. */
+  const onTeam =
+    alreadyMember ??
+    (invite && viewer?.member && viewer.teamId
+      ? { id: viewer.teamId, name: invite.teamName }
+      : null);
+  const otherAccount = !onTeam && (wrongAccount || viewer?.emailMatches === false);
+
+  /** The team's page in Teams. */
+  const openTeam = (teamId: string) => {
+    void refreshDirectory().catch(() => {});
+    leaveSheetThenPush({ pathname: "/teams/[id]", params: { id: teamId } });
+  };
 
   /** Apps shows and highlights the team. */
   const showTeamApps = (teamId: string) => {
@@ -162,30 +183,22 @@ export default function JoinTeamSheet() {
             <View style={[styles.hero, short && styles.heroShort]}>
               <Avatar name={invite.teamName} size={short ? SHORT_AVATAR : AVATAR} />
               <Text accessibilityRole="header" align="center" variant={short ? "title2" : "title1"}>
-                {`Join ${invite.teamName} on Hark`}
+                {onTeam ? `You’re on ${onTeam.name}` : `Join ${invite.teamName} on Hark`}
               </Text>
               <Text align="center" color="secondaryLabel" variant={short ? "subheadline" : "body"}>
-                {`${invite.invitedBy} invited you. You’ll see ${invite.teamName}’s apps in Hark and can be added to its on-call rotations.`}
+                {onTeam
+                  ? "Nothing to join. The team’s apps and on-call are in Teams."
+                  : `${invite.invitedBy} invited you. You’ll see ${invite.teamName}’s apps in Hark and can be added to its on-call rotations.`}
               </Text>
             </View>
             {/*
               What happened after Join sits right under the hero, where it is
               seen first; below Details it ended under the bottom toolbar.
             */}
-            {alreadyMember ? (
+            {otherAccount ? (
               <Section>
                 <Row
-                  subtitle="Nothing changed, and the invite still works for someone else."
-                  subtitleLines={3}
-                  symbol="checkmark.circle.fill"
-                  symbolColor="accent"
-                  title={`You’re already on ${alreadyMember.name}`}
-                />
-              </Section>
-            ) : wrongAccount ? (
-              <Section>
-                <Row
-                  subtitle={`It was sent to a different email address. You’re signed in as ${email ?? "another account"}.`}
+                  subtitle={`It was sent to ${invite.emailHint ?? "a different email address"}. You’re signed in as ${email ?? "another account"}.`}
                   subtitleLines={3}
                   symbol="person.crop.circle.badge.exclamationmark"
                   symbolColor="danger"
@@ -201,8 +214,11 @@ export default function JoinTeamSheet() {
               <LabeledRow label="Invited By" value={invite.invitedBy} />
               <LabeledRow label="Role" value={roleLabel(invite.role)} />
               <LabeledRow label="Members" value={memberCountLabel(invite.memberCount)} />
-              {email ? <LabeledRow label="Joining As" value={email} /> : null}
-              {email && !alreadyMember && !wrongAccount ? (
+              {/* For another account, the notice above already says who is signed in. */}
+              {email && !onTeam && !otherAccount ? (
+                <LabeledRow label="Joining As" value={email} />
+              ) : null}
+              {email && !onTeam && !otherAccount ? (
                 <ActionRow
                   accessibilityHint="Signs out and keeps the invite for another account"
                   onPress={() => confirmSwitchAccount(code, email)}
@@ -227,16 +243,16 @@ export default function JoinTeamSheet() {
       {invite ? (
         <Stack.Toolbar placement="bottom">
           <Stack.Toolbar.Spacer />
-          {alreadyMember ? (
+          {onTeam ? (
             <Stack.Toolbar.Button
-              accessibilityHint={`Shows ${alreadyMember.name}’s apps`}
-              onPress={() => showTeamApps(alreadyMember.id)}
+              accessibilityHint={`Opens ${onTeam.name} in Teams`}
+              onPress={() => openTeam(onTeam.id)}
               tintColor={palette.accent}
               variant="prominent"
             >
-              Show Apps
+              Continue
             </Stack.Toolbar.Button>
-          ) : wrongAccount && email ? (
+          ) : otherAccount && email ? (
             <Stack.Toolbar.Button
               accessibilityHint="Signs out and keeps the invite for another account"
               onPress={() => confirmSwitchAccount(code, email)}
