@@ -301,16 +301,17 @@ function OpenPageRow({
               Acknowledge
             </Button>
           ) : null}
-          <Button
-            className={triggered ? "hidden sm:inline-flex" : undefined}
-            disabled={busyAction !== null}
-            loading={busyAction === "resolve"}
-            onClick={() => onAct("resolve")}
-            size="sm"
-            variant="secondary"
-          >
-            Resolve
-          </Button>
+          <span className={triggered ? "hidden sm:inline-flex" : "inline-flex"}>
+            <Button
+              disabled={busyAction !== null}
+              loading={busyAction === "resolve"}
+              onClick={() => onAct("resolve")}
+              size="sm"
+              variant="secondary"
+            >
+              Resolve
+            </Button>
+          </span>
         </div>
       </TableCell>
     </TableRow>
