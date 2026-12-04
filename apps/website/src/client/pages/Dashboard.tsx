@@ -21,11 +21,11 @@ import {
   LIST_PANEL,
   PageHeader,
   relativeTime,
-  SECTION,
-  SectionHeading,
+  SectionTitle,
 } from "../components/DashboardKit";
 import { ActivityItem, CopyLine, curlExample } from "../components/DashboardParts";
 import { DashboardShell } from "../components/DashboardShell";
+import { PhoneStrip } from "../components/dashboard/GetTheApp";
 import { McpClientsSection } from "../components/McpClientsSection";
 import {
   closeButton,
@@ -44,24 +44,7 @@ import {
 } from "../lib/dashboard";
 import { oauthApi } from "../lib/oauth-api";
 
-/**
- * Personal screens drop the top rule of their first section and set its
- * heading at page-title size; each also carries a visually hidden h1. They
- * keep a reading width inside the wider app shell.
- */
-const TAB_BODY =
-  "max-w-[56rem] [&>section:first-of-type]:mt-0 [&>section:first-of-type]:border-t-0 [&>section:first-of-type]:pt-0 [&>section:first-of-type_h2:first-of-type]:text-[28px] [&>section:first-of-type_h2:first-of-type]:leading-[1.15] [&>section:first-of-type_h2:first-of-type]:tracking-[-0.015em]";
-
-export function TabPage({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className={TAB_BODY}>
-      <h1 className="sr-only">{title}</h1>
-      {children}
-    </div>
-  );
-}
-
-function agentPrompt(webhookUrl: string): string {
+function agentPrompt(webhookUrl: string, devices: DeviceDto[]): string {
   const schema = {
     $schema: "https://json-schema.org/draft/2020-12/schema",
     type: "object",
@@ -93,6 +76,17 @@ function agentPrompt(webhookUrl: string): string {
         maxLength: 2048,
         description: "Optional destination opened when the notification is tapped.",
       },
+      deviceIds: {
+        type: "array",
+        minItems: 1,
+        maxItems: 50,
+        uniqueItems: true,
+        items: {
+          type: "string",
+          ...(devices.length > 0 ? { enum: devices.map((device) => device.id) } : {}),
+        },
+        description: "Optional routing targets. Omit to notify every active registered device.",
+      },
     },
   };
 
@@ -110,7 +104,14 @@ function agentPrompt(webhookUrl: string): string {
     curlExample(webhookUrl),
     "",
     "Use body for the notification message. title, imageUrl, and url are optional per-request overrides of the service defaults.",
-    "Every request is delivered to the account's registered iPhone.",
+    "Omit deviceIds to deliver to every active device. Include one or more IDs to reach only those devices.",
+    ...(devices.length > 0
+      ? [
+          "",
+          "Registered devices:",
+          ...devices.map((device) => `- ${device.deviceName ?? "iPhone"}: ${device.id}`),
+        ]
+      : []),
   ].join("\n");
 }
 
@@ -341,7 +342,13 @@ export function DashboardLayout() {
           </div>
         ) : null}
 
-        {reveal ? <WebhookReveal reveal={reveal} onDismiss={() => setReveal(null)} /> : null}
+        {reveal ? (
+          <WebhookReveal
+            devices={devices?.filter((device) => device.active) ?? []}
+            onDismiss={() => setReveal(null)}
+            reveal={reveal}
+          />
+        ) : null}
 
         <Outlet />
       </DashboardShell>
@@ -396,38 +403,49 @@ export function NotificationsTab() {
   const deliveryDeviceCount = devices?.filter((device) => device.active).length ?? null;
 
   return (
-    <TabPage title="Notifications">
-      <section aria-labelledby="services-heading" className={SECTION}>
-        <SectionHeading
-          id="services-heading"
-          title="Services"
-          description={
-            deliveryDeviceCount === null
-              ? "Each service gets a secret webhook URL."
-              : deliveryDeviceCount === 0
-                ? "No iPhone registered yet — sign in inside the Hark app to receive notifications."
-                : `Each service gets a secret webhook URL. Delivering to ${deliveryDeviceCount} registered ${deliveryDeviceCount === 1 ? "iPhone" : "iPhones"}.`
-          }
-          action={
-            <button type="button" onClick={createService} className={primaryButtonSmall}>
-              New service
-            </button>
-          }
-        />
+    <div className="max-w-[56rem]">
+      <PageHeader
+        actions={
+          <button className={primaryButtonSmall} onClick={createService} type="button">
+            New webhook
+          </button>
+        }
+        description={
+          deliveryDeviceCount === null
+            ? "Each webhook is a secret URL. POST to it and your iPhone gets a notification."
+            : deliveryDeviceCount === 0
+              ? "Each webhook is a secret URL. No iPhone is signed in yet, so requests arrive but have nowhere to go."
+              : `Each webhook is a secret URL. POST to it and ${deliveryDeviceCount === 1 ? "your iPhone gets" : `your ${deliveryDeviceCount} devices get`} a notification.`
+        }
+        title="Notifications"
+      />
+      <section aria-label="Webhooks">
         <ServiceList services={services} />
+        <p className="mt-3 text-[13px] text-ink-faint">
+          The API and <InlineCode>harkctl</InlineCode> call a webhook a service.
+        </p>
       </section>
 
       <LiveActivities activities={liveActivities} />
 
       <ActivityLog events={events} onRefresh={refreshActivity} />
-    </TabPage>
+    </div>
   );
 }
 
 export function AgentsTab() {
   const { apiTokens, setApiTokens, setMcpClients } = useDashboard();
   return (
-    <TabPage title="Agents">
+    <div className="max-w-[56rem]">
+      <PageHeader
+        actions={
+          <Link className={primaryButtonSmall} to="/dashboard/setup/agent">
+            Connect an agent
+          </Link>
+        }
+        description="Claude Code, OpenCode, Cursor or any agent can send you notifications, ask for approvals and run Live Activities."
+        title="Agents"
+      />
       <ConnectAgentSection />
       <McpClientsSection onChange={setMcpClients} />
       <AgentTokens
@@ -436,14 +454,23 @@ export function AgentsTab() {
           setApiTokens((current) => current?.filter((token) => token.id !== id) ?? current)
         }
       />
-    </TabPage>
+    </div>
   );
 }
 
 export function AppsTab() {
   const { apps, setApps, teams, user } = useDashboard();
   return (
-    <TabPage title="Apps">
+    <div className="max-w-[56rem]">
+      <PageHeader
+        actions={
+          <Link className={primaryButtonSmall} to="/dashboard/setup/app?new=1">
+            Add an app
+          </Link>
+        }
+        description="Web apps that open in Hark, already signed in. Each gets a private Hark ID, plus only what you choose to share."
+        title="Apps"
+      />
       <AppsSection
         apps={apps}
         onChanged={(next) =>
@@ -453,16 +480,25 @@ export function AppsTab() {
         teams={Array.isArray(teams) ? teams : null}
         viewerName={user.name}
       />
-    </TabPage>
+    </div>
   );
 }
 
 export function DevicesTab() {
   const { devices, refresh } = useDashboard();
   return (
-    <TabPage title="Devices">
+    <div className="max-w-[56rem]">
+      <PageHeader
+        description={
+          <>
+            Notifications, pages and Live Activities go to every active device. To reach only one,
+            pass its ID in <InlineCode>deviceIds</InlineCode>.
+          </>
+        }
+        title="Devices"
+      />
       <Devices devices={devices} onRemoved={() => void refresh()} />
-    </TabPage>
+    </div>
   );
 }
 
@@ -473,12 +509,7 @@ export function DevicesTab() {
 function ConnectAgentSection() {
   const mcpUrl = `${window.location.origin}/mcp`;
   return (
-    <section aria-labelledby="connect-heading" className={SECTION}>
-      <SectionHeading
-        id="connect-heading"
-        title="Agents"
-        description="Let Claude Code, OpenCode, Cursor or any agent send you notifications, ask for approvals and run Live Activities."
-      />
+    <section aria-label="Ways to connect">
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="hark-glass flex flex-col rounded-3xl p-5">
           <h3 className="font-medium text-white">MCP server</h3>
@@ -535,21 +566,25 @@ function AgentTokens({
   };
 
   return (
-    <section aria-labelledby="tokens-heading" className={SECTION}>
-      <SectionHeading
-        id="tokens-heading"
-        title="Agent tokens"
-        description={
+    <section aria-labelledby="tokens-heading" className="mt-9">
+      <SectionTitle
+        hint={
           <>
             Created by <InlineCode>harkctl auth login</InlineCode>. Revoke one to sign that agent
             out.
           </>
         }
+        id="tokens-heading"
+        title="Command-line agents"
       />
       {tokens === null ? <p className="py-4 text-ink-faint">Loading tokens…</p> : null}
       {tokens !== null && activeTokens.length === 0 ? (
-        <EmptyState title="No agent tokens">
-          Run <InlineCode>harkctl auth login</InlineCode> and approve it to add one.
+        <EmptyState title="No command-line agents yet">
+          Run <InlineCode>harkctl auth login</InlineCode> and approve it here, or follow{" "}
+          <Link className="hark-link" to="/dashboard/setup/agent">
+            the steps
+          </Link>
+          .
         </EmptyState>
       ) : null}
       {activeTokens.length > 0 ? (
@@ -593,9 +628,11 @@ function AgentTokens({
 }
 
 function WebhookReveal({
+  devices,
   reveal,
   onDismiss,
 }: {
+  devices: DeviceDto[];
   reveal: ServiceCreatedResponse & { kind: "created" | "rotated" };
   onDismiss: () => void;
 }) {
@@ -609,7 +646,7 @@ function WebhookReveal({
 
   const copyAgentPrompt = async () => {
     try {
-      await navigator.clipboard.writeText(agentPrompt(reveal.webhookUrl));
+      await navigator.clipboard.writeText(agentPrompt(reveal.webhookUrl, devices));
       setAgentPromptCopied(true);
     } catch {
       // Clipboard access can be unavailable outside a secure context.
@@ -633,7 +670,7 @@ function WebhookReveal({
         </button>
       </div>
       <p className="mb-4 text-sm text-ink-muted">
-        This URL is encrypted at rest and remains available from your service's copy button.
+        This URL is encrypted at rest and remains available from the webhook's copy button.
       </p>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0 flex-1 rounded-2xl bg-panel py-1 pr-1 pl-4">
@@ -713,7 +750,9 @@ function ServiceModal({
       }
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : `Could not ${service ? "update" : "create"} service`,
+        err instanceof Error
+          ? err.message
+          : `Could not ${service ? "update" : "create"} the webhook`,
       );
     } finally {
       setBusy(false);
@@ -725,7 +764,7 @@ function ServiceModal({
   return (
     <div className={`hark-modal-backdrop ${closing ? "is-closing" : ""}`}>
       <button
-        aria-label={`Close ${service ? "edit" : "new"} service dialog`}
+        aria-label={`Close ${service ? "edit" : "new"} webhook dialog`}
         className="hark-modal-dismiss"
         disabled={busy}
         onClick={() => close()}
@@ -741,7 +780,7 @@ function ServiceModal({
         <div className="mb-6 flex items-start justify-between gap-6">
           <div>
             <h2 id="service-form-title" className="text-xl font-medium text-white">
-              {service ? "Edit service" : "New service"}
+              {service ? "Edit webhook" : "New webhook"}
             </h2>
             <p className="mt-1 text-[15px] text-ink-muted">
               {service ? "Update this webhook's defaults." : "Set the defaults for this webhook."}
@@ -818,7 +857,7 @@ function ServiceModal({
                 : "Creating…"
               : service
                 ? "Save changes"
-                : "Create service"}
+                : "Create webhook"}
           </button>
         </div>
       </form>
@@ -852,17 +891,12 @@ function Devices({ devices, onRemoved }: { devices: DeviceDto[] | null; onRemove
   };
 
   return (
-    <section className={SECTION} aria-labelledby="devices-heading">
-      <SectionHeading
-        id="devices-heading"
-        title="Devices"
-        description="Webhooks, prompts, pages and Live Activities go to your active iPhone."
-      />
+    <section aria-label="Your devices">
       {devices === null ? <p className="py-4 text-ink-faint">Loading devices…</p> : null}
-      {devices?.length === 0 ? (
-        <EmptyState title="No iPhones registered yet">
-          Install Hark from the App Store and sign in with this account.
-        </EmptyState>
+      {devices !== null && !devices.some((device) => device.active) ? (
+        <div className={devices.length > 0 ? "mb-5" : ""}>
+          <PhoneStrip />
+        </div>
       ) : null}
       {devices && devices.length > 0 ? (
         <ul className={LIST_PANEL}>
@@ -923,8 +957,8 @@ function Devices({ devices, onRemoved }: { devices: DeviceDto[] | null; onRemove
 function LiveActivities({ activities }: { activities: LiveActivityDto[] | null }) {
   if (activities === null || activities.length === 0) return null;
   return (
-    <section className={SECTION} aria-labelledby="live-activities-heading">
-      <SectionHeading id="live-activities-heading" title="Live Activities" />
+    <section aria-labelledby="live-activities-heading" className="mt-9">
+      <SectionTitle id="live-activities-heading" title="Live Activities" />
       <ul className={LIST_PANEL}>
         {activities.map((activity) => (
           <li className="flex items-center justify-between gap-4 py-3.5" key={activity.id}>
@@ -950,21 +984,25 @@ function ActivityLog({
   onRefresh: () => Promise<void>;
 }) {
   return (
-    <section className={SECTION} aria-labelledby="activity-heading">
-      <SectionHeading
-        id="activity-heading"
-        title="Activity"
-        description="Latest webhook delivery attempts."
+    <section aria-labelledby="activity-heading" className="mt-9">
+      <SectionTitle
         action={
           <button type="button" onClick={() => void onRefresh()} className={rowButton}>
             Refresh
           </button>
         }
+        hint="The latest requests to your webhooks, and whether an iPhone got them."
+        id="activity-heading"
+        title="Deliveries"
       />
-      {events === null ? <p className="py-4 text-ink-faint">Loading activity…</p> : null}
+      {events === null ? <p className="py-4 text-ink-faint">Loading deliveries…</p> : null}
       {events?.length === 0 ? (
-        <EmptyState title="No webhook activity yet">
-          Deliveries show up here as soon as a service receives its first request.
+        <EmptyState title="No requests yet">
+          A request shows up here the moment a webhook receives it.{" "}
+          <Link className="hark-link" to="/dashboard/setup/webhook">
+            Send the first one
+          </Link>
+          .
         </EmptyState>
       ) : null}
       {events && events.length > 0 ? (
@@ -985,13 +1023,16 @@ function ServiceList({ services }: { services: ServiceDto[] | null }) {
   const { confirm, dialog } = useConfirm();
 
   if (services === null) {
-    return <p className="py-4 text-ink-faint">Loading services…</p>;
+    return <p className="py-4 text-ink-faint">Loading webhooks…</p>;
   }
   if (services.length === 0) {
     return (
-      <EmptyState title="No services yet">
-        Create your first service to get a secret webhook URL you can POST to from CI, cron jobs, or
-        anything else.
+      <EmptyState title="No webhooks yet">
+        A webhook is a secret URL you can POST to from CI, a cron job or anything else.{" "}
+        <Link className="hark-link" to="/dashboard/setup/webhook">
+          Create your first one
+        </Link>{" "}
+        and send it a request.
       </EmptyState>
     );
   }
@@ -1013,7 +1054,7 @@ function ServiceList({ services }: { services: ServiceDto[] | null }) {
 
   const remove = async (svc: ServiceDto) => {
     const confirmed = await confirm({
-      title: "Delete service",
+      title: "Delete webhook",
       message: `Delete “${svc.title}”? Its webhook URL stops working immediately and its activity history is removed.`,
       confirmLabel: "Delete",
       destructive: true,

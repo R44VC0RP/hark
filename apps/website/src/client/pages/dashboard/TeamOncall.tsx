@@ -18,12 +18,7 @@ import {
 } from "../../components/dashboard/ScheduleTimeline";
 import { ShiftCell } from "../../components/dashboard/ShiftCell";
 import { addLocalDays, shiftsBetween, startOfLocalDay } from "../../components/dashboard/schedule";
-import {
-  GroupModal,
-  PagingSettings,
-  rotationSummary,
-  usePageOnCall,
-} from "../../components/team/Oncall";
+import { GroupModal, rotationSummary, usePageOnCall } from "../../components/team/Oncall";
 import { primaryButtonSmall, rowButton, secondaryButton } from "../../components/ui";
 import { useTeam } from "../../lib/teams";
 
@@ -150,9 +145,13 @@ export function TeamOncall() {
 
       <ErrorText>{team.error}</ErrorText>
 
-      <section aria-label="Your paging" className="mt-9">
-        <PagingSettings />
-      </section>
+      <p className="mt-7 text-sm text-ink-faint">
+        How pages reach you (ringing, Critical Alerts) is under{" "}
+        <Link className="hark-link" to={`${team.base}/people`}>
+          People
+        </Link>
+        .
+      </p>
 
       {creating ? (
         <GroupModal

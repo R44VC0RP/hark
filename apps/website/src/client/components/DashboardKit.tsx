@@ -379,7 +379,7 @@ export function Modal({
   );
 
   const panelClass = `hark-modal-panel hark-glass hark-glass-strong outline-none ${
-    wide ? "hark-plan-panel" : "max-h-[calc(100dvh-2rem)] overflow-y-auto"
+    wide ? "hark-modal-wide" : "max-h-[calc(100dvh-2rem)] overflow-y-auto"
   }`;
 
   return (

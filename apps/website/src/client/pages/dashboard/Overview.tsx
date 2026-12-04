@@ -85,41 +85,39 @@ function Overview() {
       {pages.length > 0 ? <OpenPages pages={pages} /> : null}
 
       {loaded ? (
-        <>
-          {untouched ? (
-            <>
-              <RecipeCards recipes={recipes} />
-              <div className="mt-5">
-                <PhoneStrip />
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="mb-5 empty:hidden">
-                <PhoneStrip quietWhenReady />
-              </div>
-              {hasPhone ? <StatusStrip /> : null}
-              <UpcomingShift />
-              {unfinished.length > 0 ? (
-                <section aria-labelledby="keep-going-heading" className="mt-9">
-                  <div className="mb-3 flex items-center justify-between gap-4">
-                    <h2
-                      className="text-[17px] leading-6 font-medium text-white"
-                      id="keep-going-heading"
-                    >
-                      Set up more
-                    </h2>
-                    <Link className={`${textLink} text-sm`} to="/dashboard/setup">
-                      Everything you can set up <span aria-hidden="true">→</span>
-                    </Link>
-                  </div>
-                  <RecipeCards headingLevel={3} recipes={unfinished} />
-                </section>
-              ) : null}
-              <RecentActivity />
-            </>
-          )}
-        </>
+        untouched ? (
+          <>
+            <RecipeCards recipes={recipes} />
+            <div className="mt-5">
+              <PhoneStrip />
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="mb-5 empty:hidden">
+              <PhoneStrip quietWhenReady />
+            </div>
+            {hasPhone ? <StatusStrip /> : null}
+            <UpcomingShift />
+            {unfinished.length > 0 ? (
+              <section aria-labelledby="keep-going-heading" className="mt-9">
+                <div className="mb-3 flex items-center justify-between gap-4">
+                  <h2
+                    className="text-[17px] leading-6 font-medium text-white"
+                    id="keep-going-heading"
+                  >
+                    Set up more
+                  </h2>
+                  <Link className={`${textLink} text-sm`} to="/dashboard/setup">
+                    Everything you can set up <span aria-hidden="true">→</span>
+                  </Link>
+                </div>
+                <RecipeCards headingLevel={3} recipes={unfinished} />
+              </section>
+            ) : null}
+            <RecentActivity />
+          </>
+        )
       ) : null}
     </div>
   );

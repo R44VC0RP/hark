@@ -10,12 +10,9 @@ import {
   ErrorText,
   errorMessage,
   Field,
-  InlineCode,
   LIST_PANEL,
   Modal,
   relativeTime,
-  SECTION,
-  SectionHeading,
   Select,
   Switch,
 } from "./DashboardKit";
@@ -238,18 +235,13 @@ export function AppsSection({
   };
 
   return (
-    <section className={SECTION} aria-labelledby="apps-heading">
-      <SectionHeading
-        id="apps-heading"
-        title="Apps"
-        description="Web apps that open in Hark, already signed in. Each gets a private Hark ID, plus only what you choose to share."
-      />
+    <section aria-label="Your apps">
       {apps === null ? <p className="py-4 text-ink-faint">Loading apps…</p> : null}
       {apps?.length === 0 ? (
         <EmptyState title="No apps yet">
-          Ask your agent to add one with <InlineCode>harkctl</InlineCode>, or see the{" "}
-          <Link className="hark-link" to="/docs">
-            docs
+          Any web page can open in Hark, signed in as you.{" "}
+          <Link className="hark-link" to="/dashboard/setup/app">
+            Add your first app
           </Link>
           .
         </EmptyState>

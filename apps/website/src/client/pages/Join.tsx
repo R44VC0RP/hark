@@ -1,13 +1,22 @@
-import type { TeamInvitePreviewDto, TeamJoinResponse } from "@hark/contracts";
-import { useEffect, useState } from "react";
+import type { DeviceDto, TeamInvitePreviewDto, TeamJoinResponse } from "@hark/contracts";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import { AppleButton } from "../components/AppleButton";
 import { TeamMark } from "../components/DashboardKit";
+import {
+  GetTheApp,
+  isAppleMobile,
+  Listening,
+  sameAccountSentence,
+  useSignInProvider,
+} from "../components/dashboard/GetTheApp";
+import { CheckIcon } from "../components/dashboard/icons";
 import { GoogleButton } from "../components/GoogleButton";
-import { Brand, IOS_DOWNLOAD_URL, PAGE_COLUMN } from "../components/SiteChrome";
+import { APP_STORE_URL, Brand } from "../components/SiteChrome";
 import { primaryButton, secondaryButton, textLink } from "../components/ui";
 import { ApiRequestError, api } from "../lib/api";
-import { signInWithApple, signInWithGoogle, useSession } from "../lib/auth";
+import { signInWithApple, signInWithGoogle, signOut, useSession } from "../lib/auth";
+import { usePoll } from "../lib/dashboard";
 import { withArticle } from "../lib/teams";
 
 type Preview =
@@ -21,13 +30,21 @@ type Outcome =
   | { kind: "joined"; response: TeamJoinResponse }
   | { kind: "error"; message: string };
 
-/** `/join/:code`: preview a team invite, sign in if needed, then accept it. `/join` alone is an invalid link. */
+const TITLE = "text-[26px] leading-[1.15] font-medium tracking-[-0.015em] text-balance text-white";
+
+/**
+ * `/join/:code`: a team invite. On an iPhone or iPad it hands over to the
+ * Hark app, where joining needs one sign-in instead of two. Anywhere else it
+ * shows who is signed in, accepts the invite, and then says what is left
+ * before that person can be paged. `/join` alone is an invalid link.
+ */
 export function Join() {
   const { code = "" } = useParams();
   const { data: session, isPending } = useSession();
   const [preview, setPreview] = useState<Preview>({ kind: "loading" });
   const [outcome, setOutcome] = useState<Outcome>({ kind: "idle" });
   const [busy, setBusy] = useState(false);
+  const onAppleMobile = isAppleMobile();
 
   useEffect(() => {
     // `/join` without a code: nothing to look up.
@@ -74,14 +91,14 @@ export function Join() {
 
   return (
     <div className="flex min-h-dvh flex-col">
-      <header className={`${PAGE_COLUMN} flex h-16 items-center justify-between`}>
+      <header className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between gap-4 px-6">
         <Brand />
         {session ? (
           <span className="max-w-56 truncate text-sm text-ink-faint">{session.user.email}</span>
         ) : null}
       </header>
 
-      <main className="mx-auto flex w-full max-w-lg flex-1 items-center px-6 pb-20">
+      <main className="mx-auto flex w-full max-w-lg flex-1 items-center px-4 pb-20 sm:px-6">
         <section aria-live="polite" className="hark-glass w-full rounded-3xl p-5 sm:p-8">
           {preview.kind === "loading" ? (
             <p className="text-[15px] text-ink-faint" role="status">
@@ -91,9 +108,7 @@ export function Join() {
 
           {preview.kind === "invalid" ? (
             <>
-              <h1 className="text-[26px] leading-[1.15] font-medium tracking-[-0.015em] text-balance text-white">
-                This invite link doesn't work
-              </h1>
+              <h1 className={TITLE}>This invite link doesn't work</h1>
               <p className="mt-3 text-[15px] leading-relaxed text-ink-muted">
                 It may have expired, been revoked or already been used. Ask the person who invited
                 you for a new link.
@@ -106,9 +121,7 @@ export function Join() {
 
           {preview.kind === "error" ? (
             <>
-              <h1 className="text-[26px] leading-[1.15] font-medium tracking-[-0.015em] text-white">
-                Couldn't load this invite
-              </h1>
+              <h1 className={TITLE}>Couldn't load this invite</h1>
               <p className="mt-3 text-[15px] leading-relaxed text-ink-muted">
                 Something went wrong on our side. Refresh the page to try again.
               </p>
@@ -116,31 +129,12 @@ export function Join() {
           ) : null}
 
           {preview.kind === "ready" && outcome.kind === "joined" ? (
-            <Joined code={code} response={outcome.response} />
+            <Joined email={session?.user.email ?? null} response={outcome.response} />
           ) : null}
 
           {preview.kind === "ready" && outcome.kind !== "joined" ? (
             <>
-              <div className="flex items-center gap-3.5">
-                <TeamMark name={preview.invite.teamName} size="lg" />
-                <div className="min-w-0">
-                  <h1 className="text-[26px] leading-[1.15] font-medium tracking-[-0.015em] text-balance text-white">
-                    Join {preview.invite.teamName}
-                  </h1>
-                  <p className="mt-1 text-[15px] text-ink-muted">
-                    {preview.invite.memberCount}{" "}
-                    {preview.invite.memberCount === 1 ? "member" : "members"} on Hark
-                  </p>
-                </div>
-              </div>
-              <p className="mt-5 text-[15px] leading-relaxed text-ink-muted">
-                {preview.invite.invitedBy} invited you to join as{" "}
-                {`${withArticle(preview.invite.role)}.`} You'll get the team's apps in Hark and can
-                be added to its on-call rotations.
-              </p>
-              <p className="mt-2 text-[13px] text-ink-faint">
-                Invite expires {new Date(preview.invite.expiresAt).toLocaleDateString()}.
-              </p>
+              <InviteSummary invite={preview.invite} />
 
               {outcome.kind === "error" ? (
                 <div
@@ -151,30 +145,29 @@ export function Join() {
                 </div>
               ) : null}
 
-              {isPending ? (
+              {onAppleMobile ? (
+                <OpenInApp code={code} email={session?.user.email ?? null} />
+              ) : isPending ? (
                 <p className="mt-6 text-[15px] text-ink-faint">Checking your session…</p>
               ) : !session ? (
                 <div className="mt-6">
-                  <p className="mb-4 text-[15px] text-ink-muted">Sign in to accept the invite.</p>
+                  <p className="mb-1 text-[15px] text-white">Sign in to accept the invite.</p>
+                  <p className="mb-4 text-sm text-pretty text-ink-muted">
+                    Use the Apple or Google account you'll use in the Hark app on your iPhone. The
+                    team is added to that account.
+                  </p>
                   <div className="flex flex-wrap gap-3">
                     <AppleButton onClick={() => void signInWithApple(callbackURL)} />
                     <GoogleButton onClick={() => void signInWithGoogle(callbackURL)} />
                   </div>
                 </div>
               ) : (
-                <div className="mt-6">
-                  <button
-                    className={`${primaryButton} w-full`}
-                    disabled={busy}
-                    onClick={() => void accept()}
-                    type="button"
-                  >
-                    {busy ? "Joining…" : `Join ${preview.invite.teamName}`}
-                  </button>
-                  <p className="mt-3 text-center text-[13px] text-ink-faint">
-                    Joining as {session.user.email}
-                  </p>
-                </div>
+                <AcceptAs
+                  busy={busy}
+                  email={session.user.email}
+                  onAccept={() => void accept()}
+                  teamName={preview.invite.teamName}
+                />
               )}
             </>
           ) : null}
@@ -184,36 +177,180 @@ export function Join() {
   );
 }
 
-function Joined({ code, response }: { code: string; response: TeamJoinResponse }) {
+function InviteSummary({ invite }: { invite: TeamInvitePreviewDto }) {
+  return (
+    <>
+      <div className="flex items-center gap-3.5">
+        <TeamMark name={invite.teamName} size="lg" />
+        <div className="min-w-0">
+          <h1 className={TITLE}>Join {invite.teamName}</h1>
+          <p className="mt-1 text-[15px] text-ink-muted">
+            {invite.memberCount} {invite.memberCount === 1 ? "member" : "members"} on Hark
+          </p>
+        </div>
+      </div>
+      <p className="mt-5 text-[15px] leading-relaxed text-pretty text-ink-muted">
+        {invite.invitedBy} invited you to join as {`${withArticle(invite.role)}.`} You'll get the
+        team's apps in Hark and can take a turn on call.
+      </p>
+      <p className="mt-2 text-[13px] text-ink-faint">
+        Invite expires {new Date(invite.expiresAt).toLocaleDateString()}.
+      </p>
+    </>
+  );
+}
+
+/**
+ * iPhone and iPad: joining happens in the app, so there is one sign-in. The
+ * page only opens the app or the App Store; it never asks to sign in here.
+ */
+function OpenInApp({ code, email }: { code: string; email: string | null }) {
+  return (
+    <div className="mt-6">
+      <div className="flex flex-col gap-3">
+        <a className={`${primaryButton} w-full`} href={`hark://join/${encodeURIComponent(code)}`}>
+          Open in Hark
+        </a>
+        <a
+          className={`${secondaryButton} h-11 w-full`}
+          href={APP_STORE_URL}
+          rel="noopener noreferrer"
+        >
+          Get Hark on the App Store
+        </a>
+      </div>
+      <p className="mt-4 text-sm text-pretty text-ink-muted">
+        You join in the Hark app, where you sign in once. Don't have it yet? Get it from the App
+        Store, sign in, then open this link again.
+      </p>
+      {email ? (
+        <p className="mt-2 text-sm text-pretty text-ink-muted">
+          You're signed in on this site as <span className="text-white">{email}</span>. Use the same
+          account in the app.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Says which account is about to join, with a way to use another one first. */
+function AcceptAs({
+  email,
+  teamName,
+  busy,
+  onAccept,
+}: {
+  email: string;
+  teamName: string;
+  busy: boolean;
+  onAccept: () => void;
+}) {
+  const provider = useSignInProvider();
+  const [switching, setSwitching] = useState(false);
+  return (
+    <div className="mt-6">
+      <div className="rounded-2xl bg-panel px-4 py-3">
+        <p className="text-[13px] text-ink-faint">Joining as</p>
+        <p className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <span className="min-w-0 truncate font-medium text-white">{email}</span>
+          <button
+            className="text-sm text-ink-muted underline underline-offset-4 hover:text-white disabled:opacity-50"
+            disabled={busy || switching}
+            onClick={() => {
+              setSwitching(true);
+              // Signing out leaves this page in place, now offering both sign-in buttons.
+              void signOut().finally(() => setSwitching(false));
+            }}
+            type="button"
+          >
+            {switching ? "Signing out…" : "Use another account"}
+          </button>
+        </p>
+        <p className="mt-1.5 text-[13px] text-pretty text-ink-faint">
+          {provider ? `Signed in with ${provider}. ` : ""}Sign in to the Hark app on your iPhone
+          with this same account, or the team won't be there.
+        </p>
+      </div>
+      <button
+        className={`${primaryButton} mt-4 w-full`}
+        disabled={busy || switching}
+        onClick={onAccept}
+        type="button"
+      >
+        {busy ? "Joining…" : `Join ${teamName}`}
+      </button>
+    </div>
+  );
+}
+
+/** After accepting at a desk: what is left before this person can be paged, watched live. */
+function Joined({ response, email }: { response: TeamJoinResponse; email: string | null }) {
+  const provider = useSignInProvider();
+  const [devices, setDevices] = useState<DeviceDto[] | null>(null);
+  const load = useCallback(async () => {
+    try {
+      setDevices((await api.listDevices()).devices);
+    } catch {
+      setDevices((current) => current ?? []);
+    }
+  }, []);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  const phone = devices?.find((device) => device.active) ?? null;
+  usePoll(load, devices !== null && !phone, 3000);
+
   return (
     <>
       <div className="flex items-center gap-3.5">
         <TeamMark name={response.team.name} size="lg" />
         <div className="min-w-0">
-          <h1 className="text-[26px] leading-[1.15] font-medium tracking-[-0.015em] text-balance text-white">
-            {response.joined ? "You're in." : "You're already a member."}
+          <h1 className={TITLE}>
+            {response.joined
+              ? `You're in ${response.team.name}`
+              : `You're already in ${response.team.name}`}
           </h1>
-          <p className="mt-1 text-[15px] text-ink-muted">{response.team.name}</p>
+          <p className="mt-1 text-[15px] text-ink-muted">
+            {phone ? "And you can be paged." : "One thing left before you can be paged."}
+          </p>
         </div>
       </div>
-      <p className="mt-5 text-[15px] leading-relaxed text-ink-muted">
-        Open Hark on your iPhone to see the team's apps and get paged when you're on call.
-      </p>
-      <div className="mt-6 flex flex-col gap-3">
-        <a className={`${primaryButton} w-full`} href={`hark://join/${encodeURIComponent(code)}`}>
-          Open Hark on iPhone
-        </a>
-        <a
-          className={`${secondaryButton} h-11 w-full`}
-          href={IOS_DOWNLOAD_URL}
-          rel="noopener noreferrer"
-          target="_blank"
-        >
-          Get Hark from the App Store
-        </a>
-      </div>
-      <Link className={`${textLink} mt-5`} to={`/dashboard/teams/${response.team.id}`}>
-        Go to the team dashboard <span aria-hidden="true">→</span>
+
+      {devices === null ? (
+        <p className="mt-6 text-[15px] text-ink-faint" role="status">
+          Checking for your iPhone…
+        </p>
+      ) : phone ? (
+        <div className="mt-6 flex items-center gap-3 rounded-2xl bg-mint/10 px-4 py-3 ring-1 ring-mint/35 ring-inset">
+          <span className="grid size-8 shrink-0 place-items-center rounded-full bg-mint text-green">
+            <CheckIcon />
+          </span>
+          <p className="min-w-0 text-[15px] text-ink">
+            <span className="font-medium text-white">{phone.deviceName ?? "Your iPhone"}</span> is
+            signed in. Pages and the team's apps arrive there.
+          </p>
+        </div>
+      ) : (
+        <div className="mt-6">
+          <h2 className="text-[17px] font-medium text-white">Get Hark on your iPhone</h2>
+          <p className="mt-1 mb-4 text-sm text-pretty text-ink-muted">
+            Pages ring your iPhone, so the team can't reach you until the app is signed in.
+          </p>
+          <GetTheApp email={email} />
+          <ol className="mt-4 space-y-1.5 text-sm text-ink-muted">
+            <li>1. Install Hark from the App Store.</li>
+            <li>2. {sameAccountSentence(email, provider).replace(" there", "")}</li>
+            <li>
+              3. Allow notifications when Hark asks, and Critical Alerts so pages ring through
+              silent mode.
+            </li>
+          </ol>
+          <Listening className="mt-4">Waiting for your iPhone to sign in…</Listening>
+        </div>
+      )}
+
+      <Link className={`${textLink} mt-6`} to={`/dashboard/teams/${response.team.id}`}>
+        Open {response.team.name} <span aria-hidden="true">→</span>
       </Link>
     </>
   );

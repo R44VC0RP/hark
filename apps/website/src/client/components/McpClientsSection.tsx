@@ -2,7 +2,7 @@ import { API_TOKEN_SCOPE_DESCRIPTIONS, type OAuthClientGrantDto } from "@hark/co
 import { useCallback, useEffect, useState } from "react";
 import { oauthApi } from "../lib/oauth-api";
 import { useConfirm } from "./ConfirmDialog";
-import { EmptyState } from "./DashboardKit";
+import { EmptyState, SectionTitle } from "./DashboardKit";
 import { rowDangerButton } from "./ui";
 
 const LIST_PANEL = "hark-glass divide-y divide-line rounded-3xl px-4 sm:px-5";
@@ -62,22 +62,17 @@ export function McpClientsSection({
   };
 
   return (
-    <section className="mt-10 border-t border-line pt-8" aria-labelledby="mcp-clients-heading">
-      <div className="mb-5">
-        <h2
-          id="mcp-clients-heading"
-          className="text-[22px] leading-[1.2] font-medium tracking-[-0.01em] text-white"
-        >
-          Connected MCP clients
-        </h2>
-        <p className="mt-1.5 text-ink-muted">
-          Clients you've approved through the MCP server, and what each one can do.
-        </p>
-      </div>
+    <section aria-labelledby="mcp-clients-heading" className="mt-9">
+      <SectionTitle
+        hint="Clients you've approved through the MCP server, and what each one can do."
+        id="mcp-clients-heading"
+        title="MCP clients"
+      />
       {clients === null ? <p className="py-4 text-ink-faint">Loading clients…</p> : null}
       {clients?.length === 0 && !error ? (
         <EmptyState title="No MCP clients connected">
-          Clients you approve show up here, with what they can do.
+          Add the MCP server URL above to your agent and approve it. It shows up here with what it
+          can do.
         </EmptyState>
       ) : null}
       {clients && clients.length > 0 ? (

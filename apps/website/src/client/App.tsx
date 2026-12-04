@@ -14,11 +14,11 @@ import {
 import { Docs } from "./pages/Docs";
 import { DashboardHome } from "./pages/dashboard/Overview";
 import { Setup } from "./pages/dashboard/Setup";
-import { TeamLayout } from "./pages/dashboard/TeamLayout";
 import { AgentRecipe } from "./pages/dashboard/setup/Agent";
 import { AppRecipe } from "./pages/dashboard/setup/App";
 import { OncallRecipe } from "./pages/dashboard/setup/Oncall";
 import { WebhookRecipe } from "./pages/dashboard/setup/Webhook";
+import { TeamLayout } from "./pages/dashboard/TeamLayout";
 import { TeamApps, TeamPeople, TeamSettings } from "./pages/dashboard/TeamMore";
 import { TeamNow } from "./pages/dashboard/TeamNow";
 import { TeamOncall } from "./pages/dashboard/TeamOncall";

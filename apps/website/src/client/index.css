@@ -710,7 +710,7 @@ address {
   animation: hark-panel-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
-.hark-plan-panel {
+.hark-modal-wide {
   width: min(100%, 42rem);
   max-height: calc(100dvh - 2rem);
   overflow-y: auto;

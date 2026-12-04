@@ -13,6 +13,7 @@ import {
   SectionTitle,
 } from "../../components/DashboardKit";
 import { LeaveOrDelete, MembersSection } from "../../components/team/Members";
+import { PagingSettings } from "../../components/team/Oncall";
 import { primaryButtonSmall } from "../../components/ui";
 import { api } from "../../lib/api";
 import { PERSONAL_WORKSPACE, useDashboard, writeWorkspace } from "../../lib/dashboard";
@@ -27,13 +28,24 @@ export function TeamPeople() {
     if (invite) setParams({}, { replace: true });
   }, [invite, setParams]);
   return (
-    <MembersSection
-      members={team.members}
-      onChanged={team.refreshTeam}
-      startInviting={invite && team.manage}
-      team={team.team}
-      viewerId={team.viewer.id}
-    />
+    <div>
+      <MembersSection
+        members={team.members}
+        onChanged={team.refreshTeam}
+        startInviting={invite && team.manage}
+        team={team.team}
+        viewerId={team.viewer.id}
+      />
+      {team.members.length === 1 && team.manage ? (
+        <p className="mt-4 rounded-3xl border border-line bg-white/[0.03] px-5 py-4 text-[15px] text-ink-muted">
+          It's only you so far. Invite the people who share on-call with you, so a page has someone
+          else to go to when you don't answer.
+        </p>
+      ) : null}
+      <section aria-label="How pages reach you" className="mt-9">
+        <PagingSettings />
+      </section>
+    </div>
   );
 }
 
