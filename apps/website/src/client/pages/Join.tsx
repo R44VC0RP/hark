@@ -1,5 +1,5 @@
 import type { DeviceDto, TeamInvitePreviewDto, TeamJoinResponse } from "@hark/contracts";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { AppleButton } from "../components/AppleButton";
 import { TeamMark } from "../components/DashboardKit";
@@ -35,7 +35,10 @@ const TITLE = "text-[26px] leading-[1.15] font-medium tracking-[-0.015em] text-b
  * `/join/:code`: a team invite. On an iPhone or iPad it hands over to the
  * Hark app, where joining needs one sign-in instead of two. Anywhere else it
  * shows who is signed in, accepts the invite, and then says what is left
- * before that person can be paged. `/join` alone is an invalid link.
+ * before that person can be paged. It knows who is looking: someone already
+ * on the team, or who accepted this invite before, sees that instead of an
+ * offer to join, and an invite sent to another address says so.
+ * `/join` alone is an invalid link.
  */
 export function Join() {
   const { code = "" } = useParams();
@@ -44,7 +47,11 @@ export function Join() {
   const [outcome, setOutcome] = useState<Outcome>({ kind: "idle" });
   const [busy, setBusy] = useState(false);
   const onAppleMobile = isAppleMobile();
+  // The invite reads differently for each account, so it is looked up again when the account changes.
+  const viewerId = session?.user.id ?? null;
+  const loadedCode = useRef<string | null>(null);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: viewerId is a trigger; the request carries the session itself
   useEffect(() => {
     // `/join` without a code: nothing to look up.
     if (!code) {
@@ -52,7 +59,8 @@ export function Join() {
       return;
     }
     let cancelled = false;
-    setPreview({ kind: "loading" });
+    if (loadedCode.current !== code) setPreview({ kind: "loading" });
+    loadedCode.current = code;
     api
       .getTeamInvite(code)
       .then((invite) => {
@@ -66,7 +74,7 @@ export function Join() {
     return () => {
       cancelled = true;
     };
-  }, [code]);
+  }, [code, viewerId]);
 
   const accept = async () => {
     setBusy(true);
@@ -87,6 +95,10 @@ export function Join() {
   };
 
   const callbackURL = `/join/${encodeURIComponent(code)}`;
+  const invite = preview.kind === "ready" ? preview.invite : null;
+  // Signed in and already there: on the team, or the one who used this link.
+  const viewer = session ? (invite?.viewer ?? null) : null;
+  const alreadyIn = Boolean(viewer && (viewer.member || viewer.acceptedByViewer) && viewer.teamId);
 
   return (
     <div className="flex min-h-dvh flex-col">
@@ -128,10 +140,24 @@ export function Join() {
           ) : null}
 
           {preview.kind === "ready" && outcome.kind === "joined" ? (
-            <Joined email={session?.user.email ?? null} response={outcome.response} />
+            <Joined
+              email={session?.user.email ?? null}
+              joined={outcome.response.joined}
+              teamId={outcome.response.team.id}
+              teamName={outcome.response.team.name}
+            />
           ) : null}
 
-          {preview.kind === "ready" && outcome.kind !== "joined" ? (
+          {invite && outcome.kind !== "joined" && alreadyIn && viewer?.teamId ? (
+            <Joined
+              email={session?.user.email ?? null}
+              joined={viewer.acceptedByViewer}
+              teamId={viewer.teamId}
+              teamName={invite.teamName}
+            />
+          ) : null}
+
+          {preview.kind === "ready" && outcome.kind !== "joined" && !alreadyIn ? (
             <>
               <InviteSummary invite={preview.invite} />
 
@@ -152,14 +178,20 @@ export function Join() {
                 <div className="mt-6">
                   <p className="mb-1 text-[15px] text-white">Sign in to accept the invite.</p>
                   <p className="mb-4 text-sm text-pretty text-ink-muted">
-                    Use the Apple or Google account you'll use in the Hark app on your iPhone. The
-                    team is added to that account.
+                    {preview.invite.emailHint
+                      ? `This invite is for ${preview.invite.emailHint}, so sign in with the Apple or Google account that has that address. Use the same one in the Hark app on your iPhone.`
+                      : "Use the Apple or Google account you'll use in the Hark app on your iPhone. The team is added to that account."}
                   </p>
                   <div className="flex flex-wrap gap-3">
                     <AppleButton onClick={() => void signInWithApple(callbackURL)} />
                     <GoogleButton onClick={() => void signInWithGoogle(callbackURL)} />
                   </div>
                 </div>
+              ) : viewer?.emailMatches === false ? (
+                <WrongAccount
+                  email={session.user.email}
+                  hint={preview.invite.emailHint ?? "another address"}
+                />
               ) : (
                 <AcceptAs
                   busy={busy}
@@ -232,6 +264,35 @@ function OpenInApp({ code, email }: { code: string; email: string | null }) {
   );
 }
 
+/** The invite was sent to one address and a different account is signed in. */
+function WrongAccount({ email, hint }: { email: string; hint: string }) {
+  const [switching, setSwitching] = useState(false);
+  return (
+    <div className="mt-6">
+      <div className="rounded-2xl bg-warn/[0.07] px-4 py-3 ring-1 ring-warn/35 ring-inset">
+        <p className="text-[15px] text-pretty text-white">This invite is for {hint}.</p>
+        <p className="mt-1 text-sm text-pretty text-ink-muted">
+          You're signed in as <span className="text-white">{email}</span>, so it can't be used from
+          this account. Sign in with the account that has that address, or ask for an invite to this
+          one.
+        </p>
+      </div>
+      <button
+        className={`${primaryButton} mt-4 w-full`}
+        disabled={switching}
+        onClick={() => {
+          setSwitching(true);
+          // Signing out leaves this page in place, now offering both sign-in buttons.
+          void signOut().finally(() => setSwitching(false));
+        }}
+        type="button"
+      >
+        {switching ? "Signing out…" : "Use another account"}
+      </button>
+    </div>
+  );
+}
+
 /** Says which account is about to join, with a way to use another one first. */
 function AcceptAs({
   email,
@@ -282,8 +343,23 @@ function AcceptAs({
   );
 }
 
-/** After accepting at a desk: what is left before this person can be paged, watched live. */
-function Joined({ response, email }: { response: TeamJoinResponse; email: string | null }) {
+/**
+ * On the team: what is left before this person can be paged, watched live.
+ * Shown after accepting, to someone who opens the link again, and to someone
+ * who was on the team already.
+ */
+function Joined({
+  teamName,
+  teamId,
+  joined,
+  email,
+}: {
+  teamName: string;
+  teamId: string;
+  /** `false` when they were on the team before this invite. */
+  joined: boolean;
+  email: string | null;
+}) {
   const [devices, setDevices] = useState<DeviceDto[] | null>(null);
   const load = useCallback(async () => {
     try {
@@ -301,12 +377,10 @@ function Joined({ response, email }: { response: TeamJoinResponse; email: string
   return (
     <>
       <div className="flex items-center gap-3.5">
-        <TeamMark name={response.team.name} size="lg" />
+        <TeamMark name={teamName} size="lg" />
         <div className="min-w-0">
           <h1 className={TITLE}>
-            {response.joined
-              ? `You're in ${response.team.name}`
-              : `You're already in ${response.team.name}`}
+            {joined ? `You're in ${teamName}` : `You're already in ${teamName}`}
           </h1>
           <p className="mt-1 text-[15px] text-ink-muted">
             {phone ? "And you can be paged." : "One thing left before you can be paged."}
@@ -343,8 +417,8 @@ function Joined({ response, email }: { response: TeamJoinResponse; email: string
         </div>
       )}
 
-      <Link className={`${textLink} mt-6`} to={`/dashboard/teams/${response.team.id}`}>
-        Open {response.team.name} <span aria-hidden="true">→</span>
+      <Link className={`${textLink} mt-6`} to={`/dashboard/teams/${encodeURIComponent(teamId)}`}>
+        Open {teamName} <span aria-hidden="true">→</span>
       </Link>
     </>
   );
