@@ -1,0 +1,576 @@
+/* ==========================================================================
+   Hark Icon Motion: quiet, tactile, one-shot CSS micro-animations.
+
+   Every rule moves strictly inner SVG geometry via GPU-friendly `transform`,
+   `opacity`, or `stroke-dashoffset` so caller transforms on `<svg>` (such as
+   `-translate-y-1/2` in Select) and layout box sizes are never disturbed.
+   ========================================================================== */
+
+.hi {
+  flex-shrink: 0;
+  overflow: visible;
+  --hi-ease: var(--ui-ease-out, cubic-bezier(0.2, 0.8, 0.2, 1));
+  --hi-ease-io: var(--ui-ease-in-out, cubic-bezier(0.45, 0, 0.25, 1));
+  --hi-dur-move: var(--ui-dur-move, 200ms);
+}
+
+/* Base pivots & static stroke setup (rest pose is pixel-identical to static SVGs). */
+.hi :is(g, path, circle, rect) {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.hi-search-glass,
+.hi-chevron-down-flip,
+.hi-turn,
+.hi-phone,
+.hi-clock-min,
+.hi-clock-hour,
+.hi-repeat-spin {
+  transform-box: view-box;
+  transform-origin: 8px 8px;
+}
+
+.hi-bell-body,
+.hi-bell-clapper {
+  transform-box: view-box;
+  transform-origin: 8px 3.2px;
+}
+
+.hi-oncall-body {
+  transform-box: view-box;
+  transform-origin: 8px 3.5px;
+}
+
+.hi-home-door {
+  transform-box: view-box;
+  transform-origin: 8px 13.8px;
+}
+
+.hi-bubble {
+  transform-box: view-box;
+  transform-origin: 4.5px 13.5px;
+}
+
+.hi-docs-left,
+.hi-docs-right {
+  transform-box: view-box;
+  transform-origin: 8px 8.7px;
+}
+
+.hi-check-path,
+.hi-now-wave {
+  stroke-dasharray: 1.05;
+  stroke-dashoffset: 0;
+}
+
+/* Settings slider tracks stay locked to the hollow knobs on every frame. */
+.hi-slider-shrink {
+  stroke-dasharray: 6.5 8;
+  stroke-dashoffset: 0;
+}
+
+.hi-slider-grow {
+  stroke-dasharray: 3.6 8;
+  stroke-dashoffset: 1.6;
+}
+
+/* Apps 2x2 diagonal offsets + stagger delays. */
+.hi-apps-tl {
+  --hi-dx: -0.55px;
+  --hi-dy: -0.55px;
+  --hi-delay: 0ms;
+}
+
+.hi-apps-tr {
+  --hi-dx: 0.55px;
+  --hi-dy: -0.55px;
+  --hi-delay: 25ms;
+}
+
+.hi-apps-bl {
+  --hi-dx: -0.55px;
+  --hi-dy: 0.55px;
+  --hi-delay: 50ms;
+}
+
+.hi-apps-br {
+  --hi-dx: 0.55px;
+  --hi-dy: 0.55px;
+  --hi-delay: 75ms;
+}
+
+/* Shared directional nudge parameters. */
+.hi-chevron-right-path {
+  --hi-dx: 1.5px;
+  --hi-dy: 0px;
+}
+
+.hi-chevron-down-path {
+  --hi-dx: 0px;
+  --hi-dy: 1.1px;
+}
+
+.hi-chev-up {
+  --hi-dx: 0px;
+  --hi-dy: -0.85px;
+}
+
+.hi-chev-down {
+  --hi-dx: 0px;
+  --hi-dy: 0.85px;
+}
+
+.hi-sidebar-rail {
+  --hi-dx: -1px;
+  --hi-dy: 0px;
+}
+
+.hi-arrow-ne {
+  --hi-dx: 1.2px;
+  --hi-dy: -1.2px;
+}
+
+.hi-people-primary {
+  --hi-dx: 0px;
+  --hi-dy: -0.65px;
+}
+
+.hi-people-secondary {
+  --hi-dx: 0.85px;
+  --hi-dy: 0px;
+}
+
+.hi-home-wrap {
+  --hi-dx: 0px;
+  --hi-dy: -0.55px;
+}
+
+.hi-agents-prompt {
+  --hi-dx: 0.85px;
+  --hi-dy: 0px;
+}
+
+.hi-slider-top {
+  --hi-dx: -1.6px;
+  --hi-dy: 0px;
+}
+
+.hi-slider-bot {
+  --hi-dx: 1.6px;
+  --hi-dy: 0px;
+}
+
+/* Stateful flips/shifts always reflect open state, including under reduced motion. */
+.hi-chevron-down-flip,
+.hi-sidebar-rail-state {
+  transition: transform var(--hi-dur-move) var(--hi-ease-io);
+}
+
+:is([aria-expanded="true"], [data-state="open"]) .hi-chevron-down .hi-chevron-down-flip {
+  transform: rotate(180deg);
+}
+
+:is([aria-expanded="true"], [data-state="open"]) .hi-sidebar .hi-sidebar-rail-state {
+  transform: translateX(0.9px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Smooth forward tick while hovered on ClockIcon. */
+  .hi-clock-min,
+  .hi-clock-hour {
+    transition: transform 340ms var(--hi-ease);
+  }
+
+  /* CheckIcon draws smoothly when mounted or toggled checked.
+     Same animation name & duration as hover so leaving a checked item never replays. */
+  :is([data-checked="true"], [aria-checked="true"]) .hi-check .hi-check-path {
+    animation: hi-draw 300ms var(--hi-ease) both;
+  }
+
+  /* Trigger on parent interactive controls (hover / focus-visible / active touch),
+     direct parent hover (e.g. gallery tiles), or direct icon hover. */
+  :where(
+    :is(a, button, [role="button"], [role="menuitem"], [role="option"], [data-icon-trigger]):not(
+        :disabled,
+        [aria-disabled="true"]
+      ):is(:hover, :focus-visible, :active)
+      .hi,
+    :not(:disabled, [aria-disabled="true"]):hover > .hi,
+    .hi:hover
+  ) {
+    &.hi-search .hi-search-glass {
+      animation: hi-search-inspect 360ms var(--hi-ease) 1;
+    }
+
+    &.hi-check .hi-check-wrap {
+      animation: hi-check-settle 300ms var(--hi-ease) 1;
+    }
+
+    &.hi-check .hi-check-path {
+      animation: hi-draw 300ms var(--hi-ease) both;
+    }
+
+    &.hi-chevron-right .hi-chevron-right-path,
+    &.hi-chevron-down .hi-chevron-down-path {
+      animation: hi-nudge 280ms var(--hi-ease) 1;
+    }
+
+    &.hi-chevron-up-down .hi-chev-up,
+    &.hi-chevron-up-down .hi-chev-down {
+      animation: hi-nudge 300ms var(--hi-ease) 1;
+    }
+
+    &.hi-sidebar .hi-sidebar-rail {
+      animation: hi-nudge 320ms var(--hi-ease) 1;
+    }
+
+    &.hi-close .hi-turn,
+    &.hi-plus .hi-turn {
+      animation: hi-turn-90 280ms var(--hi-ease) 1;
+    }
+
+    &.hi-arrow-up-right .hi-arrow-ne,
+    &.hi-external .hi-arrow-ne {
+      animation: hi-nudge 300ms var(--hi-ease) 1;
+    }
+
+    &.hi-now .hi-now-wave {
+      animation: hi-draw 380ms var(--hi-ease-io) 1;
+    }
+
+    &.hi-pages .hi-bell-body {
+      animation: hi-bell-swing 420ms var(--hi-ease-io) 1;
+    }
+
+    &.hi-pages .hi-bell-clapper {
+      animation: hi-bell-swing 420ms var(--hi-ease-io) 35ms 1;
+    }
+
+    &.hi-oncall .hi-oncall-body {
+      animation: hi-oncall-nod 360ms var(--hi-ease-io) 1;
+    }
+
+    &.hi-sources .hi-sources-arrow {
+      animation: hi-sources-in 340ms var(--hi-ease) 1;
+    }
+
+    &.hi-people .hi-people-primary {
+      animation: hi-nudge 320ms var(--hi-ease) 1;
+    }
+
+    &.hi-people .hi-people-secondary {
+      animation: hi-nudge 320ms var(--hi-ease) 30ms 1;
+    }
+
+    &.hi-apps rect {
+      animation: hi-nudge 280ms var(--hi-ease) var(--hi-delay, 0ms) 1;
+    }
+
+    &.hi-settings .hi-slider-top,
+    &.hi-settings .hi-slider-bot {
+      animation: hi-nudge 380ms var(--hi-ease-io) 1;
+    }
+
+    &.hi-settings .hi-slider-shrink {
+      animation: hi-slider-shrink 380ms var(--hi-ease-io) 1;
+    }
+
+    &.hi-settings .hi-slider-grow {
+      animation: hi-slider-grow 380ms var(--hi-ease-io) 1;
+    }
+
+    &.hi-home .hi-home-wrap {
+      animation: hi-nudge 300ms var(--hi-ease) 1;
+    }
+
+    &.hi-home .hi-home-door {
+      animation: hi-door-pop 320ms var(--hi-ease) 1;
+    }
+
+    &.hi-notifications .hi-bubble {
+      animation: hi-bubble-pop 340ms var(--hi-ease) 1;
+    }
+
+    &.hi-agents .hi-agents-prompt {
+      animation: hi-nudge 280ms var(--hi-ease) 1;
+    }
+
+    &.hi-agents .hi-agents-cursor {
+      animation: hi-cursor-blink 380ms linear 1;
+    }
+
+    &.hi-devices .hi-phone {
+      animation: hi-phone-buzz 360ms var(--hi-ease-io) 1;
+    }
+
+    &.hi-docs .hi-docs-left {
+      animation: hi-docs-left 360ms var(--hi-ease) 1;
+    }
+
+    &.hi-docs .hi-docs-right {
+      animation: hi-docs-right 360ms var(--hi-ease) 30ms 1;
+    }
+
+    &.hi-clock .hi-clock-min {
+      transform: rotate(60deg);
+    }
+
+    &.hi-clock .hi-clock-hour {
+      transform: rotate(10deg);
+    }
+
+    &.hi-repeat .hi-repeat-spin {
+      animation: hi-turn-180 380ms var(--hi-ease) 1;
+    }
+  }
+
+  /* Native form siblings (Select.tsx and SearchInput.tsx). */
+  :where(select:not(:disabled):is(:hover, :focus-visible) ~ .hi-chevron-down)
+  .hi-chevron-down-path {
+    animation: hi-nudge 280ms var(--hi-ease) 1;
+  }
+
+  :where(:has(> input[type="search"]:not(:disabled):is(:hover, :focus-visible)) > .hi-search)
+    .hi-search-glass {
+    animation: hi-search-inspect 360ms var(--hi-ease) 1;
+  }
+
+  /* Keep disabled controls completely still, even when hovering directly over the SVG. */
+  :is(:disabled, [aria-disabled="true"]) .hi :is(g, path, circle, rect) {
+    animation: none;
+    transition-duration: 0.01ms;
+  }
+
+  :is(:disabled, [aria-disabled="true"]) .hi-clock :is(.hi-clock-min, .hi-clock-hour) {
+    transform: none;
+  }
+}
+
+/* Keyframes (all one-shot; symmetric rotations end on an identical silhouette). */
+@keyframes hi-nudge {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  45% {
+    transform: translate(var(--hi-dx, 0), var(--hi-dy, 0));
+  }
+}
+
+@keyframes hi-draw {
+  0% {
+    stroke-dashoffset: 1.05;
+    opacity: 0.35;
+  }
+  18% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes hi-check-settle {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(0.93);
+  }
+  70% {
+    transform: scale(1.04);
+  }
+}
+
+@keyframes hi-search-inspect {
+  0%,
+  100% {
+    transform: translate(0, 0) rotate(0deg);
+  }
+  35% {
+    transform: translate(-0.7px, -0.7px) rotate(-8deg);
+  }
+  70% {
+    transform: translate(0.35px, -0.25px) rotate(3deg);
+  }
+}
+
+@keyframes hi-turn-90 {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(90deg);
+  }
+}
+
+@keyframes hi-turn-180 {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(180deg);
+  }
+}
+
+@keyframes hi-bell-swing {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  20% {
+    transform: rotate(12deg);
+  }
+  42% {
+    transform: rotate(-9deg);
+  }
+  64% {
+    transform: rotate(5deg);
+  }
+  82% {
+    transform: rotate(-2deg);
+  }
+}
+
+@keyframes hi-oncall-nod {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  28% {
+    transform: rotate(-4deg);
+  }
+  62% {
+    transform: rotate(3deg);
+  }
+  84% {
+    transform: rotate(-1deg);
+  }
+}
+
+@keyframes hi-sources-in {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-0.7px);
+  }
+  60% {
+    transform: translateX(1.3px);
+  }
+}
+
+@keyframes hi-slider-shrink {
+  0%,
+  100% {
+    stroke-dashoffset: 0;
+  }
+  45% {
+    stroke-dashoffset: 1.6;
+  }
+}
+
+@keyframes hi-slider-grow {
+  0%,
+  100% {
+    stroke-dashoffset: 1.6;
+  }
+  45% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes hi-door-pop {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+  35% {
+    transform: scaleY(0.86);
+  }
+  70% {
+    transform: scaleY(1.06);
+  }
+}
+
+@keyframes hi-bubble-pop {
+  0%,
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+  38% {
+    transform: rotate(-5deg) scale(1.04);
+  }
+  72% {
+    transform: rotate(2deg) scale(0.99);
+  }
+}
+
+@keyframes hi-cursor-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  28% {
+    opacity: 0.15;
+  }
+  56% {
+    opacity: 1;
+  }
+  78% {
+    opacity: 0.25;
+  }
+}
+
+@keyframes hi-phone-buzz {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  20% {
+    transform: rotate(-6deg);
+  }
+  42% {
+    transform: rotate(5deg);
+  }
+  64% {
+    transform: rotate(-3deg);
+  }
+  82% {
+    transform: rotate(1.5deg);
+  }
+}
+
+@keyframes hi-docs-left {
+  0%,
+  100% {
+    transform: scaleX(1) skewY(0deg);
+  }
+  45% {
+    transform: scaleX(0.92) skewY(6deg);
+  }
+}
+
+@keyframes hi-docs-right {
+  0%,
+  100% {
+    transform: scaleX(1) skewY(0deg);
+  }
+  45% {
+    transform: scaleX(0.92) skewY(-6deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hi,
+  .hi :is(g, path, circle, rect) {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    animation-name: none;
+    transition-duration: 0.01ms;
+  }
+}
