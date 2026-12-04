@@ -48,6 +48,7 @@ export function Checkbox({
         {/* Always drawn, so the box keeps its size while the tick draws in and out. */}
         <svg
           aria-hidden="true"
+          className={checked ? "opacity-100 t-quick" : "opacity-0 t-quick"}
           fill="none"
           height="12"
           stroke="currentColor"
@@ -62,7 +63,7 @@ export function Checkbox({
             d="m2.5 6.5 2.5 2.5 4.5-5.5"
             pathLength={1}
             strokeDasharray={1}
-            strokeDashoffset={checked ? 0 : 1}
+            strokeDashoffset={checked ? 0 : 1.05}
           />
         </svg>
       </span>

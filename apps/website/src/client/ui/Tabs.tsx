@@ -81,7 +81,7 @@ export function Tabs<T extends string = string>({
     <div
       aria-label={label}
       className={cn(
-        "relative flex max-w-full min-w-0 overflow-x-auto border-b border-edge",
+        "relative flex max-w-full min-w-0 overflow-x-auto border-b border-edge [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
         className,
       )}
       ref={list}

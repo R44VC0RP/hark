@@ -61,9 +61,15 @@ export function Button({
       type={type}
     >
       {/* The label stays in the layout while loading, so the width never changes. */}
-      <span className={loading ? "contents text-transparent [&>*]:opacity-0" : "contents"}>
+      <span
+        className={
+          loading
+            ? "inline-flex items-center gap-2 text-transparent [&>*]:opacity-0"
+            : "inline-flex items-center gap-2"
+        }
+      >
         {icon ? <span className="-ml-0.5 grid size-4 place-items-center">{icon}</span> : null}
-        <span>{children}</span>
+        {children}
       </span>
       {loading ? (
         <span className="absolute inset-0 grid place-items-center">

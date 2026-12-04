@@ -11,7 +11,7 @@ export const inputStyles =
 /** sm for a dense row or a toolbar; md on a form. */
 const SIZE = {
   sm: "h-8 px-2.5 text-small",
-  md: "h-9 px-3 text-body",
+  md: "h-9 px-3 text-[16px] sm:text-body",
 };
 
 /** The label row: the name, and "Optional" beside it when it may be left empty. */
@@ -73,7 +73,7 @@ export function Textarea({
       aria-invalid={invalid || undefined}
       className={cn(
         inputStyles,
-        "min-h-[84px] resize-y px-3 py-2 text-body",
+        "min-h-[84px] resize-y px-3 py-2 text-[16px] sm:text-body",
         mono && "font-mono text-small",
         invalid && "border-critical",
         className,

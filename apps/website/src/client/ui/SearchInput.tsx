@@ -55,7 +55,7 @@ export function SearchInput({
       <SearchIcon className="ml-3 shrink-0 text-fg-muted" />
       <input
         aria-label={label}
-        className="h-full min-w-0 flex-1 bg-transparent px-2.5 text-body text-fg outline-none placeholder:text-fg-muted [&::-webkit-search-cancel-button]:hidden"
+        className="h-full min-w-0 flex-1 bg-transparent px-2.5 text-[16px] sm:text-body text-fg outline-none placeholder:text-fg-muted [&::-webkit-search-cancel-button]:hidden"
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
           if (event.key !== "Escape") return;

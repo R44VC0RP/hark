@@ -165,7 +165,7 @@ export default function Gallery() {
 
   return (
     <div className="scroll-area h-dvh bg-shell font-ui text-body text-fg" data-ui="dark">
-      <div className="mx-auto max-w-[1200px] px-6 py-8">
+      <div className="mx-auto max-w-[1200px] px-6 pt-8 pb-24">
         <h1 className="text-title font-medium">Hark UI</h1>
         <p className="mt-1 mb-6 text-fg-muted">
           Each component on the shell (left) and on the content well (right).
