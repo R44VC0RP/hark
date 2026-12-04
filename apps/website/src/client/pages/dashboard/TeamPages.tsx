@@ -340,37 +340,45 @@ function PageRow({
 
   return (
     <li className="relative py-3.5">
-      <div className="grid gap-x-4 gap-y-2 md:grid-cols-[7.75rem_minmax(0,1fr)_minmax(0,13rem)_7.5rem] md:items-center">
-        <div>
+      <div className="flex items-start gap-3 xl:grid xl:grid-cols-[7.75rem_minmax(0,1fr)_minmax(0,13rem)_7.5rem] xl:items-center xl:gap-x-4">
+        <div className="hidden xl:block">
           <PageStatusBadge status={page.status} />
         </div>
-        <div className="min-w-0">
-          <p className="flex min-w-0 items-center gap-2">
-            <Link className="truncate font-medium text-white after:absolute after:inset-0" to={to}>
-              {page.title}
-            </Link>
-            {page.repeatCount > 0 ? (
-              <span
-                className="shrink-0 text-sm text-ink-faint"
-                title={`Sent ${page.repeatCount + 1} times and merged into this page`}
+        <div className="min-w-0 flex-1 xl:contents">
+          <div className="min-w-0">
+            <p className="mb-1.5 xl:hidden">
+              <PageStatusBadge status={page.status} />
+            </p>
+            <p className="flex min-w-0 items-center gap-2">
+              <Link
+                className="truncate font-medium text-white after:absolute after:inset-0"
+                to={to}
               >
-                ×{page.repeatCount + 1}
-              </span>
-            ) : null}
-            {page.urgency === "low" ? <Badge tone="outline">Low urgency</Badge> : null}
-          </p>
-          <p className="truncate text-[13px] text-ink-faint">
-            {page.groupName} · from {page.source} ·{" "}
-            <time dateTime={page.createdAt} title={fullTime(page.createdAt)}>
-              {relativeTime(page.createdAt)}
-            </time>
-          </p>
+                {page.title}
+              </Link>
+              {page.repeatCount > 0 ? (
+                <span
+                  className="shrink-0 text-sm text-ink-faint"
+                  title={`Sent ${page.repeatCount + 1} times and merged into this page`}
+                >
+                  ×{page.repeatCount + 1}
+                </span>
+              ) : null}
+              {page.urgency === "low" ? <Badge tone="outline">Low urgency</Badge> : null}
+            </p>
+            <p className="truncate text-[13px] text-ink-faint">
+              {page.groupName} · from {page.source} ·{" "}
+              <time dateTime={page.createdAt} title={fullTime(page.createdAt)}>
+                {relativeTime(page.createdAt)}
+              </time>
+            </p>
+          </div>
+          <div className="mt-1.5 flex min-w-0 items-center gap-2 text-sm text-ink-muted xl:mt-0">
+            <PersonStack max={3} people={people} />
+            <span className="truncate">{pageOwner(page)}</span>
+          </div>
         </div>
-        <div className="flex min-w-0 items-center gap-2 text-sm text-ink-muted">
-          <PersonStack max={3} people={people} />
-          <span className="truncate">{pageOwner(page)}</span>
-        </div>
-        <div className="relative z-[1] flex md:justify-end">
+        <div className="relative z-[1] flex shrink-0 xl:justify-end">
           {page.status === "triggered" ? (
             <button
               className={`${primaryButtonSmall} h-8 px-3 text-[13px]`}

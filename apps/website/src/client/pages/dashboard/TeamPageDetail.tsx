@@ -161,7 +161,7 @@ export function TeamPageDetail() {
       />
       <ErrorText>{error}</ErrorText>
 
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_21rem] lg:items-start">
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_21rem] xl:items-start">
         <div className="min-w-0 space-y-5">
           {page.body || page.url || page.app ? (
             <section className={PANEL}>

@@ -215,9 +215,9 @@ function Summary({ now }: { now: number }) {
           </>
         ) : (
           <>
-            <p className={`${value} flex items-center gap-2`}>
+            <p className={`${value} flex flex-wrap items-center gap-x-2`}>
               <PersonStack people={onCallNow} />
-              <span className="truncate">
+              <span className="min-w-0">
                 {nameList(
                   onCallNow.map((person) =>
                     person.userId === viewer.id
@@ -307,8 +307,8 @@ function GroupRow({ group, now }: { group: OncallGroupDto; now: number }) {
   const to = `${team.base}/oncall/${group.id}`;
   return (
     <li className="py-4">
-      <div className="grid gap-x-5 gap-y-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]">
-        <div className="min-w-0">
+      <div className="grid gap-x-5 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="min-w-0 sm:col-span-2 xl:col-span-1">
           <p className="flex items-center gap-2">
             <Link
               className="truncate font-medium text-white hover:underline hover:underline-offset-4"

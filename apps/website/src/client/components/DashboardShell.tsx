@@ -133,7 +133,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         Skip to content
       </a>
 
-      <aside className="sticky top-0 hidden h-dvh w-[15.5rem] shrink-0 flex-col border-r border-line bg-paper/55 px-3 pt-4 pb-3 backdrop-blur-xl lg:flex">
+      <aside className="sticky top-0 z-30 hidden h-dvh w-[15.5rem] shrink-0 flex-col border-r border-line bg-paper/55 px-3 pt-4 pb-3 backdrop-blur-xl lg:flex">
         <div className="flex h-9 items-center px-2">
           <Brand />
         </div>
@@ -328,7 +328,7 @@ function WorkspaceSwitcher({
       </button>
       {open ? (
         <div
-          className="hark-glass hark-glass-strong absolute top-[calc(100%+8px)] left-0 z-50 w-[min(19rem,calc(100vw-2rem))] rounded-3xl p-2"
+          className="hark-glass hark-glass-strong absolute top-[calc(100%+8px)] left-0 z-50 w-[min(19rem,calc(100vw-2rem))] rounded-3xl bg-[rgb(7_54_45/0.97)] p-2"
           id={menuId}
         >
           <ul>
@@ -463,7 +463,7 @@ function AccountMenu({ placement }: { placement: "sidebar" | "header" }) {
       )}
       {open ? (
         <div
-          className={`hark-glass hark-glass-strong absolute z-50 w-64 rounded-3xl p-2 ${
+          className={`hark-glass hark-glass-strong absolute z-50 w-64 rounded-3xl bg-[rgb(7_54_45/0.97)] p-2 ${
             placement === "sidebar"
               ? "bottom-[calc(100%+8px)] left-0"
               : "top-[calc(100%+10px)] right-0"

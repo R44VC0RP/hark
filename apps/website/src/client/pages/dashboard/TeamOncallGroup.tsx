@@ -231,7 +231,7 @@ export function TeamOncallGroup() {
         <TimelineLegend overrides={overrides.length > 0} />
       </section>
 
-      <div className="mt-5 grid gap-5 lg:grid-cols-2 lg:items-start">
+      <div className="mt-5 grid gap-5 xl:grid-cols-2 xl:items-start">
         <section aria-labelledby="ladder-title" className={PANEL}>
           <SectionTitle
             hint="Who is paged, in order, until someone answers."
