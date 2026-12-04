@@ -2,7 +2,6 @@ import type { PendingTeamInviteDto } from "@hark/contracts";
 import { useState } from "react";
 import { ApiError, api } from "../../lib/api";
 import { haptic } from "../../lib/haptics";
-import { memberCountLabel } from "../../lib/teams";
 import { Section } from "../../ui/list";
 import { Text } from "../../ui/text";
 import { StepRow } from "./step-row";
@@ -72,7 +71,7 @@ export function PendingInvites({
           }}
           done={false}
           key={invite.id}
-          subtitle={`${invite.invitedBy} invited you · ${memberCountLabel(invite.memberCount)}`}
+          subtitle={`${invite.invitedBy} invited you.`}
           symbol="person.2"
           title={invite.teamName}
         />
