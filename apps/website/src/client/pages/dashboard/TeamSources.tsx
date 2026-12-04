@@ -12,6 +12,7 @@ import {
   Select,
 } from "../../components/DashboardKit";
 import { CopyLine } from "../../components/DashboardParts";
+import { ToolSteps } from "../../components/dashboard/SourceTools";
 import { primaryButtonSmall } from "../../components/ui";
 import { useDashboard } from "../../lib/dashboard";
 import { useTeam } from "../../lib/teams";
@@ -59,6 +60,17 @@ export function TeamSources() {
       {selected && groups ? (
         <>
           <SeenSources />
+
+          <section aria-labelledby="tools-title" className="mt-9">
+            <SectionTitle
+              hint="One address takes alerts from any tool. Pick yours for the three steps."
+              id="tools-title"
+              title="Where the address goes"
+            />
+            <div className={PANEL}>
+              <ToolSteps url={`${window.location.origin}/hooks/<source address>`} />
+            </div>
+          </section>
 
           <section aria-labelledby="connect-title" className="mt-9">
             <SectionTitle
