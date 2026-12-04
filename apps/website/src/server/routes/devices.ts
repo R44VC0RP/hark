@@ -8,7 +8,7 @@ import {
   liveActivityPushToStartTokenSchema,
   liveActivityUpdateTokenSchema,
 } from "@hark/contracts";
-import { and, count, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "../db";
 import { device, liveActivity, liveActivityDelivery, user as userTable } from "../db/schema";
@@ -258,23 +258,17 @@ export const devicesRoute = new Hono<AuthedEnv>()
     if (!parsed.success) {
       return c.json({ error: "Invalid device registration", issues: parsed.error.issues }, 400);
     }
-    const [existing, activeDevices, billing] = await Promise.all([
-      db
-        .select({
-          id: device.id,
-          userId: device.userId,
-          active: device.active,
-          apnsToken: device.apnsToken,
-        })
-        .from(device)
-        .where(eq(device.expoPushToken, parsed.data.expoPushToken))
-        .limit(1),
-      db
-        .select({ id: device.id })
-        .from(device)
-        .where(and(eq(device.userId, user.id), eq(device.active, true))),
-      getBilling(user),
-    ]);
+    const existing = await db
+      .select({
+        id: device.id,
+        userId: device.userId,
+        active: device.active,
+        apnsToken: device.apnsToken,
+      })
+      .from(device)
+      .where(eq(device.expoPushToken, parsed.data.expoPushToken))
+      .limit(1);
+    const billing = getBilling();
     // Signing out removes the row; otherwise the phone must prove it holds the
     // device before it moves off another account (see `mayClaimDevice`).
     const previousOwner = existing[0];
@@ -287,14 +281,6 @@ export const devicesRoute = new Hono<AuthedEnv>()
         toUserId: user.id,
         reason,
       });
-    }
-    const isAlreadyActiveForUser = existing[0]?.userId === user.id && existing[0].active;
-    if (
-      !isAlreadyActiveForUser &&
-      billing.limits.devices !== null &&
-      activeDevices.length >= billing.limits.devices
-    ) {
-      return c.json({ error: "This account has reached its active device limit." }, 402);
     }
     const now = new Date();
     const registration = db.transaction((tx) => {
@@ -315,16 +301,6 @@ export const devicesRoute = new Hono<AuthedEnv>()
         !mayClaimDevice(previous, parsed.data.apnsToken)
       ) {
         return { conflict: true as const };
-      }
-      // Re-counted here, after `getBilling` resolved: concurrent registrations
-      // cannot all pass the check above before any of them has inserted.
-      if (billing.limits.devices !== null && !(previous?.userId === user.id && previous.active)) {
-        const active = tx
-          .select({ value: count() })
-          .from(device)
-          .where(and(eq(device.userId, user.id), eq(device.active, true)))
-          .get();
-        if ((active?.value ?? 0) >= billing.limits.devices) return { limited: true as const };
       }
       const ownerChanged = Boolean(previous && previous.userId !== user.id);
       const registered = tx
@@ -395,9 +371,6 @@ export const devicesRoute = new Hono<AuthedEnv>()
     });
     if ("conflict" in registration) {
       return c.json({ error: deviceOwnedElsewhereError }, 409);
-    }
-    if ("limited" in registration) {
-      return c.json({ error: "This account has reached its active device limit." }, 402);
     }
     const { row, shouldSendWelcome } = registration;
     if (!row) {

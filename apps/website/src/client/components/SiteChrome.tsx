@@ -56,12 +56,12 @@ export function Brand() {
   );
 }
 
-type NavPage = "docs" | "pricing";
+type NavPage = "docs";
 
 /**
- * Site header: the Hark mark, Docs and Pricing, and a session-aware action
- * (Open dashboard when signed in, a Sign in menu otherwise). Narrow screens
- * keep all three, a little smaller and closer together.
+ * Site header: the Hark mark, Docs, and a session-aware action (Open
+ * dashboard when signed in, a Sign in menu otherwise). Narrow screens keep
+ * both, a little smaller and closer together.
  */
 export function SiteHeader({
   current,
@@ -80,9 +80,6 @@ export function SiteHeader({
       >
         <NavItem current={current === "docs"} to="/docs">
           Docs
-        </NavItem>
-        <NavItem current={current === "pricing"} to="/pricing">
-          Pricing
         </NavItem>
         {session ? (
           <Link className="text-white" to="/dashboard">
@@ -172,9 +169,6 @@ export function SiteFooter({ className = PAGE_COLUMN }: { className?: string }) 
         <nav aria-label="Footer" className="flex flex-wrap gap-[22px]">
           <Link className="transition-colors hover:text-white" to="/docs">
             Docs
-          </Link>
-          <Link className="transition-colors hover:text-white" to="/pricing">
-            Pricing
           </Link>
           <Link className="transition-colors hover:text-white" to="/privacy">
             Privacy

@@ -1,5 +1,4 @@
 import {
-  API_ERROR_CODE_SEAT_LIMIT,
   type CriticalAlertState,
   criticalAlertStateSchema,
   type OncallGroupDto,
@@ -49,7 +48,6 @@ import {
 } from "../db/schema";
 import { env } from "../env";
 import { checkAppUrl, toAppSummaryDto } from "./apps";
-import { checkNotificationAllowance, trackNotification } from "./billing";
 import { newId } from "./id";
 import {
   currentShift,
@@ -67,7 +65,7 @@ import {
   type PageTarget,
   sendPushMessages,
 } from "./push";
-import { memberIds, TEAM_PLAN_REQUIRED_MESSAGE, teamActive } from "./teams";
+import { memberIds } from "./teams";
 import { generatePageResponseToken, hashPageResponseToken } from "./token";
 
 export type GroupRow = typeof oncallGroup.$inferSelect;
@@ -355,6 +353,8 @@ export async function toPageDtos(rows: PageRow[]): Promise<OncallPageDto[]> {
       acknowledgedAt: row.acknowledgedAt?.toISOString() ?? null,
       resolvedBy: row.resolvedByUserId ? personOrUnknown(map, row.resolvedByUserId) : null,
       resolvedAt: row.resolvedAt?.toISOString() ?? null,
+      resolvedVia: row.resolvedVia,
+      test: row.test,
       source: row.sourceName,
       createdAt: row.createdAt.toISOString(),
     };
@@ -453,7 +453,10 @@ export async function memberPage(pageId: string, userId: string): Promise<PageRo
     )
     .where(eq(oncallPage.id, pageId))
     .limit(1);
-  return row?.page;
+  const page = row?.page;
+  // A test page is the caller's own: nobody else can fetch or act on it.
+  if (page?.test && page.createdByUserId !== userId) return undefined;
+  return page;
 }
 
 async function devicesOf(userIds: string[]) {
@@ -971,9 +974,8 @@ export type RaisePageOutcome =
   | { ok: true; status: 200 | 201; body: OncallPageCreateResponse }
   | {
       ok: false;
-      status: 400 | 402 | 429;
+      status: 400 | 429;
       error: string;
-      code?: string;
       retryAfterSeconds?: number;
     };
 
@@ -1072,14 +1074,6 @@ export async function raisePage({
   creatorUserId,
   sourceName,
 }: RaisePageInput): Promise<RaisePageOutcome> {
-  if (!(await teamActive(group.teamId))) {
-    return {
-      ok: false,
-      status: 402,
-      error: TEAM_PLAN_REQUIRED_MESSAGE,
-      code: API_ERROR_CODE_SEAT_LIMIT,
-    };
-  }
   let appId: string | null = null;
   if (input.appId) {
     const [row] = await db
@@ -1102,10 +1096,6 @@ export async function raisePage({
         body: { page: await toPageDto(merged), deduplicated: true, accepted: 0 },
       };
     }
-  }
-
-  if (!(await checkNotificationAllowance(creatorUserId))) {
-    return { ok: false, status: 429, error: "Monthly notification limit reached" };
   }
 
   const now = Date.now();
@@ -1171,7 +1161,105 @@ export async function raisePage({
 
   await recordEvent(page.id, "paged", initial, { level: 0, loop: 0 });
   const accepted = await notifyRecipients(page, group, initial, 0);
-  if (accepted > 0) await trackNotification(creatorUserId, page.id);
+  return {
+    ok: true,
+    status: 201,
+    body: { page: await toPageDto(page), deduplicated: false, accepted },
+  };
+}
+
+const TEST_PAGE_DOUBLE_TAP_MS = 10_000;
+
+/** Matches a user's open test page on a group. */
+function openTestPageFilter(groupId: string, userId: string) {
+  return and(
+    eq(oncallPage.groupId, groupId),
+    eq(oncallPage.test, true),
+    eq(oncallPage.createdByUserId, userId),
+    inArray(oncallPage.status, [...OPEN_STATUSES]),
+  );
+}
+
+/**
+ * Rings the caller's own devices with a test page, whoever is on call. A test
+ * carries no dedup key: a repeat within 10 seconds is a double tap and sends
+ * nothing new, while an older open test is resolved and a fresh one raised.
+ */
+export async function raiseTestPage(group: GroupRow, userId: string): Promise<RaisePageOutcome> {
+  const [previous] = await db
+    .select()
+    .from(oncallPage)
+    .where(openTestPageFilter(group.id, userId))
+    .limit(1);
+  if (previous) {
+    if (Date.now() - previous.createdAt.getTime() < TEST_PAGE_DOUBLE_TAP_MS) {
+      return {
+        ok: true,
+        status: 200,
+        body: { page: await toPageDto(previous), deduplicated: true, accepted: 0 },
+      };
+    }
+    await resolvePage(previous, userId, undefined);
+  }
+
+  const now = Date.now();
+  const values: typeof oncallPage.$inferInsert = {
+    id: newId("page"),
+    groupId: group.id,
+    teamId: group.teamId,
+    title: "Test Page",
+    body: "This is a test from Hark. Acknowledge it to finish.",
+    status: "triggered",
+    urgency: "high",
+    dedupKey: null,
+    escalationStep: 0,
+    // A test never escalates: it rings until acknowledged or it goes stale.
+    nextEscalationAt: null,
+    sourceName: "Hark",
+    createdByUserId: userId,
+    test: true,
+    createdAt: new Date(now),
+    updatedAt: new Date(now),
+  };
+  const created = db.transaction(
+    (tx): { page: PageRow; deduplicated: boolean } | "group" | "account" => {
+      // An overlapping request may have inserted its test after the lookup above.
+      const overlapping = tx
+        .select()
+        .from(oncallPage)
+        .where(openTestPageFilter(group.id, userId))
+        .limit(1)
+        .get();
+      if (overlapping) return { page: overlapping, deduplicated: true };
+      const limited = pageRateLimited(tx, group, userId);
+      if (limited) return limited;
+      const inserted = tx.insert(oncallPage).values(values).returning().get();
+      if (!inserted) throw new Error("Failed to create page");
+      return { page: inserted, deduplicated: false };
+    },
+  );
+  if (typeof created === "string") {
+    return {
+      ok: false,
+      status: 429,
+      error:
+        created === "group"
+          ? "On-call group page rate limit exceeded"
+          : "Account page rate limit exceeded",
+      retryAfterSeconds: 60,
+    };
+  }
+  if (created.deduplicated) {
+    return {
+      ok: true,
+      status: 200,
+      body: { page: await toPageDto(created.page), deduplicated: true, accepted: 0 },
+    };
+  }
+  const page = created.page;
+
+  await recordEvent(page.id, "paged", [userId], { level: 0, loop: 0 });
+  const accepted = await notifyRecipients(page, group, [userId], 0);
   return {
     ok: true,
     status: 201,
@@ -1233,6 +1321,9 @@ export async function escalatePage(
     .limit(1);
   if (!row) return { ok: false, status: 404, error: "Page not found" };
   const { page, group } = row;
+  if (page.test) {
+    return { ok: false, status: 409, error: "A test page can't be escalated", page };
+  }
   if (page.status !== "triggered") {
     return { ok: false, status: 409, error: `Page is already ${page.status}`, page };
   }
@@ -1322,9 +1413,6 @@ export async function escalatePage(
   const accepted =
     (await notifyRecipients(claimed, group, fresh, stepIndex + 1)) +
     (await realert(claimed, group, again));
-  if (accepted > 0 && claimed.createdByUserId) {
-    await trackNotification(claimed.createdByUserId, `${claimed.id}:${stepIndex + 1}`);
-  }
   // Hand off only once the new level is actually ringing someone.
   if (
     group.escalationMode === "hand_off" &&
@@ -1412,6 +1500,18 @@ export async function acknowledgePage(page: PageRow, userId: string): Promise<Pa
   }
   await stopRinging(updated.id);
   await recordEvent(updated.id, "acknowledged", [userId]);
+  if (updated.test) {
+    // A test page ends when its owner acknowledges it: remember that the
+    // person saw one, and close the page without telling anyone else.
+    await db
+      .insert(oncallPreference)
+      .values({ userId, lastTestAcknowledgedAt: now, updatedAt: now })
+      .onConflictDoUpdate({
+        target: oncallPreference.userId,
+        set: { lastTestAcknowledgedAt: now, updatedAt: now },
+      });
+    return resolvePage(updated, userId, undefined);
+  }
   const name = await userName(userId);
   void othersOnPage(updated.id, userId)
     .then((others) => sendClaimed(updated, others, name, "acknowledged"))
@@ -1425,6 +1525,7 @@ export async function resolvePage(
   page: PageRow,
   userId: string,
   note: string | undefined,
+  via?: string,
 ): Promise<PageTransition> {
   const now = new Date();
   const [updated] = await db
@@ -1434,6 +1535,7 @@ export async function resolvePage(
       resolvedByUserId: userId,
       resolvedAt: now,
       resolveNote: note ?? null,
+      ...(via !== undefined ? { resolvedVia: via } : {}),
       nextEscalationAt: null,
       updatedAt: now,
     })
@@ -1455,6 +1557,38 @@ export async function resolvePage(
       });
   }
   return { ok: true, page: updated };
+}
+
+/**
+ * Resolves a group's open page with this key, when a service reports that
+ * the problem is over. Null when no open page has it, or another request
+ * resolved it first.
+ */
+export async function resolvePageByKey(input: {
+  groupId: string;
+  dedupKey: string;
+  actorUserId: string;
+  via: string;
+}): Promise<PageRow | null> {
+  const [page] = await db
+    .select()
+    .from(oncallPage)
+    .where(
+      and(
+        eq(oncallPage.groupId, input.groupId),
+        eq(oncallPage.dedupKey, input.dedupKey),
+        inArray(oncallPage.status, [...OPEN_STATUSES]),
+      ),
+    )
+    .limit(1);
+  if (!page) return null;
+  const resolved = await resolvePage(
+    page,
+    input.actorUserId,
+    `Resolved by ${input.via}`,
+    input.via,
+  );
+  return resolved.ok ? resolved.page : null;
 }
 
 /** Resolves a lock-screen credential to its page and recipient. */
@@ -1523,7 +1657,8 @@ export async function listTeamPages(
   }
   const cursor = query.cursor ? decodeCursor(query.cursor) : undefined;
   if (cursor === null) return { ok: false, error: "Invalid cursor" };
-  const filters = [eq(oncallPage.teamId, teamId)];
+  // Test pages are one person's own and never appear in the team's list.
+  const filters = [eq(oncallPage.teamId, teamId), eq(oncallPage.test, false)];
   if (status === "open") filters.push(inArray(oncallPage.status, [...OPEN_STATUSES]));
   if (cursor) {
     const at = new Date(cursor.createdAt);
@@ -1564,10 +1699,40 @@ export async function openPagesFor(userId: string): Promise<OncallPageDto[]> {
       teamMember,
       and(eq(teamMember.teamId, oncallPage.teamId), eq(teamMember.userId, userId)),
     )
-    .where(inArray(oncallPage.status, [...OPEN_STATUSES]))
+    .where(
+      and(
+        inArray(oncallPage.status, [...OPEN_STATUSES]),
+        // Someone else's test page is not this person's to see.
+        or(eq(oncallPage.test, false), eq(oncallPage.createdByUserId, userId)),
+      ),
+    )
     .orderBy(desc(oncallPage.createdAt))
     .limit(50);
   return toPageDtos(rows.map((row) => row.page));
+}
+
+const TEST_PAGE_TTL_MS = 15 * 60_000;
+
+/**
+ * A test page nobody acknowledged stops ringing and closes itself after 15
+ * minutes. A page whose creator is gone is left alone.
+ */
+async function resolveStaleTestPages(now = new Date()): Promise<void> {
+  const stale = await db
+    .select({ page: oncallPage, creatorUserId: userTable.id })
+    .from(oncallPage)
+    .innerJoin(userTable, eq(userTable.id, oncallPage.createdByUserId))
+    .where(
+      and(
+        eq(oncallPage.test, true),
+        inArray(oncallPage.status, [...OPEN_STATUSES]),
+        lte(oncallPage.createdAt, new Date(now.getTime() - TEST_PAGE_TTL_MS)),
+      ),
+    )
+    .limit(50);
+  for (const { page, creatorUserId } of stale) {
+    await resolvePage(page, creatorUserId, undefined);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1608,12 +1773,13 @@ export function processDueEscalations(now = new Date()): Promise<void> {
 
 let ringing: Promise<void> | null = null;
 
-/** Escalations first (they hand ringing off), then repeat alerts. */
+/** Escalations first (they hand ringing off), then repeat alerts, then stale test pages. */
 function processOncallWork(): Promise<void> {
   if (ringing) return ringing;
   ringing = (async () => {
     await processDueEscalations();
     await processDueRings();
+    await resolveStaleTestPages();
   })()
     .catch((error: unknown) => {
       console.error("[oncall] Worker tick failed", error);

@@ -4,6 +4,7 @@ import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import { auth } from "./auth";
+import { env } from "./env";
 import { reportServerError } from "./lib/ops";
 import { canonicalOrigin, isLegacyRequest } from "./lib/origins";
 import { INTERNAL_AGENT_TOKEN } from "./middleware";
@@ -147,9 +148,17 @@ app.use("*", async (c, next) => {
 
 // Bounds memory use for unauthenticated POST bodies; accepted payloads are far smaller.
 // MCP tool calls wrap agent payloads in JSON-RPC, so /mcp gets more headroom.
+// Monitoring tools post a whole alert group to a webhook, so /hooks gets more too.
 const defaultBodyLimit = bodyLimit({ maxSize: 64 * 1024 });
 const mcpBodyLimit = bodyLimit({ maxSize: MCP_MAX_BODY_BYTES });
-app.use("*", (c, next) => (c.req.path === MCP_PATH ? mcpBodyLimit : defaultBodyLimit)(c, next));
+const hooksBodyLimit = bodyLimit({ maxSize: 256 * 1024 });
+app.use("*", (c, next) =>
+  (c.req.path === MCP_PATH
+    ? mcpBodyLimit
+    : c.req.path.startsWith("/hooks/")
+      ? hooksBodyLimit
+      : defaultBodyLimit)(c, next),
+);
 
 if (process.env.NODE_ENV !== "test") {
   app.use("*", accessLog);
@@ -178,6 +187,8 @@ app.use(MCP_PATH, noStoreByDefault);
 
 app.get("/api/health", (c) => c.json({ ok: true }));
 app.get("/oss", (c) => c.redirect("https://github.com/R44VC0RP/hark/"));
+// Hark is free and the pricing page is gone; old links land on the home page.
+app.on("GET", ["/pricing", "/pricing/"], (c) => c.redirect("/", 301));
 
 // Mounted before the static handler in index.ts so the generated markdown wins
 // over anything with the same name in dist/client.
@@ -257,6 +268,24 @@ app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
 // OAuth discovery for the MCP server, and the server itself. Tool calls are
 // dispatched through the agent routes below as the caller's grant token.
 app.route("/", oauthWellKnownRoute);
+/**
+ * Lets iOS open team invite links in the Hark app (universal links). Apple
+ * fetches it as JSON and does not follow redirects, so it is a route here
+ * rather than a static file.
+ */
+app.get("/.well-known/apple-app-site-association", (c) => {
+  if (!env.APPLE_TEAM_ID) return c.notFound();
+  return c.json({
+    applinks: {
+      details: [
+        {
+          appIDs: [`${env.APPLE_TEAM_ID}.${env.APNS_BUNDLE_ID}`],
+          components: [{ "/": "/join/*" }],
+        },
+      ],
+    },
+  });
+});
 app.route(
   "/",
   createMcpRoute(async (request, token) => app.fetch(request, { [INTERNAL_AGENT_TOKEN]: token })),

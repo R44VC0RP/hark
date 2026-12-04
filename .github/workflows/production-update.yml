@@ -134,11 +134,9 @@ jobs:
             https://hark.fyi/api/health >/dev/null
           curl --fail --show-error --silent https://hark.fyi/ \
             | grep --fixed-strings 'https://hark.fyi/ogimage.png' >/dev/null
-          # Free for personal use, $5 per team seat.
-          curl --fail --show-error --silent https://hark.fyi/pricing \
-            | grep --fixed-strings '10,000 notifications per month' >/dev/null
-          curl --fail --show-error --silent https://hark.fyi/pricing \
-            | grep --fixed-strings 'per seat per month' >/dev/null
+          # Hark is free; old pricing links land on the home page.
+          test "$(curl --silent --output /dev/null --write-out '%{http_code} %{redirect_url}' \
+            https://hark.fyi/pricing)" = "301 https://hark.fyi/"
           curl --fail --show-error --silent https://hark.fyi/robots.txt \
             | grep --fixed-strings 'Sitemap: https://hark.fyi/sitemap.xml' >/dev/null
           curl --fail --show-error --silent https://hark.fyi/sitemap.xml \
@@ -148,4 +146,4 @@ jobs:
           # The original domain keeps serving the API and redirects pages.
           curl --fail --show-error --silent https://hark.ryan.ceo/api/health >/dev/null
           test "$(curl --silent --output /dev/null --write-out '%{http_code} %{redirect_url}' \
-            https://hark.ryan.ceo/pricing)" = "301 https://hark.fyi/pricing"
+            https://hark.ryan.ceo/docs)" = "301 https://hark.fyi/docs"

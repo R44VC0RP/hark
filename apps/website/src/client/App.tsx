@@ -32,7 +32,6 @@ import { Launched } from "./pages/Launched";
 import { Privacy, Terms } from "./pages/Legal";
 import { NotFound } from "./pages/NotFound";
 import { OAuthConsent } from "./pages/OAuthConsent";
-import { Pricing } from "./pages/Pricing";
 import { Unsubscribe } from "./pages/Unsubscribe";
 
 export function App() {
@@ -79,7 +78,7 @@ export function App() {
         <Route path="/join/:code" element={<Join />} />
         <Route path="/cli/authorize" element={<CliAuthorize />} />
         <Route path="/docs" element={<Docs />} />
-        <Route path="/pricing" element={<Pricing />} />
+        <Route path="/pricing" element={<Navigate replace to="/" />} />
         <Route path="/a/launched" element={<Launched />} />
         <Route path="/privacy" element={<Privacy />} />
         <Route path="/terms" element={<Terms />} />

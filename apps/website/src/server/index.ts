@@ -13,6 +13,8 @@ import { startInteractionCallbackWorker } from "./lib/interaction-callbacks";
 import { startOncallEscalationWorker } from "./lib/oncall";
 
 const CLOSED_INVITE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+/** Hark's App Store listing, for the Smart App Banner on invite pages. */
+const IOS_APP_STORE_ID = "6794121509";
 
 /**
  * Daily hygiene: expired auth rows Better Auth never removes, invites (and their
@@ -74,15 +76,7 @@ if (existsSync(clientDir)) {
   // Vite's content-hashed /assets/* never change and can be cached for good.
   const shell = (path: string) =>
     serveStatic({ path, onFound: (_path, c) => c.header("Cache-Control", "no-cache") });
-  const documentRoutes = [
-    "/",
-    "/docs",
-    "/pricing",
-    "/a/launched",
-    "/privacy",
-    "/terms",
-    "/dashboard",
-  ];
+  const documentRoutes = ["/", "/docs", "/a/launched", "/privacy", "/terms", "/dashboard"];
   for (const path of documentRoutes) {
     const file = path === "/" ? "index.html" : `${path.slice(1)}/index.html`;
     if (existsSync(resolve(clientDir, file))) {
@@ -92,22 +86,22 @@ if (existsSync(clientDir)) {
   // Client-routed private pages reuse the noindex dashboard shell.
   if (existsSync(resolve(clientDir, "dashboard/index.html"))) {
     // `/join` without a code shows the invite page's invalid-link state.
-    const privateRoutes = [
-      "/dashboard/notifications",
-      "/dashboard/agents",
-      "/dashboard/apps",
-      "/dashboard/teams",
-      "/dashboard/teams/:teamId",
-      "/dashboard/devices",
-      "/dashboard/billing",
-      "/join",
-      "/join/:code",
-      "/oauth/consent",
-      "/unsubscribe",
-    ];
+    // Every dashboard screen is client-routed, so the shell answers them all.
+    const privateRoutes = ["/dashboard/*", "/join", "/oauth/consent", "/unsubscribe"];
     for (const path of privateRoutes) {
       app.get(path, shell("./dist/client/dashboard/index.html"));
     }
+    // An invite page also tells Safari on iPhone and iPad that Hark can open
+    // it: the Smart App Banner hands the invite link to the app.
+    const inviteShell = readFileSync(resolve(clientDir, "dashboard/index.html"), "utf8");
+    app.get("/join/:code", (c) => {
+      const code = c.req.param("code");
+      c.header("Cache-Control", "no-cache");
+      if (!/^[A-Za-z0-9_-]{16,64}$/.test(code)) return c.html(inviteShell);
+      const invite = `${new URL(env.APP_URL).origin}/join/${code}`;
+      const banner = `<meta name="apple-itunes-app" content="app-id=${IOS_APP_STORE_ID}, app-argument=${invite}">`;
+      return c.html(inviteShell.replace("</head>", `${banner}</head>`));
+    });
   }
   if (existsSync(resolve(clientDir, "cli/authorize/index.html"))) {
     app.get("/cli/authorize", shell("./dist/client/cli/authorize/index.html"));

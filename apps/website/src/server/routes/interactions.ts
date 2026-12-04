@@ -29,7 +29,7 @@ import {
 } from "../db/schema";
 import { failureBucket, track } from "../lib/analytics";
 import { resolveNotificationApp } from "../lib/apps";
-import { checkNotificationAllowance, getBilling, trackNotification } from "../lib/billing";
+import { getBilling } from "../lib/billing";
 import { newId } from "../lib/id";
 import { deliverInteractionCallbacks } from "../lib/interaction-callbacks";
 import { verifyLiveActivityInteractionCredential } from "../lib/live-activity-interaction";
@@ -384,10 +384,7 @@ export const agentRoute = new Hono<AgentEnv>()
       .where(eq(userTable.id, token.userId))
       .limit(1);
     if (!owner) return c.json({ error: "Account not found" }, 404);
-    const billing = await getBilling(owner, true);
-    if (parsed.data.deviceIds && !billing.features.deviceRouting) {
-      return c.json({ error: "Device routing requires Hark Pro" }, 402);
-    }
+    const billing = getBilling();
 
     let selectedDevices: (typeof device.$inferSelect)[];
     if (parsed.data.deviceIds) {
@@ -407,13 +404,6 @@ export const agentRoute = new Hono<AgentEnv>()
           and(eq(device.userId, token.userId), eq(device.active, true), eq(device.platform, "ios")),
         )
         .orderBy(desc(device.lastSeenAt));
-      if (billing.limits.devices !== null) {
-        selectedDevices = selectedDevices.slice(0, billing.limits.devices);
-      }
-    }
-
-    if (!(await checkNotificationAllowance(token.userId))) {
-      return c.json({ error: "Monthly notification limit reached" }, 429);
     }
 
     // Resolved after the idempotency replay checks above and before the
@@ -533,7 +523,6 @@ export const agentRoute = new Hono<AgentEnv>()
         outcome: "agent_notification",
         value: result.accepted,
       });
-      await trackNotification(token.userId, notificationId);
     }
     await db
       .update(agentNotification)
@@ -634,10 +623,7 @@ export const agentRoute = new Hono<AgentEnv>()
       .where(eq(userTable.id, token.userId))
       .limit(1);
     if (!owner) return c.json({ error: "Account not found" }, 404);
-    const billing = await getBilling(owner, true);
-    if (parsed.data.deviceIds && !billing.features.deviceRouting) {
-      return c.json({ error: "Device routing requires Hark Pro" }, 402);
-    }
+    const billing = getBilling();
 
     let selectedDevices: (typeof device.$inferSelect)[];
     if (parsed.data.deviceIds) {
@@ -657,13 +643,6 @@ export const agentRoute = new Hono<AgentEnv>()
           and(eq(device.userId, token.userId), eq(device.active, true), eq(device.platform, "ios")),
         )
         .orderBy(desc(device.lastSeenAt));
-      if (billing.limits.devices !== null) {
-        selectedDevices = selectedDevices.slice(0, billing.limits.devices);
-      }
-    }
-
-    if (!(await checkNotificationAllowance(token.userId))) {
-      return c.json({ error: "Monthly notification limit reached" }, 429);
     }
 
     const now = new Date();
@@ -809,7 +788,6 @@ export const agentRoute = new Hono<AgentEnv>()
           outcome: "interaction_live_activity",
           value: liveResult.accepted,
         });
-        await trackNotification(token.userId, row.id);
       }
       return c.json(
         {
@@ -869,7 +847,6 @@ export const agentRoute = new Hono<AgentEnv>()
         outcome: "interaction",
         value: result.accepted,
       });
-      await trackNotification(token.userId, row.id);
     }
     return c.json(
       {

@@ -397,7 +397,7 @@ function commandPlans(database, flags) {
   const days = intFlag(flags, "days", 30);
   return {
     windowDays: days,
-    note: "Plan is the last value observed on an analytics event; billing state lives in Autumn.",
+    note: "Plan is the last value observed on an analytics event.",
     lastObservedPlan: all(
       database,
       `SELECT plan, COUNT(*) AS users FROM (

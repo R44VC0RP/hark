@@ -10,7 +10,7 @@ const apnsState = vi.hoisted(() => ({
   /** Runs while a push is in flight, to simulate concurrent requests. */
   duringPush: null as null | ((input: Record<string, unknown>) => void),
 }));
-const billingState = vi.hoisted(() => ({ pro: true, serviceRate: 1000, accountRate: 1000 }));
+const billingState = vi.hoisted(() => ({ serviceRate: 1000, accountRate: 1000 }));
 
 vi.mock("../auth", () => ({
   auth: {
@@ -31,23 +31,18 @@ vi.mock("../auth", () => ({
   },
 }));
 
-vi.mock("../lib/billing", () => ({
-  getBilling: async () => ({
-    plan: billingState.pro ? "pro" : "free",
-    features: { deviceRouting: billingState.pro },
-    limits: {
-      devices: billingState.pro ? null : 1,
-      servicePerMinute: billingState.serviceRate,
-      accountPerMinute: billingState.accountRate,
+// The real billing payload with per-minute limits the tests control.
+vi.mock("../lib/billing", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/billing")>();
+  return {
+    getBilling: () => {
+      const billing = actual.getBilling();
+      billing.limits.servicePerMinute = billingState.serviceRate;
+      billing.limits.accountPerMinute = billingState.accountRate;
+      return billing;
     },
-  }),
-  checkNotificationAllowance: async () => true,
-  trackNotification: async () => undefined,
-  hasAutumn: () => false,
-  clearBillingCache: () => undefined,
-  createCheckout: async () => "https://example.test",
-  createBillingPortal: async () => "https://example.test",
-}));
+  };
+});
 
 vi.mock("../lib/apns", () => ({
   isInvalidApnsTokenReason: (reason: string | null) => reason === "Unregistered",
@@ -180,7 +175,6 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   authState.userId = "activity_user_1";
-  billingState.pro = true;
   billingState.serviceRate = 1000;
   billingState.accountRate = 1000;
   apnsCalls.length = 0;
@@ -316,21 +310,17 @@ describe("Live Activity agent routes", () => {
     );
   });
 
-  it("applies Free device caps and makes targeted routing Pro-only", async () => {
-    billingState.pro = false;
-    expect(await (await start({ title: "Free", status: "Start" })).json()).toMatchObject({
-      accepted: 1,
-    });
-    expect(apnsCalls).toHaveLength(1);
+  it("routes deviceIds for everyone and rejects foreign devices", async () => {
     const targeted = await start({
-      title: "Free",
+      title: "Targeted",
       status: "Start",
       deviceIds: ["activity_dev_2"],
     });
-    expect(targeted.status).toBe(402);
-    billingState.pro = true;
+    expect(targeted.status).toBe(201);
+    expect(await targeted.json()).toMatchObject({ accepted: 1 });
+    expect(apnsCalls).toHaveLength(1);
     const foreign = await start({
-      title: "Pro",
+      title: "Foreign",
       status: "Start",
       deviceIds: ["activity_dev_foreign"],
     });

@@ -126,10 +126,17 @@ export const service = sqliteTable(
     tokenHash: text("token_hash").notNull().unique(),
     /** AES-GCM encrypted token, used to let the owner copy the URL again. */
     tokenCiphertext: text("token_ciphertext"),
+    /** On-call group this service pages; null notifies the owner's devices. */
+    oncallGroupId: text("oncall_group_id").references((): AnySQLiteColumn => oncallGroup.id, {
+      onDelete: "set null",
+    }),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
     updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
   },
-  (table) => [index("service_user_id_idx").on(table.userId)],
+  (table) => [
+    index("service_user_id_idx").on(table.userId),
+    index("service_oncall_group_idx").on(table.oncallGroupId),
+  ],
 );
 
 /**
@@ -217,6 +224,8 @@ export const event = sqliteTable(
     summary: text("summary"),
     /** Optional web app opened on tap; delivery survives app deletion. */
     appId: text("app_id").references((): AnySQLiteColumn => app.id, { onDelete: "set null" }),
+    /** Recognised sender format when the request was not Hark's own JSON; null means `hark`. */
+    format: text("format"),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   },
   (table) => [
@@ -527,6 +536,10 @@ export const oncallPage = sqliteTable(
     }),
     resolvedAt: integer("resolved_at", { mode: "timestamp_ms" }),
     resolveNote: text("resolve_note"),
+    /** Service title when a service's recovery report resolved the page. */
+    resolvedVia: text("resolved_via"),
+    /** A person's own test page: rings only them and resolves when they acknowledge. */
+    test: integer("test", { mode: "boolean" }).notNull().default(false),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
     updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
   },
@@ -610,8 +623,40 @@ export const oncallPreference = sqliteTable("oncall_preference", {
     .default(true),
   /** Overrides the group's repeat interval for this person; null uses the group's. */
   ringIntervalSeconds: integer("ring_interval_seconds"),
+  /** When the person last acknowledged their own test page. */
+  lastTestAcknowledgedAt: integer("last_test_acknowledged_at", { mode: "timestamp_ms" }),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 });
+
+/**
+ * One request received on a paging service's webhook URL and what it did.
+ * Notifications are logged as `event` rows instead.
+ */
+export const serviceAlert = sqliteTable(
+  "service_alert",
+  {
+    id: text("id").primaryKey(),
+    serviceId: text("service_id")
+      .notNull()
+      .references(() => service.id, { onDelete: "cascade" }),
+    /** An `InboundFormat`. */
+    format: text("format").notNull(),
+    /** `trigger` or `resolve`. */
+    action: text("action").notNull(),
+    /** The sender's key for the problem, before it is scoped to the service. */
+    key: text("key").notNull(),
+    title: text("title").notNull(),
+    severity: text("severity"),
+    /** `paged`, `merged`, `resolved`, `ignored` or `failed`. */
+    outcome: text("outcome").notNull(),
+    pageId: text("page_id").references((): AnySQLiteColumn => oncallPage.id, {
+      onDelete: "set null",
+    }),
+    test: integer("test", { mode: "boolean" }).notNull().default(false),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [index("service_alert_service_created_idx").on(table.serviceId, table.createdAt)],
+);
 
 /** ES256 keys that sign Hark passes. Private keys are stored encrypted. */
 export const appSigningKey = sqliteTable("app_signing_key", {

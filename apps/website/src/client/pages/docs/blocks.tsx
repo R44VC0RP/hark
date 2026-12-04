@@ -10,7 +10,6 @@ import {
   Lead,
   Note,
   P,
-  PlanTable,
   RouteTable,
   Steps,
   StylePreviews,
@@ -88,8 +87,6 @@ function Block({ block }: { block: DocBlock }) {
           return <FieldTable caption={block.caption} nameHeader="Flag" rows={block.rows} />;
         case "route":
           return <RouteTable caption={block.caption} rows={block.rows} />;
-        case "plan":
-          return <PlanTable caption={block.caption} rows={block.rows} />;
       }
   }
 }

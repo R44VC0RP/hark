@@ -21,7 +21,6 @@ import type {
   OncallSettingsDto,
   OncallSettingsUpdateInput,
   OncallShiftDto,
-  PricingPlansDto,
   ServiceCreatedResponse,
   ServiceCreateInput,
   ServiceDto,
@@ -138,7 +137,6 @@ export const api = {
   deleteService: (id: string) => request<{ ok: true }>(`/api/services/${id}`, { method: "DELETE" }),
   listDevices: () => request<{ devices: DeviceDto[] }>("/api/devices"),
   removeDevice: (id: string) => request<{ ok: true }>(`/api/devices/${id}`, { method: "DELETE" }),
-  getPricingPlans: () => request<PricingPlansDto>("/api/billing/plans"),
   listEvents: (limit = 50) => request<{ events: EventDto[] }>(`/api/events?limit=${limit}`),
   listLiveActivities: () => request<{ activities: LiveActivityDto[] }>("/api/activities"),
   /** Everything delivered to the viewer, newest first; `notification:` ids came from an agent. */

@@ -1,5 +1,4 @@
 import {
-  API_ERROR_CODE_SEAT_LIMIT,
   type AppDto,
   HARK_PAGE_CATEGORY_ID,
   type OncallGroupDto,
@@ -23,12 +22,6 @@ import { formatTimeUntil } from "./dates";
 /** A bare 404 without a server code: the server predates teams / on-call. */
 export function isUnsupportedRoute(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404 && error.code === undefined;
-}
-
-export function isSeatLimitError(error: unknown): boolean {
-  return (
-    error instanceof ApiError && (error.code === API_ERROR_CODE_SEAT_LIMIT || error.status === 402)
-  );
 }
 
 export interface TeamSection {
@@ -73,15 +66,6 @@ export function groupAppsByTeam(
 
 export function memberCountLabel(count: number): string {
   return count === 1 ? "1 member" : `${count} members`;
-}
-
-export function seatsLabel(seats: TeamDto["seats"]): string {
-  return seats.used === 1 ? "1 seat" : `${seats.used} seats`;
-}
-
-/** No seat for another person: a team without the Team plan has 0 seats to fill. */
-export function seatsFull(seats: TeamDto["seats"]): boolean {
-  return seats.available !== null && seats.used >= seats.available;
 }
 
 export function roleLabel(role: TeamRole): string {
@@ -236,9 +220,6 @@ export function claimedPageId(candidate: unknown): string | null {
 
 /** SecureStore key holding an invite code opened while signed out. */
 export const PENDING_JOIN_CODE_KEY = "hark.team.pendingJoinCode";
-
-/** Where team owners start the Team plan (billing lives on the web). */
-export const TEAM_BILLING_URL = "https://hark.fyi/dashboard";
 
 type PageClaimedListener = (pageId: string) => void;
 const pageClaimedListeners = new Set<PageClaimedListener>();

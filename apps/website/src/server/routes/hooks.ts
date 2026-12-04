@@ -1,5 +1,11 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { type WebhookResponse, webhookRequestSchema } from "@hark/contracts";
+import {
+  INBOUND_FORMATS,
+  type InboundFormat,
+  type WebhookRequest,
+  type WebhookResponse,
+  webhookRequestSchema,
+} from "@hark/contracts";
 import { and, count, desc, eq, gte, inArray, isNull } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "../db";
@@ -15,9 +21,10 @@ import {
 import { env } from "../env";
 import { failureBucket, track } from "../lib/analytics";
 import { resolveNotificationApp } from "../lib/apps";
-import { checkNotificationAllowance, getBilling, trackNotification } from "../lib/billing";
+import { getBilling } from "../lib/billing";
 import { newId } from "../lib/id";
-import { idempotentPageConflict } from "../lib/oncall";
+import { looksNative, recognizeGeneric, recognizeVendor, toInboundRequest } from "../lib/inbound";
+import { idempotentPageConflict, memberGroup } from "../lib/oncall";
 import { resolveProjectForDelivery } from "../lib/projects";
 import {
   buildInteractionPushMessages,
@@ -27,6 +34,7 @@ import {
   sendPushMessages,
 } from "../lib/push";
 import { encryptCallbackToken, hashWebhookToken } from "../lib/token";
+import { ingestRecognized, recordServiceAlert, resolveFromService } from "./hooks-inbound";
 import { raisePageFor } from "./oncall";
 
 type EventRow = typeof event.$inferSelect;
@@ -57,6 +65,12 @@ export function verifyInteractionDeviceResponseToken(
 
 function hashRequest(payload: unknown): string {
   return createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+}
+
+/** What a recognised tool's notification adds to its answer; Hark's own JSON adds nothing. */
+function notifiedAs(format: string | null): { format?: InboundFormat; action?: "notify" } {
+  const known = INBOUND_FORMATS.find((candidate) => candidate === format);
+  return known && known !== "hark" ? { format: known, action: "notify" } : {};
 }
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -117,6 +131,7 @@ function replayResponse(row: EventRow): {
         delivered: row.deliveredCount,
         idempotent: true,
         message: "The original request is still processing.",
+        ...notifiedAs(row.format),
       },
       status: 202,
     };
@@ -139,6 +154,7 @@ function replayResponse(row: EventRow): {
       ...(row.status === "no_devices"
         ? { message: "No active iOS devices are registered for this account." }
         : {}),
+      ...notifiedAs(row.format),
     },
     status: 200,
   };
@@ -157,16 +173,47 @@ export const hooksRoute = new Hono()
       return c.json<WebhookResponse>({ ok: false, error: "Unknown webhook" }, 404);
     }
     const svc = match.service;
-    const owner = match.owner;
 
-    const json = await c.req.json().catch(() => null);
-    const parsed = webhookRequestSchema.safeParse(json);
-    if (!parsed.success) {
-      return c.json<WebhookResponse>(
-        { ok: false, error: "Invalid payload", issues: parsed.error.issues },
+    // One URL takes Hark's own JSON, what a monitoring tool Hark knows posts,
+    // and anything else on a best-effort basis. Hark's own JSON keeps its
+    // strict validation, so a mistake in it is reported instead of delivered.
+    const rawBody = await c.req.text();
+    const inbound = toInboundRequest(c.req.raw.headers, rawBody);
+    const native = webhookRequestSchema.safeParse(inbound.body);
+    const invalid = () =>
+      c.json<WebhookResponse>(
+        { ok: false, error: "Invalid payload", issues: native.success ? [] : native.error.issues },
         400,
       );
+    let recognized = recognizeVendor(inbound);
+    if (!recognized && !native.success) {
+      // Broken JSON, or a near miss of Hark's own format, is the sender's bug.
+      const brokenJson = inbound.body === undefined && /^[[{]/.test(rawBody.trim());
+      if (brokenJson || looksNative(inbound.body)) return invalid();
+      recognized = recognizeGeneric(inbound);
+      if (recognized.result.kind === "ignored") return invalid();
     }
+    let format: InboundFormat = "hark";
+    let data: WebhookRequest;
+    if (recognized) {
+      const outcome = await ingestRecognized(svc, recognized);
+      if (outcome.kind === "response") {
+        if (!outcome.body.ok && outcome.body.retryAfterSeconds) {
+          c.header("Retry-After", String(outcome.body.retryAfterSeconds));
+        }
+        return c.json<WebhookResponse>(outcome.body, outcome.status);
+      }
+      // The service notifies its owner: the rest of the handler delivers it.
+      const converted = webhookRequestSchema.safeParse(outcome.request);
+      if (!converted.success) return invalid();
+      format = outcome.format;
+      data = converted.data;
+    } else if (native.success) {
+      data = native.data;
+    } else {
+      return invalid();
+    }
+    const parsed = { data };
 
     const rawIdempotencyKey = c.req.header("Idempotency-Key");
     const idempotencyKey = rawIdempotencyKey?.trim() || undefined;
@@ -177,37 +224,61 @@ export const hooksRoute = new Hono()
       );
     }
 
-    if (parsed.data.urgency && !parsed.data.oncall) {
+    // A request pages when it names a group or its service pages one. (A
+    // recognised tool's request to such a service was handled above.)
+    const groupId = parsed.data.oncall ?? (format === "hark" ? svc.oncallGroupId : null);
+    if (parsed.data.urgency && !groupId) {
       return c.json<WebhookResponse>({ ok: false, error: "urgency needs oncall" }, 400);
     }
-    if (parsed.data.oncall) {
+    if ((parsed.data.action || parsed.data.dedupKey) && !groupId) {
+      return c.json<WebhookResponse>({ ok: false, error: "action and dedupKey need oncall" }, 400);
+    }
+    if (groupId) {
       if (parsed.data.deviceIds || parsed.data.response) {
         return c.json<WebhookResponse>(
           { ok: false, error: "oncall cannot be combined with deviceIds or response" },
           400,
         );
       }
+      const dedupKey = parsed.data.dedupKey ?? idempotencyKey;
+      if (parsed.data.action === "resolve") {
+        if (!dedupKey) {
+          return c.json<WebhookResponse>({ ok: false, error: "resolve needs dedupKey" }, 400);
+        }
+        if (!(await memberGroup(groupId, svc.userId))) {
+          return c.json<WebhookResponse>({ ok: false, error: "On-call group not found" }, 404);
+        }
+        const resolved = await resolveFromService(svc, groupId, {
+          key: dedupKey,
+          dedupKey,
+          title: parsed.data.title ?? svc.title,
+          format: "hark",
+        });
+        return c.json<WebhookResponse>(resolved.body, resolved.status);
+      }
       // Pages merge on their dedup key, so an Idempotency-Key retry folds into
       // the open page instead of paging again. A retry with a different
-      // payload is a client error, as on the non-paging path.
+      // payload is a client error, as on the non-paging path; a `dedupKey`
+      // says the sender wants the merge whatever the payload.
       const pageInput = {
         title: parsed.data.title ?? svc.title,
         body: parsed.data.body,
         ...(parsed.data.url ? { url: parsed.data.url } : {}),
         ...(parsed.data.appId ? { appId: parsed.data.appId } : {}),
-        ...(idempotencyKey ? { dedupKey: idempotencyKey } : {}),
+        ...(dedupKey ? { dedupKey } : {}),
         ...(parsed.data.urgency ? { urgency: parsed.data.urgency } : {}),
       };
       if (
         idempotencyKey &&
-        (await idempotentPageConflict(svc.userId, parsed.data.oncall, pageInput))
+        !parsed.data.dedupKey &&
+        (await idempotentPageConflict(svc.userId, groupId, pageInput))
       ) {
         return c.json<WebhookResponse>(
           { ok: false, error: "Idempotency-Key was already used with a different payload" },
           409,
         );
       }
-      const paged = await raisePageFor(svc.userId, parsed.data.oncall, pageInput, svc.title);
+      const paged = await raisePageFor(svc.userId, groupId, pageInput, svc.title);
       if (!paged.ok) {
         const retryAfterSeconds =
           "retryAfterSeconds" in paged ? paged.retryAfterSeconds : undefined;
@@ -229,6 +300,17 @@ export const hooksRoute = new Hono()
         serviceId: svc.id,
         outcome: "oncall",
       });
+      await recordServiceAlert({
+        serviceId: svc.id,
+        format: "hark",
+        action: "trigger",
+        key: dedupKey ?? "",
+        title: pageInput.title,
+        severity: null,
+        outcome: paged.body.deduplicated ? "merged" : "paged",
+        pageId: paged.body.page.id,
+        test: false,
+      });
       return c.json<WebhookResponse>(
         {
           ok: true,
@@ -236,6 +318,8 @@ export const hooksRoute = new Hono()
           pageId: paged.body.page.id,
           delivered: paged.body.accepted,
           ...(paged.body.deduplicated ? { deduplicated: true } : {}),
+          format: "hark",
+          action: "trigger",
         },
         paged.status,
       );
@@ -277,16 +361,13 @@ export const hooksRoute = new Hono()
       }
     }
 
-    const billing = await getBilling(owner, true);
+    const billing = getBilling();
     track({
       name: "webhook_received",
       userId: svc.userId,
       serviceId: svc.id,
       plan: billing.plan,
     });
-    if (parsed.data.deviceIds && !billing.features.deviceRouting) {
-      return c.json<WebhookResponse>({ ok: false, error: "Device routing requires Hark Pro" }, 402);
-    }
 
     let targetedDevices: (typeof device.$inferSelect)[] | undefined;
     if (parsed.data.deviceIds) {
@@ -299,19 +380,6 @@ export const hooksRoute = new Hono()
       }
       targetedDevices = selected.filter(
         (registeredDevice) => registeredDevice.active && registeredDevice.platform === "ios",
-      );
-    }
-
-    if (!(await checkNotificationAllowance(svc.userId))) {
-      track({
-        name: "webhook_quota_exceeded",
-        userId: svc.userId,
-        serviceId: svc.id,
-        plan: billing.plan,
-      });
-      return c.json<WebhookResponse>(
-        { ok: false, error: "Monthly notification limit reached" },
-        429,
       );
     }
 
@@ -346,6 +414,7 @@ export const hooksRoute = new Hono()
       bodyFormat: parsed.data.bodyFormat ?? null,
       summary: parsed.data.summary ?? null,
       appId: parsed.data.appId ?? null,
+      format: format === "hark" ? null : format,
       createdAt: new Date(),
     };
 
@@ -404,17 +473,13 @@ export const hooksRoute = new Hono()
     if (targetedDevices) {
       devices = targetedDevices;
     } else {
-      const activeDevices = await db
+      devices = await db
         .select()
         .from(device)
         .where(
           and(eq(device.userId, svc.userId), eq(device.active, true), eq(device.platform, "ios")),
         )
         .orderBy(desc(device.lastSeenAt));
-      devices =
-        billing.limits.devices === null
-          ? activeDevices
-          : activeDevices.slice(0, billing.limits.devices);
     }
 
     let interactionId: string | undefined;
@@ -490,6 +555,7 @@ export const hooksRoute = new Hono()
         ]
           .filter(Boolean)
           .join(" "),
+        ...notifiedAs(format),
       });
     }
 
@@ -583,8 +649,6 @@ export const hooksRoute = new Hono()
       value: result.accepted,
     });
 
-    await trackNotification(svc.userId, eventId);
-
     return c.json<WebhookResponse>({
       ok: true,
       eventId,
@@ -598,6 +662,7 @@ export const hooksRoute = new Hono()
           }
         : {}),
       ...(projectResolution.message ? { message: projectResolution.message } : {}),
+      ...notifiedAs(format),
     });
   })
   .get("/:token/events/:eventId", async (c) => {

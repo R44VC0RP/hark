@@ -63,7 +63,7 @@ function isBlockedAddress(address: string, family: number): boolean {
  * non-public, so a DNS name cannot point the worker at loopback or the
  * metadata service. The returned address is the one the request connects to.
  */
-async function resolvePublicAddress(hostname: string): Promise<LookupAddress> {
+export async function resolvePublicAddress(hostname: string): Promise<LookupAddress> {
   const host = hostname.replace(/^\[|\]$/g, "");
   const family = isIP(host);
   const addresses = family

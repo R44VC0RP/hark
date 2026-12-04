@@ -19,7 +19,6 @@
     "@hark/contracts": "workspace:*",
     "@hono/node-server": "^1.19.15",
     "@modelcontextprotocol/sdk": "^1.32.1",
-    "autumn-js": "1.2.44",
     "better-auth": "^1.6.25",
     "better-sqlite3": "^13.0.1",
     "drizzle-orm": "^0.45.2",

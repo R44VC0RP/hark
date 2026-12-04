@@ -290,6 +290,12 @@ export const serviceCreateSchema = z.object({
   title: z.string().trim().min(1, "Title is required").max(80),
   imageUrl: publicHttpsUrlSchema.nullish(),
   url: tapDestinationUrlSchema.nullish(),
+  /**
+   * Makes the service page this on-call group instead of notifying its
+   * owner's devices. The owner must belong to the group's team. `null`
+   * (on update) goes back to notifying the owner.
+   */
+  oncallGroupId: oncallGroupIdSchema.nullish(),
 });
 export type ServiceCreateInput = z.infer<typeof serviceCreateSchema>;
 
@@ -307,6 +313,14 @@ export interface ServiceDto {
   webhookUrl: string | null;
   createdAt: string;
   updatedAt: string;
+  /** The on-call group this service pages; null when it notifies its owner. Absent on older servers. */
+  oncallGroup?: ServiceOncallGroupDto | null;
+  /** The latest request received on the webhook URL; null when none. Absent on older servers. */
+  lastReceived?: ServiceReceivedDto | null;
+  /** Who owns the service. Set on team listings only. */
+  owner?: { userId: string; name: string };
+  /** Whether the caller may edit, rotate or delete it. Set on team listings only. */
+  manageable?: boolean;
 }
 
 /**
@@ -320,6 +334,85 @@ export interface ServiceCreatedResponse {
   service: ServiceDto;
   /** Full webhook URL containing the plaintext token. */
   webhookUrl: string;
+}
+
+/**
+ * Formats Hark recognises on a service's webhook URL. `hark` is Hark's own
+ * JSON; `generic` is any other request, read on a best-effort basis.
+ */
+export const INBOUND_FORMATS = [
+  "hark",
+  "grafana",
+  "alertmanager",
+  "datadog",
+  "sentry",
+  "cloudwatch",
+  "pagerduty",
+  "generic",
+] as const;
+export type InboundFormat = (typeof INBOUND_FORMATS)[number];
+
+/**
+ * The custom payload to paste into Datadog's Webhooks integration, so Hark
+ * can tell a recovery from a trigger and keep one page per monitor. The `$`
+ * names are Datadog's template variables, filled in when it sends.
+ */
+export const DATADOG_PAYLOAD_TEMPLATE = `{
+  "source": "datadog",
+  "title": "$EVENT_TITLE",
+  "body": "$EVENT_MSG",
+  "alert_transition": "$ALERT_TRANSITION",
+  "alert_type": "$ALERT_TYPE",
+  "alert_id": "$ALERT_ID",
+  "aggreg_key": "$AGGREG_KEY",
+  "priority": "$ALERT_PRIORITY",
+  "link": "$LINK",
+  "event_type": "$EVENT_TYPE",
+  "date": "$DATE",
+  "id": "$ID",
+  "org": {
+    "id": "$ORG_ID",
+    "name": "$ORG_NAME"
+  }
+}`;
+
+/** `notify` reached the owner's devices; `trigger` and `resolve` acted on a page. */
+export const SERVICE_RECEIVED_ACTIONS = ["notify", "trigger", "resolve"] as const;
+export type ServiceReceivedAction = (typeof SERVICE_RECEIVED_ACTIONS)[number];
+
+export const SERVICE_RECEIVED_OUTCOMES = [
+  "delivered",
+  "no_devices",
+  "processing",
+  "paged",
+  "merged",
+  "resolved",
+  "ignored",
+  "failed",
+] as const;
+export type ServiceReceivedOutcome = (typeof SERVICE_RECEIVED_OUTCOMES)[number];
+
+/** One request Hark received on a service's webhook URL, and what it did with it. */
+export interface ServiceReceivedDto {
+  /** An event ID (`evt_…`) for notifications, an alert ID (`sal_…`) for paging requests. */
+  id: string;
+  at: string;
+  format: InboundFormat;
+  action: ServiceReceivedAction;
+  title: string;
+  outcome: ServiceReceivedOutcome;
+  /** The page it opened, merged into or resolved; null for notifications. */
+  pageId: string | null;
+  /** `true` when the sending tool marked the request as a test. */
+  test: boolean;
+}
+
+/** The on-call group a service pages, with its team. */
+export interface ServiceOncallGroupDto {
+  id: string;
+  name: string;
+  teamId: string;
+  teamName: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -381,6 +474,13 @@ export const webhookRequestSchema = z
     oncall: oncallGroupIdSchema.optional(),
     /** Page urgency with `oncall`: `high` (default) rings and escalates, `low` alerts once. */
     urgency: z.enum(ONCALL_PAGE_URGENCIES).optional(),
+    /**
+     * When the request pages a group: `resolve` closes the open page that has
+     * the same `dedupKey` (or Idempotency-Key) instead of raising one.
+     */
+    action: z.enum(["trigger", "resolve"]).optional(),
+    /** When the request pages a group: requests with the same key merge while a page is open. */
+    dedupKey: z.string().trim().min(1).max(200).optional(),
   })
   .superRefine((value, context) => {
     // Interactive bodies become interaction prompts, whose limit is unchanged.
@@ -406,6 +506,12 @@ export type WebhookResponse =
       pageId?: string;
       /** `true` when the page merged into an open page with the same dedup key. */
       deduplicated?: boolean;
+      /** The format Hark recognised; absent for Hark's own JSON on older servers. */
+      format?: InboundFormat;
+      /** What the request did. */
+      action?: ServiceReceivedAction;
+      /** With `action: "resolve"`: whether an open page was found and resolved. */
+      resolved?: boolean;
     }
   | { ok: false; error: string; issues?: unknown; retryAfterSeconds?: number };
 
@@ -948,7 +1054,7 @@ export const API_TOKEN_SCOPE_DESCRIPTIONS: Record<
   },
   "inbox:read": { label: "Read your inbox", description: "Read notifications in your inbox." },
   "inbox:write": { label: "Mark inbox read", description: "Mark notifications read or unread." },
-  "billing:read": { label: "Read your plan", description: "See your plan, limits, and usage." },
+  "billing:read": { label: "Read your limits", description: "See your rate limits." },
   "tokens:manage": {
     label: "Manage API tokens",
     description: "List and revoke your API tokens and connected clients. It can never create one.",
@@ -1401,6 +1507,14 @@ export const appShareSchema = z.strictObject({
 export type AppShareInput = z.infer<typeof appShareSchema>;
 export type AppCreateInput = z.infer<typeof appCreateSchema>;
 
+/** Looks a site up before it is added as an app. */
+export const appPreviewSchema = z.strictObject({ url: appUrlSchema });
+/** What Hark read from the site; either may be null when the site does not say. */
+export interface AppPreviewDto {
+  name: string | null;
+  iconUrl: string | null;
+}
+
 /** Owner-controlled sharing preferences; the pairwise Hark ID is always shared. */
 export const appSharingSchema = z.object({
   shareName: z.boolean().optional(),
@@ -1498,7 +1612,7 @@ export interface AppPassClaims {
 export const API_ERROR_CODE_CONSENT_REQUIRED = "consent_required" as const;
 
 // ---------------------------------------------------------------------------
-// Teams (shared apps, seats and on-call groups)
+// Teams (shared apps and on-call groups)
 // ---------------------------------------------------------------------------
 
 export const TEAM_ROLES = ["owner", "admin", "member"] as const;
@@ -1508,14 +1622,6 @@ export type TeamRole = z.infer<typeof teamRoleSchema>;
 export const TEAM_NAME_MAX_CHARS = 60 as const;
 export const MAX_TEAMS_PER_ACCOUNT = 20 as const;
 export const MAX_MEMBERS_PER_TEAM = 500 as const;
-/**
- * Seats included without a paid team plan. Every seat is paid, including the
- * creator's: a team works (members, shared apps, on-call) once it is on the
- * Team plan. Personal use stays free without a team.
- */
-export const TEAM_FREE_SEATS = 0 as const;
-/** Monthly price per team seat, in USD. */
-export const TEAM_SEAT_PRICE_MONTHLY = 5 as const;
 export const TEAM_INVITE_TTL_SECONDS = 604_800 as const;
 /** Open (unaccepted, unrevoked, unexpired) invites a team may hold at once. */
 export const MAX_PENDING_INVITES_PER_TEAM = 50 as const;
@@ -1552,19 +1658,29 @@ export interface TeamDto extends TeamSummaryDto {
   memberCount: number;
   appCount: number;
   oncallGroupCount: number;
+  /**
+   * Hark is free: `used` is the member count, `available` is always null
+   * (no limit) and `billable` always 0. Kept for shipped clients, which show
+   * a seat-limit notice whenever `available` is a number.
+   */
   seats: {
     used: number;
-    /**
-     * Seats the team may fill: TEAM_FREE_SEATS (0) without the Team plan, so
-     * no one can be added; null when unlimited (Team plan, comped, or billing
-     * not configured).
-     */
     available: number | null;
-    /** Seats billed at TEAM_SEAT_PRICE_MONTHLY. */
     billable: number;
   };
+  /** Always `free`. Kept for shipped clients. */
   plan: "free" | "team";
   createdAt: string;
+}
+
+/** Whether Hark can reach a team member, for the People list. */
+export interface MemberReadinessDto {
+  /** Active iPhones and iPads registered for push. */
+  devices: number;
+  /** Best Critical Alerts state across those devices; null when none reported. */
+  criticalAlerts: CriticalAlertState | null;
+  /** When the person last acknowledged their own test page; null when never. */
+  lastTestAcknowledgedAt: string | null;
 }
 
 export interface TeamMemberDto {
@@ -1574,6 +1690,8 @@ export interface TeamMemberDto {
   image: string | null;
   role: TeamRole;
   joinedAt: string;
+  /** Absent on older servers. */
+  readiness?: MemberReadinessDto;
 }
 
 export const teamMemberUpdateSchema = z.strictObject({ role: teamRoleSchema });
@@ -1624,7 +1742,10 @@ export interface TeamJoinResponse {
   joined: boolean;
 }
 
-/** `code` returned when a team has no free seat and no paid team plan. */
+/**
+ * @deprecated Hark is free and teams have no seat limit, so the server no
+ * longer returns this code. Kept for shipped clients that still check it.
+ */
 export const API_ERROR_CODE_SEAT_LIMIT = "seat_limit" as const;
 
 // ---------------------------------------------------------------------------
@@ -1864,6 +1985,13 @@ export interface OncallPageDto {
   acknowledgedAt: string | null;
   resolvedBy: OncallPersonDto | null;
   resolvedAt: string | null;
+  /**
+   * Service name when a service's recovery report resolved the page
+   * (`resolvedBy` is then that service's owner). Absent on older servers.
+   */
+  resolvedVia?: string | null;
+  /** `true` for a person's own test page. Absent on older servers. */
+  test?: boolean;
   /** Service or token name that raised the page. */
   source: string;
   createdAt: string;
@@ -1901,6 +2029,9 @@ export interface OncallPageCreateResponse {
 export const oncallPageResolveSchema = z.strictObject({
   note: z.string().trim().max(500).optional(),
 });
+
+/** Rings the caller's own devices with a test page on a group of one of their teams. */
+export const oncallTestPageSchema = z.strictObject({ groupId: oncallGroupIdSchema });
 
 /** A person's own paging preferences; they apply in every group. */
 export interface OncallSettingsDto {
@@ -2026,6 +2157,14 @@ export type InboxMarkAllReadInput = z.infer<typeof inboxMarkAllReadSchema>;
 // Billing
 // ---------------------------------------------------------------------------
 
+/**
+ * Hark is free, so this is the same for everyone: `plan: "free"`,
+ * `configured: false`, `priceMonthly: 0`, device routing on, no device
+ * limit (`devices: null`) and no monthly quota (`notificationsPerMonth: 0`,
+ * `notificationsRemaining: null`). Only the per-minute rate limits apply.
+ * Kept for shipped clients (`GET /api/billing`, the agent route, MCP
+ * `billing_get`, `harkctl billing`).
+ */
 export interface BillingDto {
   configured: boolean;
   plan: "free" | "pro";
@@ -2044,11 +2183,12 @@ export interface BillingDto {
   };
 }
 
+/** @deprecated Checkout and the billing portal are gone; nothing returns this. */
 export interface BillingRedirectResponse {
   url: string;
 }
 
-/** One purchasable plan, as shown on the public pricing page. */
+/** @deprecated The pricing page and `/api/billing/plans` are gone; nothing returns this. */
 export interface PricingPlanDto {
   id: string;
   name: string;
@@ -2064,6 +2204,7 @@ export interface PricingPlanDto {
   accountPerMinute: number;
 }
 
+/** @deprecated The pricing page and `/api/billing/plans` are gone; nothing returns this. */
 export interface PricingPlansDto {
   /** Whether the plans were loaded live from the billing provider. */
   source: "autumn" | "static";

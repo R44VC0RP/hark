@@ -5,31 +5,22 @@ process.env.DATABASE_URL = ":memory:";
 
 const sent: Array<Record<string, unknown>> = [];
 const billingTestState = vi.hoisted(() => ({
-  pro: false,
   accountPerMinute: null as number | null,
 }));
 
-vi.mock("../lib/billing", () => ({
-  getBilling: async () => ({
-    configured: true,
-    plan: billingTestState.pro ? "pro" : "free",
-    priceMonthly: 8,
-    features: { deviceRouting: billingTestState.pro },
-    limits: {
-      devices: billingTestState.pro ? null : 1,
-      notificationsPerMonth: billingTestState.pro ? 100_000 : 10_000,
-      servicePerMinute: billingTestState.pro ? 300 : 60,
-      accountPerMinute: billingTestState.accountPerMinute ?? (billingTestState.pro ? 1500 : 300),
+// The real limits, except that a test can lower the account limit.
+vi.mock("../lib/billing", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/billing")>();
+  return {
+    getBilling: () => {
+      const billing = actual.getBilling();
+      if (billingTestState.accountPerMinute !== null) {
+        billing.limits.accountPerMinute = billingTestState.accountPerMinute;
+      }
+      return billing;
     },
-    usage: { notificationsRemaining: 10_000 },
-  }),
-  checkNotificationAllowance: async () => true,
-  trackNotification: async () => undefined,
-  hasAutumn: () => false,
-  clearBillingCache: () => undefined,
-  createCheckout: async () => "https://example.com/checkout",
-  createBillingPortal: async () => "https://example.com/portal",
-}));
+  };
+});
 
 vi.mock("expo-server-sdk", () => {
   class Expo {
@@ -109,7 +100,7 @@ describe("POST /hooks/:token", () => {
   });
 
   it("400s on an invalid payload", async () => {
-    const res = await post(TOKEN, { title: "no body" });
+    const res = await post(TOKEN, { title: "empty body", body: "" });
     expect(res.status).toBe(400);
     const json = (await res.json()) as { ok: boolean; error: string };
     expect(json.ok).toBe(false);
@@ -162,7 +153,7 @@ describe("POST /hooks/:token", () => {
     expect(JSON.stringify(sent[0])).not.toContain("user_1");
   });
 
-  it("delivers to all active devices by default on Pro", async () => {
+  it("delivers to all active devices by default", async () => {
     const now = new Date();
     await db.insert(schema.device).values({
       id: "dev_2",
@@ -175,10 +166,8 @@ describe("POST /hooks/:token", () => {
       lastSeenAt: now,
     });
 
-    billingTestState.pro = true;
     sent.length = 0;
     const res = await post(TOKEN, { body: "Everyone" });
-    billingTestState.pro = false;
 
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ ok: true, delivered: 2 });
@@ -188,11 +177,9 @@ describe("POST /hooks/:token", () => {
     ]);
   });
 
-  it("routes a Pro notification only to selected devices", async () => {
-    billingTestState.pro = true;
+  it("routes a notification only to selected devices", async () => {
     sent.length = 0;
     const res = await post(TOKEN, { body: "Only A", deviceIds: ["dev_1"] });
-    billingTestState.pro = false;
 
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ ok: true, delivered: 1 });
@@ -200,8 +187,7 @@ describe("POST /hooks/:token", () => {
     expect(sent[0]?.to).toBe("ExponentPushToken[a]");
   });
 
-  it("creates and resolves a Pro approval through the webhook event", async () => {
-    billingTestState.pro = true;
+  it("creates and resolves an approval through the webhook event", async () => {
     sent.length = 0;
     const created = await post(TOKEN, {
       body: "Deploy production?",
@@ -218,7 +204,6 @@ describe("POST /hooks/:token", () => {
         },
       },
     });
-    billingTestState.pro = false;
     expect(created.status).toBe(200);
     const createdBody = (await created.json()) as { eventId: string };
     expect(createdBody).toMatchObject({
@@ -284,7 +269,7 @@ describe("POST /hooks/:token", () => {
     });
   });
 
-  it("allows webhook responses on the free plan", async () => {
+  it("allows webhook responses without deviceIds", async () => {
     const response = await post(TOKEN, {
       body: "Deploy?",
       response: { type: "approval" },
@@ -294,14 +279,12 @@ describe("POST /hooks/:token", () => {
   });
 
   it("records credential text responses as replied", async () => {
-    billingTestState.pro = true;
     sent.length = 0;
     const created = await post(TOKEN, {
       body: "Reply?",
       deviceIds: ["dev_1"],
       response: { type: "text" },
     });
-    billingTestState.pro = false;
     const createdBody = (await created.json()) as { eventId: string };
     const data = sent[0]?.data as { interactionId: string; responseToken: string };
     // The token belongs to dev_1's push; naming another device does not work.
@@ -336,15 +319,6 @@ describe("POST /hooks/:token", () => {
     });
   });
 
-  it("requires Pro for targeted device routing", async () => {
-    const res = await post(TOKEN, { body: "Only A", deviceIds: ["dev_1"] });
-    expect(res.status).toBe(402);
-    expect(await res.json()).toMatchObject({
-      ok: false,
-      error: "Device routing requires Hark Pro",
-    });
-  });
-
   it("rejects device IDs owned by another account", async () => {
     const now = new Date();
     await db.insert(schema.user).values({
@@ -365,10 +339,8 @@ describe("POST /hooks/:token", () => {
       lastSeenAt: now,
     });
 
-    billingTestState.pro = true;
     sent.length = 0;
     const res = await post(TOKEN, { body: "No leak", deviceIds: ["dev_foreign"] });
-    billingTestState.pro = false;
 
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ ok: false, error: "Invalid device selection" });
@@ -376,11 +348,9 @@ describe("POST /hooks/:token", () => {
   });
 
   it("treats reordered device IDs as the same idempotent request", async () => {
-    billingTestState.pro = true;
     sent.length = 0;
     const first = await post(TOKEN, { body: "Both", deviceIds: ["dev_1", "dev_2"] }, "targeted-1");
     const second = await post(TOKEN, { body: "Both", deviceIds: ["dev_2", "dev_1"] }, "targeted-1");
-    billingTestState.pro = false;
 
     expect(first.status).toBe(200);
     expect(second.status).toBe(200);
@@ -403,7 +373,8 @@ describe("POST /hooks/:token", () => {
     expect(second.status).toBe(200);
     expect(secondJson.eventId).toBe(firstJson.eventId);
     expect(secondJson.idempotent).toBe(true);
-    expect(sent).toHaveLength(1);
+    // Both active devices, once.
+    expect(sent).toHaveLength(2);
   });
 
   it("rejects an idempotency key reused with a different payload", async () => {
@@ -427,9 +398,7 @@ describe("POST /hooks/:token", () => {
       lastSeenAt: now,
     });
 
-    billingTestState.pro = true;
     const res = await post(TOKEN, { body: "ping" });
-    billingTestState.pro = false;
     expect(res.status).toBe(200);
 
     const { eq } = await import("drizzle-orm");
@@ -496,7 +465,7 @@ describe("POST /hooks/:token", () => {
       updatedAt: now,
     });
     await db.insert(schema.event).values(
-      Array.from({ length: 60 }, (_, index) => ({
+      Array.from({ length: 300 }, (_, index) => ({
         id: `evt_limit_${index}`,
         serviceId: "svc_limit",
         title: "Limited",
@@ -889,7 +858,7 @@ describe("webhook project, summary, and body capacity", () => {
       .where(eq(schema.event.id, json.eventId));
     expect(row?.body).toBe(body);
 
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(2);
     expect(Buffer.byteLength(JSON.stringify(sent[0]), "utf8")).toBeLessThanOrEqual(4_096);
     expect(String(sent[0]?.body).endsWith("…")).toBe(true);
   });
@@ -898,5 +867,330 @@ describe("webhook project, summary, and body capacity", () => {
     const response = await post(TOKEN, { body: "気".repeat(6_000) });
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ ok: false, error: "Invalid payload" });
+  });
+});
+
+describe("requests from other tools", () => {
+  const NOTIFY_TOKEN = "whk_inbound-notify-abcdefghijklmnopqrst";
+  const PAGE_TOKEN = "whk_inbound-paging-abcdefghijklmnopqrst";
+
+  beforeAll(async () => {
+    const now = new Date();
+    await db.insert(schema.user).values({
+      id: "user_in",
+      name: "Ines Ortega",
+      email: "ines@example.com",
+      emailVerified: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.insert(schema.device).values({
+      id: "dev_in",
+      userId: "user_in",
+      expoPushToken: "ExponentPushToken[inbound]",
+      platform: "ios",
+      active: true,
+      interactionSchemaVersion: 1,
+      createdAt: now,
+      lastSeenAt: now,
+    });
+    await db
+      .insert(schema.team)
+      .values({ id: "team_inbound01", name: "Platform", createdAt: now, updatedAt: now });
+    await db
+      .insert(schema.teamMember)
+      .values({ teamId: "team_inbound01", userId: "user_in", role: "owner", joinedAt: now });
+    await db.insert(schema.oncallGroup).values({
+      id: "ocg_inbound01",
+      teamId: "team_inbound01",
+      name: "Primary",
+      memberIds: ["user_in"],
+      period: "weekly",
+      handoffAt: "09:00",
+      timezone: "UTC",
+      startsAt: new Date(now.getTime() - 86_400_000),
+      escalation: [],
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.insert(schema.service).values([
+      {
+        id: "svc_in_notify",
+        userId: "user_in",
+        title: "Monitoring",
+        tokenHash: hashWebhookToken(NOTIFY_TOKEN),
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: "svc_in_page",
+        userId: "user_in",
+        title: "Grafana prod",
+        tokenHash: hashWebhookToken(PAGE_TOKEN),
+        oncallGroupId: "ocg_inbound01",
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]);
+  });
+
+  /** What Grafana Alerting's webhook contact point posts for one alert group. */
+  const grafana = (status: "firing" | "resolved") => ({
+    receiver: "hark",
+    status,
+    orgId: 1,
+    alerts: [
+      {
+        status,
+        labels: { alertname: "HighCPU", severity: "critical" },
+        annotations: { summary: "CPU above 90%" },
+        generatorURL: "https://grafana.example.com/alerting/1/view",
+        fingerprint: "c6eadffa33fcdf37",
+      },
+    ],
+    groupLabels: { alertname: "HighCPU" },
+    commonLabels: { alertname: "HighCPU", severity: "critical" },
+    commonAnnotations: { summary: "CPU above 90%" },
+    externalURL: "https://grafana.example.com/",
+    version: "1",
+    groupKey: '{}:{alertname="HighCPU"}',
+    truncatedAlerts: 0,
+    title: "[FIRING:1] HighCPU",
+    state: status === "firing" ? "alerting" : "ok",
+    message: "",
+  });
+
+  function postRaw(token: string, body: string, headers: Record<string, string> = {}) {
+    return app.request(`/hooks/${token}`, { method: "POST", headers, body });
+  }
+
+  type Answer = {
+    ok: boolean;
+    error?: string;
+    eventId?: string;
+    pageId?: string;
+    delivered?: number;
+    deduplicated?: boolean;
+    format?: string;
+    action?: string;
+    resolved?: boolean;
+  };
+
+  it("delivers a known tool's alert as a notification when the service does not page", async () => {
+    const { eq } = await import("drizzle-orm");
+    sent.length = 0;
+    const res = await post(NOTIFY_TOKEN, grafana("firing"));
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as Answer;
+    expect(json).toMatchObject({ ok: true, delivered: 1, format: "grafana", action: "notify" });
+
+    const [row] = await db
+      .select({ title: schema.event.title, format: schema.event.format })
+      .from(schema.event)
+      .where(eq(schema.event.id, json.eventId as string));
+    expect(row).toEqual({ title: "HighCPU: CPU above 90%", format: "grafana" });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      to: "ExponentPushToken[inbound]",
+      title: "HighCPU: CPU above 90%",
+    });
+  });
+
+  it("opens, merges and resolves a page for a service that pages a group", async () => {
+    const { asc, eq } = await import("drizzle-orm");
+    const opened = await post(PAGE_TOKEN, grafana("firing"));
+    expect(opened.status).toBe(201);
+    const first = (await opened.json()) as Answer;
+    expect(first).toMatchObject({ ok: true, format: "grafana", action: "trigger" });
+    const pageId = first.pageId as string;
+    expect(pageId).toMatch(/^page_/);
+
+    const [page] = await db
+      .select()
+      .from(schema.oncallPage)
+      .where(eq(schema.oncallPage.id, pageId));
+    expect(page).toMatchObject({
+      title: "HighCPU: CPU above 90%",
+      urgency: "high",
+      status: "triggered",
+      sourceName: "Grafana prod",
+      dedupKey: 'svc_in_page:{}:{alertname="HighCPU"}',
+    });
+
+    const repeated = await post(PAGE_TOKEN, grafana("firing"));
+    expect(repeated.status).toBe(200);
+    expect(await repeated.json()).toMatchObject({ ok: true, pageId, deduplicated: true });
+
+    const recovered = await post(PAGE_TOKEN, grafana("resolved"));
+    expect(recovered.status).toBe(200);
+    expect(await recovered.json()).toMatchObject({
+      ok: true,
+      pageId,
+      action: "resolve",
+      resolved: true,
+    });
+    const [closed] = await db
+      .select({ status: schema.oncallPage.status, resolvedVia: schema.oncallPage.resolvedVia })
+      .from(schema.oncallPage)
+      .where(eq(schema.oncallPage.id, pageId));
+    expect(closed).toEqual({ status: "resolved", resolvedVia: "Grafana prod" });
+
+    // A second recovery report has nothing left to resolve.
+    const again = await post(PAGE_TOKEN, grafana("resolved"));
+    expect(await again.json()).toMatchObject({ ok: true, action: "resolve", resolved: false });
+
+    const log = await db
+      .select({ outcome: schema.serviceAlert.outcome, format: schema.serviceAlert.format })
+      .from(schema.serviceAlert)
+      .where(eq(schema.serviceAlert.serviceId, "svc_in_page"))
+      .orderBy(asc(schema.serviceAlert.createdAt), asc(schema.serviceAlert.id));
+    expect(log.map((row) => row.outcome).sort()).toEqual([
+      "ignored",
+      "merged",
+      "paged",
+      "resolved",
+    ]);
+    expect(new Set(log.map((row) => row.format))).toEqual(new Set(["grafana"]));
+  });
+
+  it("pages and resolves with Hark's own JSON on a service that pages a group", async () => {
+    const { eq } = await import("drizzle-orm");
+    const opened = await post(PAGE_TOKEN, {
+      title: "Database",
+      body: "db is down",
+      dedupKey: "db",
+    });
+    expect(opened.status).toBe(201);
+    const first = (await opened.json()) as Answer;
+    expect(first).toMatchObject({ ok: true, format: "hark", action: "trigger" });
+
+    const missingKey = await post(PAGE_TOKEN, { body: "db is back", action: "resolve" });
+    expect(missingKey.status).toBe(400);
+    expect(await missingKey.json()).toEqual({ ok: false, error: "resolve needs dedupKey" });
+
+    const recovered = await post(PAGE_TOKEN, {
+      body: "db is back",
+      action: "resolve",
+      dedupKey: "db",
+    });
+    expect(recovered.status).toBe(200);
+    expect(await recovered.json()).toMatchObject({
+      ok: true,
+      pageId: first.pageId,
+      action: "resolve",
+      resolved: true,
+    });
+    const [closed] = await db
+      .select({ status: schema.oncallPage.status })
+      .from(schema.oncallPage)
+      .where(eq(schema.oncallPage.id, first.pageId as string));
+    expect(closed?.status).toBe("resolved");
+  });
+
+  it("reads a request from an unknown tool on a best-effort basis", async () => {
+    const { eq } = await import("drizzle-orm");
+    const res = await post(NOTIFY_TOKEN, { text: "Deploy failed\nmain @ 3f2c1a" });
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as Answer;
+    expect(json).toMatchObject({ ok: true, format: "generic", action: "notify" });
+    const [row] = await db
+      .select({ title: schema.event.title, body: schema.event.body })
+      .from(schema.event)
+      .where(eq(schema.event.id, json.eventId as string));
+    expect(row).toEqual({ title: "Deploy failed", body: "main @ 3f2c1a" });
+
+    const plain = await postRaw(NOTIFY_TOKEN, "Backup failed\ndisk full", {
+      "content-type": "text/plain",
+    });
+    expect(plain.status).toBe(200);
+    expect(await plain.json()).toMatchObject({ ok: true, format: "generic" });
+  });
+
+  it("keeps strict validation for Hark's own JSON and broken requests", async () => {
+    for (const body of [
+      { body: 42 },
+      { title: "x", urgency: "high" },
+      { body: "hi", response: {} },
+    ]) {
+      const res = await post(NOTIFY_TOKEN, body);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ ok: false, error: "Invalid payload" });
+    }
+    for (const raw of ['{"body": ', "", "   "]) {
+      const res = await postRaw(NOTIFY_TOKEN, raw, { "content-type": "application/json" });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ ok: false, error: "Invalid payload" });
+    }
+    // Paging fields mean nothing on a service that notifies its owner.
+    const stray = await post(NOTIFY_TOKEN, { body: "hi", action: "resolve", dedupKey: "db" });
+    expect(stray.status).toBe(400);
+    expect(await stray.json()).toEqual({ ok: false, error: "action and dedupKey need oncall" });
+  });
+
+  it("says what it recognised when there is no device, and on a replay", async () => {
+    const now = new Date();
+    const token = "whk_inbound-nodevice-abcdefghijklmnopqr";
+    await db.insert(schema.user).values({
+      id: "user_in_nodevice",
+      name: "Noor Haddad",
+      email: "noor@example.com",
+      emailVerified: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.insert(schema.service).values({
+      id: "svc_in_nodevice",
+      userId: "user_in_nodevice",
+      title: "Monitoring",
+      tokenHash: hashWebhookToken(token),
+      createdAt: now,
+      updatedAt: now,
+    });
+    const first = await post(token, grafana("firing"), "grafana-retry-1");
+    expect(first.status).toBe(200);
+    const answer = (await first.json()) as Answer & { message?: string };
+    expect(answer).toMatchObject({ ok: true, delivered: 0, format: "grafana", action: "notify" });
+    expect(answer.message).toContain("No active iOS devices");
+
+    const replay = await post(token, grafana("firing"), "grafana-retry-1");
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toMatchObject({
+      ok: true,
+      eventId: answer.eventId,
+      idempotent: true,
+      format: "grafana",
+      action: "notify",
+    });
+
+    // Hark's own JSON is answered as it always was.
+    const native = (await (
+      await post(token, { body: "hello" }, "native-retry-1")
+    ).json()) as Answer;
+    expect(native.format).toBeUndefined();
+    expect(native.action).toBeUndefined();
+    const nativeReplay = (await (
+      await post(token, { body: "hello" }, "native-retry-1")
+    ).json()) as Answer;
+    expect(nativeReplay.format).toBeUndefined();
+  });
+
+  it("only confirms a subscription at an Amazon SNS address", async () => {
+    const res = await postRaw(
+      NOTIFY_TOKEN,
+      JSON.stringify({
+        Type: "SubscriptionConfirmation",
+        TopicArn: "arn:aws:sns:us-east-1:123456789012:alarms",
+        SubscribeURL: "https://example.com/confirm",
+      }),
+      {
+        "content-type": "text/plain; charset=UTF-8",
+        "x-amz-sns-message-type": "SubscriptionConfirmation",
+      },
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      ok: false,
+      error: "The subscription confirmation URL is not an Amazon SNS address",
+    });
   });
 });

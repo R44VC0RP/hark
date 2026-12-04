@@ -15,7 +15,6 @@ import { FactLine } from "../../../../src/components/teams/fact-line";
 import { InviteRow } from "../../../../src/components/teams/invite-row";
 import { type MemberAction, MemberRow } from "../../../../src/components/teams/member-row";
 import { RowMenu } from "../../../../src/components/teams/row-menu";
-import { SeatLimitNotice } from "../../../../src/components/teams/seat-limit-notice";
 import { ApiError, api } from "../../../../src/lib/api";
 import { refreshDirectory } from "../../../../src/lib/app-directory";
 import { useSession } from "../../../../src/lib/auth";
@@ -30,14 +29,7 @@ import {
   previewViewer,
 } from "../../../../src/lib/inbox-preview";
 import { backOr } from "../../../../src/lib/navigation";
-import {
-  canManageTeam,
-  isSeatLimitError,
-  roleLabel,
-  seatsFull,
-  seatsLabel,
-  unbroken,
-} from "../../../../src/lib/teams";
+import { canManageTeam, memberCountLabel, roleLabel, unbroken } from "../../../../src/lib/teams";
 import { spoken } from "../../../../src/ui/a11y";
 import { Avatar } from "../../../../src/ui/avatar";
 import {
@@ -84,13 +76,9 @@ function groupSubtitle(
   return `${who} ${wrap ? until : unbroken(until)}${open}`;
 }
 
-/** "Owner", "5 seats", "Team plan": one line, or one fact per line at AX sizes. */
+/** "Owner", "5 members": one line, or one fact per line at AX sizes. */
 function identityFacts(team: TeamDto): string[] {
-  return [
-    roleLabel(team.role),
-    seatsLabel(team.seats),
-    ...(team.plan === "team" ? ["Team plan"] : []),
-  ];
+  return [roleLabel(team.role), memberCountLabel(team.memberCount)];
 }
 
 /**
@@ -113,7 +101,6 @@ export default function TeamScreen() {
   const [openPages, setOpenPages] = useState<OncallPageDto[]>([]);
   const [failure, setFailure] = useState<LoadFailure | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [seatLimitHit, setSeatLimitHit] = useState(false);
   const [inviting, setInviting] = useState(false);
 
   const load = useCallback(async () => {
@@ -208,17 +195,13 @@ export default function TeamScreen() {
         haptic.success();
         animateListChange();
         setInvites((current) => [result.invite, ...current]);
-        setSeatLimitHit(false);
         setInviting(false);
         await Share.share({
           message: `Join ${team.name} on Hark: ${result.url}`,
           url: result.url,
         });
       } catch (cause) {
-        if (isSeatLimitError(cause)) {
-          haptic.error();
-          setSeatLimitHit(true);
-        } else alertFailure("Couldn’t Create Invite", cause);
+        alertFailure("Couldn’t Create Invite", cause);
       } finally {
         setInviting(false);
       }
@@ -477,10 +460,6 @@ export default function TeamScreen() {
                   />
                 </RowMenu>
               </Section>
-            ) : null}
-
-            {seatLimitHit || seatsFull(team.seats) ? (
-              <SeatLimitNotice owner={owner} teamName={team.name} />
             ) : null}
 
             {groups && groups.length > 0 ? (

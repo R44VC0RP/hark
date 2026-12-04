@@ -3,6 +3,7 @@ import type {
   AppPassClaims,
   AppPassResponse,
   InboxNotificationPageDto,
+  OncallGroupDto,
   TeamDto,
   TeamInviteCreateResponse,
   TeamInvitePreviewDto,
@@ -15,7 +16,6 @@ process.env.NODE_ENV = "test";
 process.env.DATABASE_URL = ":memory:";
 
 const authState = vi.hoisted(() => ({ userId: "user_a" as string | null }));
-const seatState = vi.hoisted(() => ({ paid: true }));
 const sent = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 
 const NAMES: Record<string, string> = {
@@ -44,21 +44,6 @@ vi.mock("../auth", () => ({
           : null,
     },
   },
-}));
-
-// Seats are unlimited without Autumn; this mock stands in for a configured
-// Autumn account so the Team plan requirement can be exercised.
-vi.mock("../lib/team-billing", () => ({
-  teamBillingConfigured: () => true,
-  teamSeats: async (_team: unknown, used: number) =>
-    seatState.paid
-      ? { plan: "team", seats: { used, available: null, billable: used } }
-      : { plan: "free", seats: { used, available: 0, billable: 0 } },
-  teamCanSeat: async () => seatState.paid,
-  teamIsActive: async () => seatState.paid,
-  syncTeamSeats: async () => undefined,
-  createTeamCheckout: async (team: { id: string }) => `https://billing.example.com/${team.id}`,
-  createTeamBillingPortal: async () => "https://billing.example.com/portal",
 }));
 
 vi.mock("expo-server-sdk", () => {
@@ -106,7 +91,6 @@ function claimsOf(token: string): AppPassClaims {
 
 afterEach(() => {
   sent.length = 0;
-  seatState.paid = true;
   as("user_a");
 });
 
@@ -181,7 +165,7 @@ async function join(userId: string, code: string): Promise<TeamJoinResponse> {
 describe("teams and invites", () => {
   it("creates a team owned by its creator and lets an invitee join through the link", async () => {
     const team = await createTeam("Acme");
-    expect(team).toMatchObject({ name: "Acme", role: "owner", memberCount: 1, plan: "team" });
+    expect(team).toMatchObject({ name: "Acme", role: "owner", memberCount: 1, plan: "free" });
     expect(team.id).toMatch(/^team_/);
 
     const created = await invite(team.id);
@@ -212,32 +196,25 @@ describe("teams and invites", () => {
     expect(listed.teams.map((entry) => [entry.name, entry.role])).toEqual([["Acme", "member"]]);
   });
 
-  it("requires the Team plan for every seat and every team feature", async () => {
-    seatState.paid = false;
+  it("lets any team add people and use team features, with no seat limit", async () => {
     const team = await createTeam("Solo");
-    expect(team).toMatchObject({ plan: "free", seats: { used: 1, available: 0, billable: 0 } });
-    const response = await call("POST", `/api/teams/${team.id}/invites`, {});
-    expect(response.status).toBe(402);
-    expect(await response.json()).toMatchObject({ code: "seat_limit" });
+    expect(team).toMatchObject({ plan: "free", seats: { used: 1, available: null, billable: 0 } });
     const group = await call("POST", `/api/teams/${team.id}/oncall`, {
       name: "Primary",
-      memberIds: ["user_a"],
+      rotation: {
+        memberIds: ["user_a"],
+        period: "daily",
+        handoffAt: "09:00",
+        timezone: "America/New_York",
+      },
     });
-    expect(group.status).toBe(402);
-    expect(await group.json()).toMatchObject({ code: "seat_limit" });
-
-    // An invite created while paid still cannot be redeemed after downgrading.
-    seatState.paid = true;
-    const created = await invite(team.id);
-    seatState.paid = false;
-    as("user_b");
-    const accept = await call("POST", `/api/team-invites/${created.code}/accept`);
-    expect(accept.status).toBe(402);
-    expect(await accept.json()).toMatchObject({ code: "seat_limit" });
-
-    as("user_a");
-    const checkout = await call("POST", `/api/teams/${team.id}/billing/checkout`);
-    expect(await checkout.json()).toEqual({ url: `https://billing.example.com/${team.id}` });
+    expect(group.status).toBe(201);
+    const joined = await join("user_b", (await invite(team.id)).code);
+    expect(joined.team).toMatchObject({
+      memberCount: 2,
+      plan: "free",
+      seats: { used: 2, available: null, billable: 0 },
+    });
   });
 
   it("pushes an invite to an existing user with that email and files it in their inbox", async () => {
@@ -342,14 +319,12 @@ describe("invite abuse and membership changes", () => {
     expect((await call("GET", `/api/team-invites/${bodies.at(-1)?.code}`)).status).toBe(200);
   });
 
-  it("stops a removed or demoted admin's invites and keeps billing owner-only", async () => {
+  it("stops a removed or demoted admin's invites", async () => {
     as("user_e");
     const team = await createTeam("Inviters");
     await join("user_f", (await invite(team.id, { role: "admin" })).code);
     as("user_f");
     const removedCode = (await invite(team.id, { role: "admin" })).code;
-    expect((await call("POST", `/api/teams/${team.id}/billing/portal`)).status).toBe(403);
-    expect((await call("POST", `/api/teams/${team.id}/billing/checkout`)).status).toBe(403);
     as("user_e");
     expect((await call("DELETE", `/api/teams/${team.id}/members/user_f`)).status).toBe(200);
     as("user_b");
@@ -516,5 +491,121 @@ describe("team apps", () => {
     expect(
       (await call("POST", `/api/agent/team-invites/${code}/accept`, undefined, TEAMS_TOKEN)).status,
     ).toBe(404);
+  });
+});
+
+describe("member readiness and alert sources", () => {
+  it("reports each member's devices, best Critical Alerts state and last test", async () => {
+    const team = await createTeam("Reachable");
+    const now = new Date();
+    const lastTest = new Date("2026-01-02T03:04:05.000Z");
+    await db.insert(schema.user).values([
+      {
+        id: "user_g",
+        name: "Gus",
+        email: "user_g@example.com",
+        emailVerified: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: "user_h",
+        name: "Hana",
+        email: "user_h@example.com",
+        emailVerified: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]);
+    await db.insert(schema.teamMember).values([
+      { teamId: team.id, userId: "user_g", role: "member", joinedAt: now },
+      { teamId: team.id, userId: "user_h", role: "member", joinedAt: now },
+    ]);
+    await db.insert(schema.device).values([
+      {
+        id: "dev_g_denied",
+        userId: "user_g",
+        expoPushToken: "ExponentPushToken[user_g_denied]",
+        criticalAlerts: "denied",
+        createdAt: now,
+        lastSeenAt: now,
+      },
+      {
+        id: "dev_g_authorized",
+        userId: "user_g",
+        expoPushToken: "ExponentPushToken[user_g_authorized]",
+        criticalAlerts: "authorized",
+        createdAt: now,
+        lastSeenAt: now,
+      },
+    ]);
+    await db
+      .insert(schema.oncallPreference)
+      .values({ userId: "user_g", lastTestAcknowledgedAt: lastTest, updatedAt: now });
+
+    const detail = (await (await call("GET", `/api/teams/${team.id}`)).json()) as {
+      members: TeamMemberDto[];
+    };
+    const readiness = new Map(
+      detail.members.map((member) => [member.userId, member.readiness] as const),
+    );
+    expect(readiness.get("user_g")).toEqual({
+      devices: 2,
+      criticalAlerts: "authorized",
+      lastTestAcknowledgedAt: lastTest.toISOString(),
+    });
+    expect(readiness.get("user_h")).toEqual({
+      devices: 0,
+      criticalAlerts: null,
+      lastTestAcknowledgedAt: null,
+    });
+  });
+
+  it("hands a removed member's group services to the team owner", async () => {
+    const team = await createTeam("Paging");
+    await join("user_b", (await invite(team.id)).code);
+    as("user_a");
+    const response = await call("POST", `/api/teams/${team.id}/oncall`, {
+      name: "Primary",
+      rotation: {
+        memberIds: ["user_b"],
+        period: "daily",
+        handoffAt: "09:00",
+        timezone: "America/New_York",
+      },
+    });
+    expect(response.status).toBe(201);
+    const group = ((await response.json()) as { group: OncallGroupDto }).group;
+    const earlier = new Date(Date.now() - 60_000);
+    await db.insert(schema.service).values([
+      {
+        id: "svc_paging_oncall",
+        userId: "user_b",
+        title: "Grafana",
+        tokenHash: "hash_paging_oncall",
+        oncallGroupId: group.id,
+        createdAt: earlier,
+        updatedAt: earlier,
+      },
+      {
+        id: "svc_paging_own",
+        userId: "user_b",
+        title: "Own",
+        tokenHash: "hash_paging_own",
+        createdAt: earlier,
+        updatedAt: earlier,
+      },
+    ]);
+
+    expect((await call("DELETE", `/api/teams/${team.id}/members/user_b`)).status).toBe(200);
+    const { inArray } = await import("drizzle-orm");
+    const rows = await db
+      .select()
+      .from(schema.service)
+      .where(inArray(schema.service.id, ["svc_paging_oncall", "svc_paging_own"]));
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    expect(byId.get("svc_paging_oncall")?.userId).toBe("user_a");
+    expect(byId.get("svc_paging_oncall")?.updatedAt.getTime()).toBeGreaterThan(earlier.getTime());
+    expect(byId.get("svc_paging_own")?.userId).toBe("user_b");
   });
 });

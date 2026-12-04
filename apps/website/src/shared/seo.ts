@@ -1,5 +1,3 @@
-import { TEAM_SEAT_PRICE_MONTHLY } from "./pricing";
-
 export const SITE_URL = "https://hark.fyi";
 export const SOCIAL_IMAGE_URL = `${SITE_URL}/ogimage.png`;
 export const SOCIAL_IMAGE_WIDTH = 1200;
@@ -12,7 +10,6 @@ export const DEMO_VIDEO_URL = `${SITE_URL}/notifications-demo.mp4`;
 export type SeoPage =
   | "home"
   | "docs"
-  | "pricing"
   | "launched"
   | "privacy"
   | "terms"
@@ -35,7 +32,7 @@ export const PAGE_SEO: Record<SeoPage, PageSeo> = {
     path: "/",
     title: "Hark — The Everything App for Developer Teams",
     description:
-      "Webhook notifications, agent approvals, Live Activities, on-call paging and mini apps on your iPhone, for you and your team. Free for personal use.",
+      "Webhook notifications, agent approvals, Live Activities, on-call paging and mini apps on your iPhone, for you and your team. Free.",
     index: true,
   },
   docs: {
@@ -45,13 +42,6 @@ export const PAGE_SEO: Record<SeoPage, PageSeo> = {
       "Use the Hark webhook API and CLI to send iPhone notifications, request approvals or replies, and update Live Activities from agents and automation.",
     index: true,
     markdownAlternate: `${SITE_URL}/docs.md`,
-  },
-  pricing: {
-    path: "/pricing",
-    title: "Hark Pricing — Free for Personal Use, $5 per Team Seat",
-    description:
-      "Hark is free for personal use: notifications, approvals, replies and Live Activities on one iPhone. Teams with shared apps and on-call paging are $5 per seat per month.",
-    index: true,
   },
   launched: {
     path: "/a/launched",
@@ -73,8 +63,7 @@ export const PAGE_SEO: Record<SeoPage, PageSeo> = {
   terms: {
     path: "/terms",
     title: "Terms of Service — Hark",
-    description:
-      "The terms governing Hark webhook notifications, agent interactions, and paid plans.",
+    description: "The terms governing Hark webhook notifications and agent interactions.",
     index: true,
   },
   dashboard: {
@@ -91,14 +80,7 @@ export const PAGE_SEO: Record<SeoPage, PageSeo> = {
   },
 };
 
-export const PUBLIC_SEO_PAGES = [
-  "home",
-  "docs",
-  "pricing",
-  "launched",
-  "privacy",
-  "terms",
-] as const;
+export const PUBLIC_SEO_PAGES = ["home", "docs", "launched", "privacy", "terms"] as const;
 export const PRIVATE_SEO_PAGES = ["dashboard", "cliAuthorize"] as const;
 
 export function absoluteUrl(path: string): string {
@@ -156,30 +138,7 @@ export function homeStructuredData(): Record<string, unknown> {
           "Live Activities on the Lock Screen and Dynamic Island",
           "Scoped CLI access tokens",
         ],
-        offers: [
-          {
-            "@type": "Offer",
-            name: "Hark Free",
-            price: "0",
-            priceCurrency: "USD",
-            url: `${SITE_URL}/pricing`,
-          },
-          {
-            "@type": "Offer",
-            name: "Hark Team",
-            description: "Billed per team member, the owner included.",
-            price: String(TEAM_SEAT_PRICE_MONTHLY),
-            priceCurrency: "USD",
-            priceSpecification: {
-              "@type": "UnitPriceSpecification",
-              price: String(TEAM_SEAT_PRICE_MONTHLY),
-              priceCurrency: "USD",
-              unitText: "seat per month",
-              billingDuration: "P1M",
-            },
-            url: `${SITE_URL}/pricing`,
-          },
-        ],
+        offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
       },
       {
         "@type": "VideoObject",

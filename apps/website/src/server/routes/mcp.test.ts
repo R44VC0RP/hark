@@ -29,29 +29,6 @@ vi.mock("../auth", () => ({
   },
 }));
 
-vi.mock("../lib/billing", () => ({
-  getBilling: async () => ({
-    configured: true,
-    plan: "pro",
-    priceMonthly: 8,
-    features: { deviceRouting: true },
-    limits: {
-      devices: null,
-      notificationsPerMonth: 100_000,
-      servicePerMinute: 10_000,
-      accountPerMinute: 10_000,
-    },
-    usage: { notificationsRemaining: 100 },
-  }),
-  checkNotificationAllowance: async () => true,
-  trackNotification: async () => undefined,
-  hasAutumn: () => false,
-  clearBillingCache: () => undefined,
-  getPricingPlans: async () => ({ plans: [] }),
-  createCheckout: async () => "https://example.com/checkout",
-  createBillingPortal: async () => "https://example.com/portal",
-}));
-
 vi.mock("expo-server-sdk", () => {
   class Expo {
     chunkPushNotifications(messages: Array<Record<string, unknown>>) {
@@ -244,15 +221,23 @@ describe("earlier domains", () => {
   });
 
   it("redirect browser page loads to APP_URL but keep serving the API and files", async () => {
-    const page = await app.request("https://hark.ryan.ceo/pricing?ref=x");
+    const page = await app.request("https://hark.ryan.ceo/docs?ref=x");
     expect(page.status).toBe(301);
-    expect(page.headers.get("location")).toBe("http://localhost:5173/pricing?ref=x");
+    expect(page.headers.get("location")).toBe("http://localhost:5173/docs?ref=x");
     expect((await app.request("https://hark.ryan.ceo/api/health")).status).toBe(200);
     expect((await app.request("https://hark.ryan.ceo/agents/claude.png")).status).not.toBe(301);
     expect(
       (await app.request("https://hark.ryan.ceo/hooks/whk_unknown", { method: "POST" })).status,
     ).not.toBe(301);
-    expect((await app.request("http://localhost:5173/pricing")).status).not.toBe(301);
+    expect((await app.request("http://localhost:5173/docs")).status).not.toBe(301);
+  });
+
+  it("sends old pricing links to the home page", async () => {
+    for (const path of ["/pricing", "/pricing/"]) {
+      const page = await app.request(`http://localhost:5173${path}`);
+      expect(page.status).toBe(301);
+      expect(page.headers.get("location")).toBe("/");
+    }
   });
 
   it("start the app's OAuth sign-in on APP_URL, where the provider calls back", async () => {

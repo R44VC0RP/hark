@@ -25,7 +25,6 @@ const HUMAN_ONLY = [
   "accept team invites",
   "approve app sign-in",
   "create API tokens",
-  "start checkout",
 ];
 
 interface ConsentRequest {

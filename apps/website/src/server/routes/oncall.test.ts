@@ -721,6 +721,219 @@ describe("escalation policy", () => {
   });
 });
 
+describe("test pages", () => {
+  it("rings only the caller and stays invisible to everyone else", async () => {
+    // Ben is on call, so a test that reached the rotation would ring him instead.
+    as("user_a");
+    const made = await call("POST", `/api/teams/${TEAM_ID}/oncall`, {
+      name: "Test pages",
+      rotation: {
+        memberIds: ["user_b", "user_a"],
+        period: "daily",
+        handoffAt: "09:00",
+        timezone: "America/New_York",
+      },
+    });
+    expect(made.status).toBe(201);
+    const group = ((await made.json()) as { group: OncallGroupDto }).group;
+    expect(group.current?.person.userId).toBe("user_b");
+
+    const created = await call("POST", "/api/oncall/test-page", { groupId: group.id });
+    expect(created.status).toBe(201);
+    const body = (await created.json()) as OncallPageCreateResponse;
+    expect(body).toMatchObject({ deduplicated: false, accepted: 1 });
+    expect(body.page).toMatchObject({
+      title: "Test Page",
+      body: "This is a test from Hark. Acknowledge it to finish.",
+      status: "triggered",
+      urgency: "high",
+      test: true,
+      source: "Hark",
+      escalationStep: 0,
+      nextEscalationAt: null,
+    });
+    expect(body.page.notified.map((person) => person.userId)).toEqual(["user_a"]);
+    expect(sent.map((message) => message.to)).toEqual(["ExponentPushToken[user_a]"]);
+    expect(pushesTo("user_b")).toHaveLength(0);
+
+    // The team's page list never shows a test page, not even to its creator.
+    const teamList = (await (
+      await call("GET", `/api/teams/${TEAM_ID}/pages?status=all`)
+    ).json()) as { pages: OncallPageDto[] };
+    expect(teamList.pages.map((entry) => entry.id)).not.toContain(body.page.id);
+
+    // Nobody else can see, open, or acknowledge it.
+    as("user_b");
+    const ben = (await (await call("GET", "/api/oncall/me")).json()) as { pages: OncallPageDto[] };
+    expect(ben.pages.map((entry) => entry.id)).not.toContain(body.page.id);
+    expect((await call("GET", `/api/pages/${body.page.id}`)).status).toBe(404);
+    expect((await call("POST", `/api/pages/${body.page.id}/acknowledge`)).status).toBe(404);
+
+    // Its creator sees it and cannot escalate it.
+    as("user_a");
+    const mine = (await (await call("GET", "/api/oncall/me")).json()) as { pages: OncallPageDto[] };
+    expect(mine.pages.map((entry) => entry.id)).toContain(body.page.id);
+    const escalated = await call("POST", `/api/pages/${body.page.id}/escalate`);
+    expect(escalated.status).toBe(409);
+    expect(await escalated.json()).toMatchObject({ error: "A test page can't be escalated" });
+
+    // Acknowledging it closes the page and remembers that the person saw it.
+    sent.length = 0;
+    const acked = await call("POST", `/api/pages/${body.page.id}/acknowledge`);
+    expect(acked.status).toBe(200);
+    const resolved = ((await acked.json()) as { page: OncallPageDto }).page;
+    expect(resolved).toMatchObject({
+      status: "resolved",
+      resolvedBy: { userId: "user_a" },
+      resolvedAt: expect.any(String),
+    });
+    const kinds = resolved.timeline?.map((event) => event.kind) ?? [];
+    expect(kinds).toHaveLength(3);
+    expect(kinds).toContain("acknowledged");
+    expect(kinds).toContain("resolved");
+    await settle();
+    expect(sent).toHaveLength(0);
+
+    const { eq } = await import("drizzle-orm");
+    const [preference] = await db
+      .select()
+      .from(schema.oncallPreference)
+      .where(eq(schema.oncallPreference.userId, "user_a"));
+    expect(preference?.lastTestAcknowledgedAt).toBeInstanceOf(Date);
+  });
+
+  it("answers two overlapping requests with one page", async () => {
+    const group = await createGroup("Double tap");
+    as("user_c");
+    const [first, second] = await Promise.all([
+      call("POST", "/api/oncall/test-page", { groupId: group.id }),
+      call("POST", "/api/oncall/test-page", { groupId: group.id }),
+    ]);
+    expect([first.status, second.status].sort()).toEqual([200, 201]);
+    const firstBody = (await first.json()) as OncallPageCreateResponse;
+    const secondBody = (await second.json()) as OncallPageCreateResponse;
+    expect(firstBody.page.id).toBe(secondBody.page.id);
+    expect([firstBody, secondBody].find((body) => body.deduplicated)).toMatchObject({
+      deduplicated: true,
+      accepted: 0,
+    });
+
+    const { and, eq, inArray } = await import("drizzle-orm");
+    const open = await db
+      .select({ id: schema.oncallPage.id })
+      .from(schema.oncallPage)
+      .where(
+        and(
+          eq(schema.oncallPage.groupId, group.id),
+          eq(schema.oncallPage.createdByUserId, "user_c"),
+          eq(schema.oncallPage.test, true),
+          inArray(schema.oncallPage.status, ["triggered", "acknowledged"]),
+        ),
+      );
+    expect(open).toHaveLength(1);
+  });
+
+  it("rings a new page when the repeat comes after the double-tap window", async () => {
+    const group = await createGroup("Repeat later");
+    as("user_b");
+    const first = (await (
+      await call("POST", "/api/oncall/test-page", { groupId: group.id })
+    ).json()) as OncallPageCreateResponse;
+    const { eq } = await import("drizzle-orm");
+    await db
+      .update(schema.oncallPage)
+      .set({ createdAt: new Date(Date.now() - 11_000) })
+      .where(eq(schema.oncallPage.id, first.page.id));
+
+    const repeated = await call("POST", "/api/oncall/test-page", { groupId: group.id });
+    expect(repeated.status).toBe(201);
+    const body = (await repeated.json()) as OncallPageCreateResponse;
+    expect(body.page.id).not.toBe(first.page.id);
+    expect(body.deduplicated).toBe(false);
+    const [old] = await db
+      .select({ status: schema.oncallPage.status })
+      .from(schema.oncallPage)
+      .where(eq(schema.oncallPage.id, first.page.id));
+    expect(old?.status).toBe("resolved");
+  });
+
+  it("keeps dedup keys from finding a test page", async () => {
+    const group = await createGroup("Reserved keys");
+    as("user_c");
+    const testPage = (await (
+      await call("POST", "/api/oncall/test-page", { groupId: group.id })
+    ).json()) as OncallPageCreateResponse;
+    expect(testPage.page.dedupKey).toBeNull();
+
+    as("user_a");
+    expect(
+      await oncall.resolvePageByKey({
+        groupId: group.id,
+        dedupKey: "test:user_c",
+        actorUserId: "user_a",
+        via: "Uptime",
+      }),
+    ).toBeNull();
+    const ordinary = await page(group.id, { title: "Queue stuck", dedupKey: "test:user_c" });
+    expect(ordinary.status).toBe(201);
+    const raised = (await ordinary.json()) as OncallPageCreateResponse;
+    expect(raised.deduplicated).toBe(false);
+    expect(raised.page.test).toBe(false);
+    expect(raised.page.id).not.toBe(testPage.page.id);
+
+    const { eq } = await import("drizzle-orm");
+    const [still] = await db
+      .select({ status: schema.oncallPage.status })
+      .from(schema.oncallPage)
+      .where(eq(schema.oncallPage.id, testPage.page.id));
+    expect(still?.status).toBe("triggered");
+  });
+});
+
+describe("recovery pages", () => {
+  it("resolves the open page with a reporting service's key and records where it came from", async () => {
+    const group = await createGroup("Recovery");
+    const created = (await (
+      await page(group.id, { title: "API down", dedupKey: "uptime-api" })
+    ).json()) as OncallPageCreateResponse;
+    expect(
+      await oncall.resolvePageByKey({
+        groupId: group.id,
+        dedupKey: "uptime-unknown",
+        actorUserId: "user_a",
+        via: "Uptime",
+      }),
+    ).toBeNull();
+    const resolved = await oncall.resolvePageByKey({
+      groupId: group.id,
+      dedupKey: "uptime-api",
+      actorUserId: "user_a",
+      via: "Uptime",
+    });
+    expect(resolved).toMatchObject({
+      id: created.page.id,
+      status: "resolved",
+      resolvedByUserId: "user_a",
+      resolvedVia: "Uptime",
+      resolveNote: "Resolved by Uptime",
+    });
+    expect(await pageDetail(created.page.id)).toMatchObject({
+      status: "resolved",
+      resolvedVia: "Uptime",
+      resolvedBy: { userId: "user_a" },
+    });
+    // Already resolved: a second recovery report resolves nothing.
+    expect(
+      await oncall.resolvePageByKey({
+        groupId: group.id,
+        dedupKey: "uptime-api",
+        actorUserId: "user_a",
+        via: "Uptime",
+      }),
+    ).toBeNull();
+  });
+});
+
 describe("pages", () => {
   it("pages the on-call person, merges duplicates, escalates, and lets the first acknowledgement win", async () => {
     const group = await createGroup("Escalating");
