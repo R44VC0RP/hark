@@ -1,68 +1,106 @@
 import type { OncallPageDto, OncallPageStatus, OncallPersonDto } from "@hark/contracts";
 import { useCallback, useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router";
-import {
-  Badge,
-  EmptyState,
-  ErrorText,
-  errorMessage,
-  LIST_PANEL,
-  PageHeader,
-  PersonStack,
-  relativeTime,
-  Select,
-  useNow,
-} from "../../components/DashboardKit";
-import {
-  fullTime,
-  PageStatusBadge,
-  pageOwner,
-  pageTiming,
-  sortOpenPages,
-} from "../../components/dashboard/pages";
-import { primaryButtonSmall, rowButton, secondaryButton } from "../../components/ui";
+import { Link, useNavigate, useSearchParams } from "react-router";
+import { fullTime, pageOwner, pageTiming, sortOpenPages } from "../../components/dashboard/pages";
 import { api } from "../../lib/api";
-import { type PageAction, useTeam } from "../../lib/teams";
+import { errorMessage, shortRelativeTime, useNow } from "../../lib/format";
+import { type PageAction, type TeamData, useTeam } from "../../lib/teams";
+import {
+  AvatarStack,
+  Badge,
+  Button,
+  PageHeader,
+  Pagination,
+  SearchInput,
+  SegmentedControl,
+  Select,
+  StatusDot,
+  Table,
+  TableCell,
+  type TableColumn,
+  TableEmpty,
+  TableRow,
+  TableSkeleton,
+  type Tone,
+  Toolbar,
+  ToolbarSpacer,
+} from "../../ui";
 
 type StatusFilter = "open" | OncallPageStatus | "all";
-const STATUS_TABS: { value: StatusFilter; label: string }[] = [
-  { value: "open", label: "Open" },
-  { value: "triggered", label: "Triggered" },
-  { value: "acknowledged", label: "Acknowledged" },
-  { value: "resolved", label: "Resolved" },
-  { value: "all", label: "All" },
+const FILTERS: StatusFilter[] = ["open", "triggered", "acknowledged", "resolved", "all"];
+const FILTER_LABELS: Record<StatusFilter, string> = {
+  open: "Open",
+  triggered: "Triggered",
+  acknowledged: "Acknowledged",
+  resolved: "Resolved",
+  all: "All",
+};
+const isFilter = (value: string | null): value is StatusFilter =>
+  FILTERS.includes(value as StatusFilter);
+
+const STATUS: Record<OncallPageStatus, { label: string; tone: Tone }> = {
+  triggered: { label: "Triggered", tone: "critical" },
+  acknowledged: { label: "Acknowledged", tone: "warning" },
+  resolved: { label: "Resolved", tone: "ok" },
+};
+
+const COLUMNS: TableColumn[] = [
+  { key: "page", header: "Page" },
+  { key: "status", header: "Status", width: 140, wide: true },
+  { key: "urgency", header: "Urgency", width: 84, wide: true },
+  { key: "source", header: "Source", width: 148, wide: true },
+  { key: "who", header: "Who", width: 196, wide: true },
+  { key: "sent", header: "Sent", width: 104, wide: true, align: "end" },
+  { key: "action", header: "Action", width: 128, align: "end", quiet: true },
 ];
-const isStatus = (value: string | null): value is StatusFilter =>
-  STATUS_TABS.some((tab) => tab.value === value);
+
+/** How many rows fit this window. Decided once, so the table keeps one height for the visit. */
+function rowsThatFit(): number {
+  return Math.min(12, Math.max(5, Math.floor((window.innerHeight - 336) / 60)));
+}
 
 /**
- * `/dashboard/teams/:teamId/pages`: every page sent to the team, filtered by
- * status, group and urgency. The filters live in the address, so a filtered
- * list can be linked. Open pages come from the team's live data; resolved
- * ones are fetched here, newest first.
+ * `/dashboard/teams/:teamId/pages`: every page sent to the team. The status,
+ * group and urgency filters live in the address, so a filtered list can be
+ * linked. Open pages come from the team's live data; resolved ones are
+ * fetched here, newest first, a batch at a time.
  */
 export function TeamPages() {
-  const team = useTeam();
+  return <PagesView team={useTeam()} />;
+}
+
+/** The same screen before its team has loaded: every part is already in place, with no rows yet. */
+export function TeamPagesPlaceholder() {
+  return <PagesView team={null} />;
+}
+
+function PagesView({ team }: { team: TeamData | null }) {
+  const navigate = useNavigate();
   const now = useNow();
   const [params, setParams] = useSearchParams();
   const statusParam = params.get("status");
-  const status: StatusFilter = isStatus(statusParam) ? statusParam : "open";
+  const status: StatusFilter = isFilter(statusParam) ? statusParam : "open";
   const groupId = params.get("group") ?? "";
   const urgency =
     params.get("urgency") === "low" ? "low" : params.get("urgency") === "high" ? "high" : "";
   const history = status === "resolved" || status === "all";
 
+  const [rows] = useState(rowsThatFit);
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
   const [older, setOlder] = useState<OncallPageDto[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const teamId = team.team.id;
+  const teamId = team?.team.id ?? null;
+  const openPages = team?.openPages ?? null;
   // The open list changes when someone acts; refetch history then, so both stay in step.
-  const openKey = (team.openPages ?? []).map((page) => `${page.id}:${page.status}`).join(",");
+  const openKey = (openPages ?? []).map((item) => `${item.id}:${item.status}`).join(",");
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: openKey refetches after a page changes status
   useEffect(() => {
-    if (!history) return;
+    if (!history || !teamId) return;
     let cancelled = false;
     api
       .listTeamPages(teamId, { status: "all", limit: 50 })
@@ -83,12 +121,13 @@ export function TeamPages() {
   }, [history, teamId, openKey]);
 
   const loadMore = useCallback(async () => {
-    if (!cursor) return;
+    if (!cursor || !teamId) return;
     setLoadingMore(true);
     try {
       const response = await api.listTeamPages(teamId, { status: "all", limit: 50, cursor });
       setOlder((current) => [...(current ?? []), ...response.pages]);
       setCursor(response.nextCursor);
+      setPage((value) => value + 1);
     } catch (err) {
       setError(errorMessage(err, "Could not load more pages"));
     } finally {
@@ -96,315 +135,305 @@ export function TeamPages() {
     }
   }, [cursor, teamId]);
 
-  const source = history ? older : team.openPages;
-  const matches = (page: OncallPageDto) =>
-    (status === "open" || status === "all" || page.status === status) &&
-    (!groupId || page.groupId === groupId) &&
-    (!urgency || (page.urgency ?? "high") === urgency);
-  const filtered = source?.filter(matches) ?? null;
-  const pages = filtered && !history ? sortOpenPages(filtered) : filtered;
-  const filtering = Boolean(groupId || urgency);
-
-  const openCount = team.openPages?.length;
-  const counts: Partial<Record<StatusFilter, number | undefined>> = {
-    open: openCount,
-    triggered: team.openPages?.filter((page) => page.status === "triggered").length,
-    acknowledged: team.openPages?.filter((page) => page.status === "acknowledged").length,
-  };
-
-  const linkFor = (next: Record<string, string>) => {
-    const query = new URLSearchParams(params);
-    for (const [key, value] of Object.entries(next)) {
-      if (value) query.set(key, value);
-      else query.delete(key);
+  const act = async (item: OncallPageDto, action: PageAction) => {
+    if (!team) return;
+    setBusyId(item.id);
+    setError(null);
+    try {
+      await team.actOnPage(item.id, action);
+    } catch (err) {
+      setError(errorMessage(err, `Could not ${action} “${item.title}”`));
+    } finally {
+      setBusyId(null);
     }
-    if (query.get("status") === "open") query.delete("status");
-    const text = query.toString();
-    return text ? `?${text}` : "";
   };
-  const setFilter = (next: Record<string, string>) =>
-    setParams(new URLSearchParams(linkFor(next)), { replace: true });
+
+  const source = history ? older : openPages;
+  const words = query.trim().toLowerCase();
+  const matches = (item: OncallPageDto) =>
+    (status === "open" || status === "all" || item.status === status) &&
+    (!groupId || item.groupId === groupId) &&
+    (!urgency || (item.urgency ?? "high") === urgency) &&
+    (!words || `${item.title} ${item.source} ${item.groupName}`.toLowerCase().includes(words));
+  const filtered = source?.filter(matches) ?? null;
+  const list = filtered && !history ? sortOpenPages(filtered) : filtered;
+  const filtering = Boolean(groupId || urgency || words);
+  const pageCount = Math.max(1, Math.ceil((list?.length ?? 0) / rows));
+  const current = Math.min(page, pageCount);
+  const shown = list?.slice((current - 1) * rows, current * rows) ?? null;
+
+  const setFilter = (next: Record<string, string>) => {
+    const search = new URLSearchParams(params);
+    for (const [key, value] of Object.entries(next)) {
+      if (value) search.set(key, value);
+      else search.delete(key);
+    }
+    if (search.get("status") === "open") search.delete("status");
+    setPage(1);
+    setParams(search, { replace: true });
+  };
+
+  // A count keeps its place before it is known, so the options never move.
+  const count = (wanted: (item: OncallPageDto) => boolean) =>
+    openPages ? openPages.filter(wanted).length : null;
+  const counts: Partial<Record<StatusFilter, number | null>> = {
+    open: count(() => true),
+    triggered: count((item) => item.status === "triggered"),
+    acknowledged: count((item) => item.status === "acknowledged"),
+  };
+  const base = team?.base ?? "";
 
   return (
     <div>
       <PageHeader description="Every page sent to this team's on-call groups." title="Pages" />
 
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-3 border-b border-line">
-        <nav
-          aria-label="Pages by status"
-          className="-mb-px flex max-w-full gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
-          {STATUS_TABS.map((tab) => {
-            const current = tab.value === status;
-            const count = counts[tab.value];
-            return (
-              <Link
-                aria-current={current ? "page" : undefined}
-                className={`flex h-10 items-center gap-1.5 border-b-2 px-2.5 text-[15px] whitespace-nowrap transition-colors focus-visible:-outline-offset-2 ${
-                  current
-                    ? "border-white font-medium text-white"
-                    : "border-transparent text-ink-muted hover:text-white"
-                }`}
-                key={tab.value}
-                replace
-                to={{ search: linkFor({ status: tab.value }) }}
-              >
-                {tab.label}
-                {count ? (
-                  <span
-                    className={`inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[12px] leading-none font-medium tabular-nums ${
-                      tab.value === "triggered"
-                        ? "bg-danger-strong text-white"
-                        : "bg-white/14 text-ink"
-                    }`}
-                  >
-                    {count}
-                  </span>
-                ) : null}
-              </Link>
-            );
-          })}
-        </nav>
-        <div className="flex flex-wrap gap-2 pb-2">
-          <Select
-            aria-label="Group"
-            className="w-44"
-            compact
-            onChange={(event) => setFilter({ group: event.target.value })}
-            value={groupId}
-          >
-            <option value="">All groups</option>
-            {(team.groups ?? []).map((group) => (
-              <option key={group.id} value={group.id}>
-                {group.name}
-              </option>
-            ))}
-          </Select>
-          <Select
-            aria-label="Urgency"
-            className="w-36"
-            compact
-            onChange={(event) => setFilter({ urgency: event.target.value })}
-            value={urgency}
-          >
-            <option value="">Any urgency</option>
-            <option value="high">High urgency</option>
-            <option value="low">Low urgency</option>
-          </Select>
-        </div>
-      </div>
-
-      {pages === null ? <p className="py-4 text-ink-faint">Loading pages…</p> : null}
-
-      {pages?.length === 0 ? (
-        <NoPages
-          clearTo={{ search: linkFor({ group: "", urgency: "" }) }}
-          filtering={filtering}
-          more={history && Boolean(cursor)}
-          status={status}
+      <Toolbar>
+        <SegmentedControl
+          label="Pages by status"
+          onChange={(value) => setFilter({ status: value })}
+          options={FILTERS.map((value) => ({
+            value,
+            label: FILTER_LABELS[value],
+            ...(value in counts ? { count: counts[value] } : {}),
+          }))}
+          value={status}
         />
-      ) : null}
-
-      {pages && pages.length > 0 ? (
-        <ol className={LIST_PANEL}>
-          {pages.map((page) => (
-            <PageRow
-              key={page.id}
-              now={now}
-              onAct={(action) => team.actOnPage(page.id, action)}
-              page={page}
-              to={`${team.base}/pages/${page.id}`}
-            />
+        <ToolbarSpacer />
+        <SearchInput
+          className="w-full sm:w-56"
+          label="Search pages"
+          onChange={(value) => {
+            setQuery(value);
+            setPage(1);
+          }}
+          shortcut="/"
+          size="md"
+          value={query}
+        />
+        <Select
+          aria-label="Group"
+          className="min-w-0 flex-1 sm:w-44 sm:flex-none"
+          disabled={!team?.groups}
+          onChange={(event) => setFilter({ group: event.target.value })}
+          value={groupId}
+        >
+          <option value="">All groups</option>
+          {(team?.groups ?? []).map((group) => (
+            <option key={group.id} value={group.id}>
+              {group.name}
+            </option>
           ))}
-        </ol>
-      ) : null}
+        </Select>
+        <Select
+          aria-label="Urgency"
+          className="min-w-0 flex-1 sm:w-36 sm:flex-none"
+          onChange={(event) => setFilter({ urgency: event.target.value })}
+          value={urgency}
+        >
+          <option value="">Any urgency</option>
+          <option value="high">High urgency</option>
+          <option value="low">Low urgency</option>
+        </Select>
+      </Toolbar>
 
-      {history && cursor ? (
-        <div className="mt-4 flex justify-center">
-          <button
-            className={secondaryButton}
-            disabled={loadingMore}
-            onClick={() => void loadMore()}
-            type="button"
-          >
-            {loadingMore ? "Loading…" : "Load older pages"}
-          </button>
-        </div>
-      ) : null}
-      <ErrorText>{error ?? team.error}</ErrorText>
+      <Table columns={COLUMNS} label="Pages" rows={rows}>
+        {shown === null ? (
+          <TableSkeleton columns={COLUMNS} rows={rows} />
+        ) : shown.length === 0 ? (
+          <NoPages
+            base={base}
+            filtering={filtering}
+            hasGroups={(team?.groups?.length ?? 0) > 0}
+            manage={team?.manage ?? false}
+            onClear={() => {
+              setQuery("");
+              setFilter({ group: "", urgency: "" });
+            }}
+            status={status}
+          />
+        ) : (
+          shown.map((item) => (
+            <PageRow
+              busy={busyId === item.id}
+              item={item}
+              // A change of filter brings in a new list, which fades in where it stands; rows are not
+              // carried over and slid to new places.
+              key={`${status}:${groupId}:${urgency}:${item.id}`}
+              now={now}
+              onAct={(action) => void act(item, action)}
+              onOpen={() => navigate(`${base}/pages/${item.id}`)}
+              to={`${base}/pages/${item.id}`}
+            />
+          ))
+        )}
+      </Table>
+
+      <div className="mt-4 flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <p className="min-w-0 text-small text-critical-fg" role="alert">
+          {error ?? team?.error ?? ""}
+        </p>
+        <Pagination
+          nextLoading={loadingMore}
+          onNext={history && cursor ? () => void loadMore() : undefined}
+          onPage={setPage}
+          page={current}
+          pageCount={pageCount}
+        />
+      </div>
     </div>
+  );
+}
+
+function PageRow({
+  item,
+  to,
+  now,
+  busy,
+  onOpen,
+  onAct,
+}: {
+  item: OncallPageDto;
+  to: string;
+  now: number;
+  busy: boolean;
+  onOpen: () => void;
+  onAct: (action: PageAction) => void;
+}) {
+  const state = STATUS[item.status];
+  const low = item.urgency === "low";
+  const people: OncallPersonDto[] =
+    item.status === "resolved"
+      ? item.resolvedBy && !item.resolvedVia
+        ? [item.resolvedBy]
+        : []
+      : item.status === "acknowledged"
+        ? item.acknowledgedBy
+          ? [item.acknowledgedBy]
+          : []
+        : item.notified;
+
+  return (
+    <TableRow onOpen={onOpen}>
+      <TableCell>
+        <Link className="block truncate font-medium" to={to}>
+          {item.title}
+        </Link>
+        <p className="flex min-w-0 items-center gap-1.5 text-small text-fg-muted">
+          <span className="flex shrink-0 items-center gap-1.5 lg:hidden">
+            <StatusDot tone={state.tone} />
+            {state.label} ·
+          </span>
+          <span className="truncate">{item.groupName}</span>
+          {item.repeatCount > 0 ? (
+            <span
+              className="shrink-0 tabular-nums"
+              title={`Sent ${item.repeatCount + 1} times and merged into this page`}
+            >
+              ×{item.repeatCount + 1}
+            </span>
+          ) : null}
+        </p>
+      </TableCell>
+      <TableCell wide>
+        <Badge tone={state.tone}>{state.label}</Badge>
+      </TableCell>
+      <TableCell className={low ? "text-fg-muted" : undefined} wide>
+        {low ? "Low" : "High"}
+      </TableCell>
+      <TableCell className="text-fg-muted" wide>
+        <span className="block truncate">{item.source}</span>
+      </TableCell>
+      <TableCell className="text-fg-muted" wide>
+        <span className="flex min-w-0 items-center gap-2">
+          <AvatarStack max={2} people={people} size="xs" />
+          <span className="truncate">{pageOwner(item)}</span>
+        </span>
+      </TableCell>
+      <TableCell align="end" className="text-fg-muted" wide>
+        <time
+          className="whitespace-nowrap tabular-nums"
+          dateTime={item.createdAt}
+          title={fullTime(item.createdAt)}
+        >
+          {shortRelativeTime(item.createdAt)}
+        </time>
+      </TableCell>
+      <TableCell align="end">
+        {item.status === "triggered" ? (
+          <Button loading={busy} onClick={() => onAct("acknowledge")} size="sm">
+            Acknowledge
+          </Button>
+        ) : item.status === "acknowledged" ? (
+          <Button loading={busy} onClick={() => onAct("resolve")} size="sm">
+            Resolve
+          </Button>
+        ) : (
+          <span className="text-small text-fg-muted tabular-nums">
+            {pageTiming(item, now).replace("Resolved in ", "")}
+          </span>
+        )}
+      </TableCell>
+    </TableRow>
   );
 }
 
 function NoPages({
   status,
   filtering,
-  more,
-  clearTo,
+  hasGroups,
+  manage,
+  base,
+  onClear,
 }: {
   status: StatusFilter;
   filtering: boolean;
-  /** Older pages exist that haven't been loaded, so "none" only covers what's loaded. */
-  more: boolean;
-  clearTo: { search: string };
+  hasGroups: boolean;
+  manage: boolean;
+  base: string;
+  onClear: () => void;
 }) {
-  const team = useTeam();
   if (filtering) {
     return (
-      <EmptyState title="No pages match these filters">
-        {more ? "None of the pages loaded so far match. " : ""}
-        <Link className="hark-link" replace to={clearTo}>
-          Show every group and urgency
-        </Link>
-        {more ? ", or load older pages below." : "."}
-      </EmptyState>
+      <TableEmpty columns={COLUMNS} title="No pages match">
+        <button className="link" onClick={onClear} type="button">
+          Clear the filters
+        </button>
+      </TableEmpty>
     );
   }
   if (status === "triggered") {
     return (
-      <EmptyState title="Nothing is waiting">Every open page has been acknowledged.</EmptyState>
+      <TableEmpty columns={COLUMNS} title="Nothing is waiting">
+        Every open page has been acknowledged.
+      </TableEmpty>
     );
   }
   if (status === "acknowledged") {
+    return <TableEmpty columns={COLUMNS} title="Nobody is working a page" />;
+  }
+  if (status === "open") {
     return (
-      <EmptyState title="Nobody is working a page">
-        Pages move here when someone acknowledges them, and stay until they're resolved.
-      </EmptyState>
+      <TableEmpty columns={COLUMNS} title="All quiet">
+        Nothing is open.
+      </TableEmpty>
     );
   }
-  const hasGroups = (team.groups?.length ?? 0) > 0;
   return (
-    <EmptyState title={status === "open" ? "Nothing is open. All quiet." : "No pages yet"}>
+    <TableEmpty columns={COLUMNS} title="No pages yet">
       {hasGroups ? (
         <>
-          Pages show up here the moment one is sent.{" "}
-          <Link className="hark-link" to={`${team.base}/sources`}>
+          Pages appear here the moment one is sent.{" "}
+          <Link className="link" to={`${base}/sources`}>
             Connect a source
-          </Link>{" "}
-          or send a test page from{" "}
-          <Link className="hark-link" to={`${team.base}/oncall`}>
-            On call
           </Link>
-          .
         </>
-      ) : team.manage ? (
-        <>
-          Pages go to whoever is on call, so{" "}
-          <Link className="hark-link" to={`${team.base}/oncall?new=1`}>
-            set up a rotation
-          </Link>{" "}
-          first.
-        </>
+      ) : manage ? (
+        <Link className="link" to={`${base}/oncall?new=1`}>
+          Start a rotation first
+        </Link>
       ) : (
-        "Pages go to whoever is on call. A team admin sets up the rotation first."
+        "A team admin starts the rotation first."
       )}
-    </EmptyState>
-  );
-}
-
-function PageRow({
-  page,
-  to,
-  now,
-  onAct,
-}: {
-  page: OncallPageDto;
-  to: string;
-  now: number;
-  onAct: (action: PageAction) => Promise<unknown>;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const people: OncallPersonDto[] =
-    page.status === "resolved"
-      ? page.resolvedBy && !page.resolvedVia
-        ? [page.resolvedBy]
-        : []
-      : page.status === "acknowledged"
-        ? page.acknowledgedBy
-          ? [page.acknowledgedBy]
-          : []
-        : page.notified;
-
-  const act = async (action: PageAction) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await onAct(action);
-    } catch (err) {
-      setError(errorMessage(err, `Could not ${action} this page`));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <li className="relative py-3.5">
-      <div className="flex items-start gap-3 xl:grid xl:grid-cols-[7.75rem_minmax(0,1fr)_minmax(0,13rem)_7.5rem] xl:items-center xl:gap-x-4">
-        <div className="hidden xl:block">
-          <PageStatusBadge status={page.status} />
-        </div>
-        <div className="min-w-0 flex-1 xl:contents">
-          <div className="min-w-0">
-            <p className="mb-1.5 xl:hidden">
-              <PageStatusBadge status={page.status} />
-            </p>
-            <p className="flex min-w-0 items-center gap-2">
-              <Link
-                className="truncate font-medium text-white after:absolute after:inset-0"
-                to={to}
-              >
-                {page.title}
-              </Link>
-              {page.repeatCount > 0 ? (
-                <span
-                  className="shrink-0 text-sm text-ink-faint"
-                  title={`Sent ${page.repeatCount + 1} times and merged into this page`}
-                >
-                  ×{page.repeatCount + 1}
-                </span>
-              ) : null}
-              {page.urgency === "low" ? <Badge tone="outline">Low urgency</Badge> : null}
-            </p>
-            <p className="truncate text-[13px] text-ink-faint">
-              {page.groupName} · from {page.source} ·{" "}
-              <time dateTime={page.createdAt} title={fullTime(page.createdAt)}>
-                {relativeTime(page.createdAt)}
-              </time>
-            </p>
-          </div>
-          <div className="mt-1.5 flex min-w-0 items-center gap-2 text-sm text-ink-muted xl:mt-0">
-            <PersonStack max={3} people={people} />
-            <span className="truncate">{pageOwner(page)}</span>
-          </div>
-        </div>
-        <div className="relative z-[1] flex shrink-0 xl:justify-end">
-          {page.status === "triggered" ? (
-            <button
-              className={`${primaryButtonSmall} h-8 px-3 text-[13px]`}
-              disabled={busy}
-              onClick={() => void act("acknowledge")}
-              type="button"
-            >
-              {busy ? "Acknowledging…" : "Acknowledge"}
-            </button>
-          ) : page.status === "acknowledged" ? (
-            <button
-              className={rowButton}
-              disabled={busy}
-              onClick={() => void act("resolve")}
-              type="button"
-            >
-              {busy ? "Resolving…" : "Resolve"}
-            </button>
-          ) : (
-            <span className="text-[13px] text-ink-faint tabular-nums">
-              {pageTiming(page, now).replace("Resolved in ", "took ")}
-            </span>
-          )}
-        </div>
-      </div>
-      <ErrorText>{error}</ErrorText>
-    </li>
+    </TableEmpty>
   );
 }

@@ -10,7 +10,7 @@ import type {
   TeamDto,
 } from "@hark/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, Outlet, useNavigate } from "react-router";
+import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { AppsSection } from "../components/AppsSection";
 import { useConfirm } from "../components/ConfirmDialog";
 import { CopyField } from "../components/CopyField";
@@ -25,6 +25,7 @@ import {
 } from "../components/DashboardKit";
 import { ActivityItem, CopyLine, curlExample, phoneSince } from "../components/DashboardParts";
 import { DashboardShell } from "../components/DashboardShell";
+import { AppFrame, usesAppFrame } from "../components/dashboard/AppFrame";
 import { PhoneStrip } from "../components/dashboard/GetTheApp";
 import { UseAsSourceModal } from "../components/dashboard/UseAsSource";
 import { McpClientsSection } from "../components/McpClientsSection";
@@ -45,6 +46,7 @@ import {
 } from "../lib/dashboard";
 import { oauthApi } from "../lib/oauth-api";
 import { useModalFocus } from "../ui/focus";
+import { TeamPagesPlaceholder } from "./dashboard/TeamPages";
 
 function agentPrompt(webhookUrl: string, devices: DeviceDto[]): string {
   const schema = {
@@ -124,6 +126,7 @@ function agentPrompt(webhookUrl: string, devices: DeviceDto[]): string {
 export function DashboardLayout() {
   const { data: session, isPending } = useSession();
   const navigate = useNavigate();
+  const framed = usesAppFrame(useLocation().pathname);
 
   const [services, setServices] = useState<ServiceDto[] | null>(null);
   const [events, setEvents] = useState<EventDto[] | null>(null);
@@ -328,6 +331,17 @@ export function DashboardLayout() {
       refreshAgents,
     ],
   );
+
+  // Converted screens render in the new frame from the first frame, before the account has loaded.
+  if (framed) {
+    return (
+      <DashboardContext.Provider value={context}>
+        <AppFrame current="Pages" data={context}>
+          {context ? <Outlet /> : <TeamPagesPlaceholder />}
+        </AppFrame>
+      </DashboardContext.Provider>
+    );
+  }
 
   if (isPending || !context) {
     return (

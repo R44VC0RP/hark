@@ -1,12 +1,14 @@
 import type { OncallGroupDto, OncallPageDto, TeamDto, TeamMemberDto } from "@hark/contracts";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, Outlet, useParams } from "react-router";
+import { Link, Outlet, useLocation, useParams } from "react-router";
 import { errorMessage, PageHeader } from "../../components/DashboardKit";
+import { usesAppFrame } from "../../components/dashboard/AppFrame";
 import { sortOpenPages } from "../../components/dashboard/pages";
 import { primaryButton } from "../../components/ui";
 import { ApiRequestError, api } from "../../lib/api";
 import { PERSONAL_WORKSPACE, useDashboard, writeWorkspace } from "../../lib/dashboard";
 import { canManage, type PageAction, TeamContext, type TeamData } from "../../lib/teams";
+import { TeamPagesPlaceholder } from "./TeamPages";
 
 type LoadState =
   | { kind: "loading" }
@@ -30,6 +32,7 @@ function TeamWorkspace({ teamId }: { teamId: string }) {
   const [openPages, setOpenPages] = useState<OncallPageDto[] | null>(null);
   const [recentPages, setRecentPages] = useState<OncallPageDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const framed = usesAppFrame(useLocation().pathname);
 
   const loadTeam = useCallback(async () => {
     try {
@@ -178,6 +181,8 @@ function TeamWorkspace({ teamId }: { teamId: string }) {
   );
 
   if (state.kind === "loading") {
+    // A converted screen stands in for itself while the team loads, so nothing moves when it arrives.
+    if (framed) return <TeamPagesPlaceholder />;
     return (
       <p className="text-ink-faint" role="status">
         Loading team…
