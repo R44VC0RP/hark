@@ -1,9 +1,8 @@
-import {
-  DATADOG_PAYLOAD_TEMPLATE,
-  type OncallGroupDto,
-  type ServiceDto,
-  type ServiceReceivedDto,
-  type WebhookResponse,
+import type {
+  OncallGroupDto,
+  ServiceDto,
+  ServiceReceivedDto,
+  WebhookResponse,
 } from "@hark/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
@@ -95,15 +94,19 @@ export function TeamSources() {
   const [params, setParams] = useSearchParams();
   const { sources, error } = useTeamSources(team.team.id);
   const [creating, setCreating] = useState(false);
+  const [suggested, setSuggested] = useState<string | null>(null);
   const groups = team.groups;
   const wantsNew = params.get("new") === "1";
   const hasGroups = (groups?.length ?? 0) > 0;
 
   useEffect(() => {
     if (!wantsNew) return;
-    if (hasGroups) setCreating(true);
+    if (hasGroups) {
+      setSuggested(params.get("group"));
+      setCreating(true);
+    }
     if (groups !== null) setParams({}, { replace: true });
-  }, [wantsNew, hasGroups, groups, setParams]);
+  }, [wantsNew, hasGroups, groups, params, setParams]);
 
   return (
     <div>
@@ -145,7 +148,10 @@ export function TeamSources() {
             <p className="mt-2 text-pretty text-ink-muted">
               Create one and you get an address to paste into Grafana, Alertmanager, Datadog,
               Sentry, CloudWatch or anything that can send a request. Hark works out which tool is
-              talking.
+              talking.{" "}
+              <a className="hark-link" href="/docs#oncall-sources" rel="noopener" target="_blank">
+                How sources work
+              </a>
             </p>
             <button
               className={`${primaryButtonSmall} mt-5`}
@@ -175,7 +181,7 @@ export function TeamSources() {
           onClose={() => setCreating(false)}
           onSaved={(source) => navigate(`${team.base}/sources/${source.id}`)}
           source={null}
-          suggestedGroupId={params.get("group")}
+          suggestedGroupId={suggested}
         />
       ) : null}
     </div>
@@ -339,6 +345,18 @@ export function TeamSourceDetail() {
   const [error, setError] = useState<string | null>(null);
   const [rotated, setRotated] = useState<string | null>(null);
   const [test, setTest] = useState<TestState>({ stage: "idle" });
+  // Datadog's custom payload lives in the contracts package; it is loaded here rather than
+  // imported at the top, which would put the package's validation code in the first bundle.
+  const [datadogPayload, setDatadogPayload] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void import("@hark/contracts").then((contracts) => {
+      if (!cancelled) setDatadogPayload(contracts.DATADOG_PAYLOAD_TEMPLATE);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const source = sources?.find((item) => item.id === serviceId) ?? null;
   const manageable = source?.manageable === true;
   const url = rotated ?? source?.webhookUrl ?? null;
@@ -550,7 +568,14 @@ export function TeamSourceDetail() {
                 id="tools-title"
                 title="Where the address goes"
               />
-              <ToolSteps datadogPayload={DATADOG_PAYLOAD_TEMPLATE} url={url} />
+              <ToolSteps datadogPayload={datadogPayload} url={url} />
+              <p className="mt-4 border-t border-line pt-3 text-[13px] text-pretty text-ink-faint">
+                Critical and error alerts ring like any page. Warnings and informational alerts
+                arrive once, quietly, as low urgency, and so does a tool's own test.{" "}
+                <a className="hark-link" href="/docs#oncall-sources" rel="noopener" target="_blank">
+                  How Hark reads each tool
+                </a>
+              </p>
             </section>
           ) : null}
 

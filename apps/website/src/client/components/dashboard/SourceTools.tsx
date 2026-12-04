@@ -43,8 +43,8 @@ interface StepContext {
 interface SourceTool {
   id: SourceToolId;
   name: string;
-  /** The vendor page the steps were checked against. */
-  docs: string | null;
+  /** The vendor page the steps were checked against; for "anything else", Hark's own docs. */
+  docs: string;
   steps: (context: StepContext) => [React.ReactNode, React.ReactNode, React.ReactNode];
   /** One line under the steps: what happens when the alert recovers, or a caveat. */
   note: string;
@@ -109,8 +109,9 @@ export const SOURCE_TOOLS: SourceTool[] = [
         <Address url={url} />
       </>,
       <>
-        Paste this into the webhook's <b>Payload</b> field, so Hark gets the monitor's title, state
-        and key:
+        Leave <b>Payload</b> as it is, or paste this into it. Datadog's default works; this adds a
+        link back to the monitor, its priority, and a key that keeps one page per monitor from
+        trigger to recovery:
         {datadogPayload ? (
           <div className="mt-2">
             <pre className={`${CODE} max-h-56`}>
@@ -126,7 +127,7 @@ export const SOURCE_TOOLS: SourceTool[] = [
         Add <InlineCode>@webhook-hark</InlineCode> to the message of each monitor that should page.
       </>,
     ],
-    note: "With that payload, a monitor that recovers resolves its page.",
+    note: "A monitor that recovers resolves its page. Warnings and no-data states arrive as low urgency.",
   },
   {
     id: "sentry",
@@ -145,7 +146,7 @@ export const SOURCE_TOOLS: SourceTool[] = [
         In an alert, add the action <b>Send a notification via</b> your integration.
       </>,
     ],
-    note: "Sentry reports each time an alert fires. It doesn't report recoveries, so resolve those pages in Hark.",
+    note: "A metric alert that recovers resolves its page. An issue alert reports only when it fires, so resolve those pages in Hark, or also send the integration's issue webhooks and resolving the issue in Sentry does it.",
   },
   {
     id: "cloudwatch",
@@ -185,12 +186,12 @@ export const SOURCE_TOOLS: SourceTool[] = [
       </>,
       <>Keep the integration key the tool asks for, and trigger an alert.</>,
     ],
-    note: "For any tool that already speaks PagerDuty's Events API, version 1 or 2. Trigger events open a page and resolve events close it.",
+    note: "For any tool that already speaks PagerDuty's Events API, version 1 or 2. Trigger events open a page and resolve events close it. Acknowledge events are ignored: a person acknowledges a page in Hark.",
   },
   {
     id: "other",
     name: "Anything else",
-    docs: null,
+    docs: "/docs#oncall-webhook",
     steps: ({ url }) => [
       <>
         POST to this address from your tool or script. JSON, a form or plain text all work.
@@ -311,15 +312,12 @@ export function ToolSteps({
         ))}
       </ol>
       <p className="mt-3.5 text-[13px] text-pretty text-ink-faint">
-        {current.note}
-        {current.docs ? (
-          <>
-            {" "}
-            <a className="hark-link" href={current.docs} rel="noopener noreferrer" target="_blank">
-              {current.name === "PagerDuty events" ? "Alertmanager's" : `${current.name}'s`} docs
-            </a>
-          </>
-        ) : null}
+        {current.note}{" "}
+        <a className="hark-link" href={current.docs} rel="noopener noreferrer" target="_blank">
+          {current.id === "other"
+            ? "Hark's docs"
+            : `${current.id === "pagerduty" ? "Alertmanager" : current.name}'s docs`}
+        </a>
       </p>
     </div>
   );
