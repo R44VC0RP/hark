@@ -133,10 +133,9 @@ harkctl notify "Production deployed" \
 ```
 
 The body is required. `--title` defaults to `Hark`; `--image` must be a public HTTPS URL; `--url`
-opens when the notification is tapped. Leave out `--device`: targeting specific
-iPhones works only on legacy Hark Pro accounts (no longer sold) and fails with `402` elsewhere;
-`harkctl billing` shows `features.deviceRouting`, and `devices list` gives the IDs when it is on. Replace the example image and destination URLs with real
-values or omit those flags.
+opens when the notification is tapped. `--device` targets specific iPhones (`devices list` gives
+the IDs); leave it out to reach every active iPhone. Replace the example image and destination URLs
+with real values or omit those flags.
 
 Bodies hold up to 8,000 characters (16 KiB of UTF-8). For long bodies, pass `--summary <text>` so
 the push banner and inbox previews show a short digest while the full body stays readable in the
@@ -394,11 +393,7 @@ from untrusted content.
 ## Teams and On-Call
 
 Teams share web apps and on-call groups between Hark users. Roles are `owner`, `admin`, and
-`member`. Personal use is free; teams need the Team plan, $5 per seat per month for every member,
-the owner included. Only the team owner can start it, on the team page in the dashboard; agents
-cannot start checkout. Until then, invites, joins, `apps share --team`, `oncall create`, and pages
-fail with `402` (code `seat_limit`): tell the user the owner needs to start the
-Team plan instead of retrying.
+`member`. Teams are free, with any number of members.
 
 ```bash
 harkctl teams list

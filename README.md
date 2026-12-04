@@ -52,9 +52,7 @@ everything at [hark.fyi/agents.md](https://hark.fyi/agents.md), and the token AP
 - Shows stateful task progress with Live Activities on the Lock Screen and Dynamic Island.
 - Shares web apps and on-call paging with your team.
 
-Hark is free for personal use: one iPhone and 10,000 notifications a month, with approvals, Live
-Activities, and web apps included. Teams pay $5 per seat per month (every member, the owner
-included) to add people, share apps, and page. See [pricing](https://hark.fyi/pricing).
+Hark is free.
 
 ## Webhook Setup
 
@@ -83,7 +81,7 @@ Only `body` is required.
 | `title` | Optional sender-name override. |
 | `imageUrl` | Optional public HTTPS avatar URL. |
 | `url` | Optional web URL, app deep link, or Shortcuts URL opened when tapped. |
-| `deviceIds` | Optional routing to specific devices; legacy Hark Pro accounts only (otherwise `402`). |
+| `deviceIds` | Optional routing to specific devices. |
 | `project` | Optional project name that groups the notification in the app inbox. |
 | `summary` | Optional short digest used for the push banner and list previews. |
 | `bodyFormat` | Optional `text` or `markdown` metadata for the stored body. |
@@ -194,9 +192,7 @@ replay.
 ## Teams and On-Call
 
 Create a team to share web apps and page whoever is on call. Roles are owner, admin, and member.
-Every member is a $5/month seat on the Team plan, the owner included. Until the owner starts the
-Team plan from the team page on hark.fyi, invites, sharing apps into the team, on-call groups, and
-pages return `402`.
+Teams are free, with any number of members.
 
 ```sh
 harkctl teams create "Acme"
@@ -303,7 +299,7 @@ inbox, web apps, teams, on-call, and pages, plus `ask`, which sends a prompt and
 minutes for your answer, with progress updates. Each tool runs through the same handler, validation,
 and scope check as its `/api/agent` route. Human-only actions are never tools: answering prompts,
 acknowledging or escalating pages, accepting team invites, approving app sign-in, changing app
-sharing or issuing Hark passes, creating tokens, and billing checkout or the billing portal.
+sharing or issuing Hark passes, and creating tokens.
 
 ## Agent API
 
@@ -321,7 +317,7 @@ harkctl services rotate svc_...
 ```
 
 A few actions stay human-only on purpose: answering prompts, creating API tokens, approving app
-sign-in or changing what an app may see, registering devices, billing checkout, accepting team
+sign-in or changing what an app may see, registering devices, accepting team
 invites, and acknowledging or escalating pages. Every route,
 its scopes, and its request and response schemas are described by the public OpenAPI document at
 [`/api/agent/openapi.json`](https://hark.fyi/api/agent/openapi.json); see the
