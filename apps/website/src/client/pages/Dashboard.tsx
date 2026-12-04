@@ -26,6 +26,7 @@ import {
 import { ActivityItem, CopyLine, curlExample, phoneSince } from "../components/DashboardParts";
 import { DashboardShell } from "../components/DashboardShell";
 import { PhoneStrip } from "../components/dashboard/GetTheApp";
+import { UseAsSourceModal } from "../components/dashboard/UseAsSource";
 import { McpClientsSection } from "../components/McpClientsSection";
 import {
   closeButton,
@@ -136,10 +137,17 @@ export function DashboardLayout() {
   const [teamOpenPages, setTeamOpenPages] = useState<Record<string, OpenPageCount>>({});
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<ServiceDto | null>(null);
+  /** A personal webhook being turned into a team's source. */
+  const [sourcing, setSourcing] = useState<ServiceDto | null>(null);
   const [reveal, setReveal] = useState<
     (ServiceCreatedResponse & { kind: "created" | "rotated" }) | null
   >(null);
   const [error, setError] = useState<string | null>(null);
+  // Teams whose on-call group a personal webhook could page instead of notifying only its owner.
+  const sourceTeams = useMemo(
+    () => (Array.isArray(teams) ? teams.filter((team) => team.oncallGroupCount > 0) : []),
+    [teams],
+  );
 
   const refresh = useCallback(async () => {
     try {
@@ -372,6 +380,28 @@ export function DashboardLayout() {
             setEditing(null);
             void refresh();
           }}
+          onUseAsSource={
+            sourceTeams.length > 0
+              ? () => {
+                  setSourcing(editing);
+                  setEditing(null);
+                }
+              : undefined
+          }
+        />
+      ) : null}
+
+      {sourcing ? (
+        <UseAsSourceModal
+          onClose={() => setSourcing(null)}
+          onSaved={(teamId) => {
+            const id = sourcing.id;
+            setSourcing(null);
+            void refresh();
+            navigate(`/dashboard/teams/${encodeURIComponent(teamId)}/sources/${id}`);
+          }}
+          service={sourcing}
+          teams={sourceTeams}
         />
       ) : null}
     </DashboardContext.Provider>
@@ -693,11 +723,14 @@ function ServiceModal({
   onCancel,
   onCreated,
   onUpdated,
+  onUseAsSource,
 }: {
   service?: ServiceDto;
   onCancel: () => void;
   onCreated?: (response: ServiceCreatedResponse) => void;
   onUpdated?: (service: ServiceDto) => void;
+  /** Offered on a personal webhook when one of the viewer's teams has an on-call group. */
+  onUseAsSource?: () => void;
 }) {
   const [title, setTitle] = useState(service?.title ?? "");
   const [imageUrl, setImageUrl] = useState(service?.imageUrl ?? "");
@@ -837,6 +870,26 @@ function ServiceModal({
             </span>
           </label>
         </div>
+        {service && !service.oncallGroup && onUseAsSource ? (
+          <p className="mt-5 rounded-2xl bg-panel px-4 py-3 text-sm text-pretty text-ink-muted">
+            This webhook notifies only you. To have it page whoever is on call in a team instead,{" "}
+            <button
+              className="text-white underline underline-offset-4"
+              disabled={busy}
+              onClick={() => close(onUseAsSource)}
+              type="button"
+            >
+              use it as a source
+            </button>
+            .
+          </p>
+        ) : null}
+        {service?.oncallGroup ? (
+          <p className="mt-5 rounded-2xl bg-panel px-4 py-3 text-sm text-pretty text-ink-muted">
+            This is a source: what arrives pages {service.oncallGroup.name} in{" "}
+            {service.oncallGroup.teamName}.
+          </p>
+        ) : null}
         {error ? (
           <p className="mt-3 text-sm text-danger" role="alert">
             {error}
@@ -1102,10 +1155,22 @@ function ServiceList({ services }: { services: ServiceDto[] | null }) {
             )}
             <div className="min-w-0 flex-1">
               <p className="truncate font-medium text-white">{svc.title}</p>
-              <p className="truncate text-[13px] text-ink-faint">
-                {svc.url ?? "No destination URL"} · created{" "}
-                {new Date(svc.createdAt).toLocaleDateString()}
-              </p>
+              {svc.oncallGroup ? (
+                <p className="truncate text-[13px] text-ink-faint">
+                  A source: pages {svc.oncallGroup.name} in {svc.oncallGroup.teamName} ·{" "}
+                  <Link
+                    className="hark-link"
+                    to={`/dashboard/teams/${encodeURIComponent(svc.oncallGroup.teamId)}/sources/${svc.id}`}
+                  >
+                    open the source
+                  </Link>
+                </p>
+              ) : (
+                <p className="truncate text-[13px] text-ink-faint">
+                  {svc.url ?? "No destination URL"} · created{" "}
+                  {new Date(svc.createdAt).toLocaleDateString()}
+                </p>
+              )}
             </div>
             <div className="flex w-full flex-wrap gap-2 pl-12 sm:w-auto sm:shrink-0 sm:justify-end sm:pl-0">
               <button
@@ -1129,6 +1194,7 @@ function ServiceList({ services }: { services: ServiceDto[] | null }) {
               >
                 Edit
               </button>
+
               <button
                 type="button"
                 disabled={busyId === svc.id}
