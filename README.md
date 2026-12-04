@@ -200,17 +200,21 @@ harkctl teams invite team_... --email teammate@example.com   # returns a 7-day j
 harkctl apps share app_... --team team_...
 harkctl oncall create --team team_... --name Primary --members user_a,user_b --period weekly
 harkctl page ocg_... "API error rate above 20%" --dedup-key api-5xx
+harkctl services create --title "Grafana" --oncall ocg_...   # a webhook URL that pages the group
 ```
 
 Every member approves sign-in to a team app for themselves; the Hark pass then includes `team_id`
 and `team_role`, and removing someone from the team stops their passes immediately. A page goes to
 the person on call (rotations hand off at a local time and follow DST), then escalates to the next
-person and the whole group until someone acknowledges from the lock screen or the website. Webhooks
-page by adding `"oncall": "ocg_..."` to the payload; add `"urgency": "low"` for a single quiet alert
-with no ringing or escalation (the default, `high`, rings until acknowledged). Acknowledging is
-human-only; agents can raise
-and resolve pages. See the [Teams](https://hark.fyi/docs#teams) and
-[On-call](https://hark.fyi/docs#oncall) docs.
+person and the whole group until someone acknowledges from the lock screen or the website.
+
+Connect a service to an on-call group and paste its webhook URL into Grafana, Alertmanager, Datadog,
+Sentry, CloudWatch (through SNS), or anything that sends PagerDuty events: an alert opens a page and
+the tool's recovery report resolves it. Other JSON, form posts, and plain text are read on a
+best-effort basis. Your own code pages by adding `"oncall": "ocg_..."` to the payload; add
+`"urgency": "low"` for a single quiet alert with no ringing or escalation (the default, `high`, rings
+until acknowledged). Acknowledging is human-only; agents can raise and resolve pages. See the
+[Teams](https://hark.fyi/docs#teams) and [On-call](https://hark.fyi/docs#oncall) docs.
 
 ## Agent Workflows
 

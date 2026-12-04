@@ -197,6 +197,7 @@ export function parseArgs(argv) {
     "personal",
     "all",
     "no-notify",
+    "no-oncall",
     "allow-custom-scheme",
     "timeline",
   ]);
@@ -675,9 +676,12 @@ function help() {
   harkctl devices list
   harkctl devices remove <device_id>
   harkctl services list
-  harkctl services create --title <title> [--image <url>] [--url <url>] [--stdin]
+  harkctl services create --title <title> [--image <url>] [--url <url>]
+                          [--oncall <group_id>] [--stdin]
   harkctl services get <service_id>
-  harkctl services update <service_id> [--title <title>] [--image <url>] [--url <url>] [--stdin]
+  harkctl services received <service_id> [--limit <n>]
+  harkctl services update <service_id> [--title <title>] [--image <url>] [--url <url>]
+                            [--oncall <group_id> | --no-oncall] [--stdin]
   harkctl services rotate <service_id>
   harkctl services remove <service_id>
   harkctl inbox projects
@@ -686,6 +690,7 @@ function help() {
   harkctl inbox read <notification_id>
   harkctl inbox unread <notification_id>
   harkctl inbox read-all [--project <project_id|unfiled>]
+  harkctl apps preview <url>
   harkctl apps create --name <name> --url <url> [--icon <url>] [--project <name>]
                       [--team <team_id>] [--json]
   harkctl apps list [--json]
@@ -702,6 +707,7 @@ function help() {
   harkctl teams delete <team_id>
   harkctl teams leave <team_id>
   harkctl teams members <team_id>
+  harkctl teams services <team_id>
   harkctl teams role <team_id> <user_id> <owner|admin|member>
   harkctl teams remove-member <team_id> <user_id>
   harkctl teams invite <team_id> [--email <email>] [--role <member|admin>]
@@ -884,6 +890,8 @@ async function teamsCommand(config, args, options) {
       return scopedRequest(config, teamPath());
     case "members":
       return { members: (await scopedRequest(config, teamPath())).members };
+    case "services":
+      return scopedRequest(config, `${teamPath()}/services`);
     case "rename": {
       const name = rest.join(" ") || options.name;
       if (!name) throw new UsageError("teams rename requires a new name");
@@ -1254,6 +1262,7 @@ export async function execute(argv, env = process.env, overrides = {}) {
       title,
       ...(options.image ? { imageUrl: options.image } : {}),
       ...(options.url ? { url: options.url } : {}),
+      ...(options.oncall ? { oncallGroupId: options.oncall } : {}),
     };
     return {
       body: await request(config, "/api/agent/services", {
@@ -1267,6 +1276,15 @@ export async function execute(argv, env = process.env, overrides = {}) {
     const path = `/api/agent/devices/${requireId(id, "devices remove")}`;
     return { body: await scopedRequest(config, path, { method: "DELETE" }), exitCode: 0 };
   }
+  if (group === "services" && action === "received") {
+    const query = new URLSearchParams();
+    if (options.limit !== undefined) {
+      query.set("limit", String(parseIntegerFlag(options.limit, "limit", 1, 50)));
+    }
+    const suffix = query.size > 0 ? `?${query}` : "";
+    const path = `/api/agent/services/${requireId(id, "services received")}/received${suffix}`;
+    return { body: await scopedRequest(config, path), exitCode: 0 };
+  }
   if (group === "services" && ["get", "update", "rotate", "remove"].includes(action)) {
     const path = `/api/agent/services/${requireId(id, `services ${action}`)}`;
     if (action === "get") return { body: await scopedRequest(config, path), exitCode: 0 };
@@ -1279,15 +1297,22 @@ export async function execute(argv, env = process.env, overrides = {}) {
     if (action === "remove") {
       return { body: await scopedRequest(config, path, { method: "DELETE" }), exitCode: 0 };
     }
+    if (options.oncall && options["no-oncall"]) {
+      throw new UsageError("--oncall and --no-oncall cannot be used together");
+    }
     const stdin = await readStdinFor(options, "services update");
     const payload = {
       ...stdin,
       ...(options.title ? { title: options.title } : {}),
       ...(options.image ? { imageUrl: options.image } : {}),
       ...(options.url ? { url: options.url } : {}),
+      ...(options.oncall ? { oncallGroupId: options.oncall } : {}),
+      ...(options["no-oncall"] ? { oncallGroupId: null } : {}),
     };
     if (Object.keys(payload).length === 0) {
-      throw new UsageError("services update requires --title, --image, --url, or --stdin");
+      throw new UsageError(
+        "services update requires --title, --image, --url, --oncall, --no-oncall, or --stdin",
+      );
     }
     return {
       body: await scopedRequest(config, path, { method: "PATCH", body: JSON.stringify(payload) }),
@@ -1407,6 +1432,14 @@ export async function execute(argv, env = process.env, overrides = {}) {
       exitCode: 0,
       ...(options.json ? {} : { output: `${formatApp(body.app)}${suffix}` }),
     };
+  }
+  if (group === "apps" && action === "preview") {
+    if (!id) throw new UsageError("apps preview requires a URL");
+    const body = await appsRequest(config, "/api/agent/apps/preview", {
+      method: "POST",
+      body: JSON.stringify({ url: id }),
+    });
+    return { body, exitCode: 0 };
   }
   if (group === "apps" && action === "create") {
     if (!options.name || !options.url)

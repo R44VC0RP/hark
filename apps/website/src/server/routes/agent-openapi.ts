@@ -845,6 +845,8 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
       scopes: ["apps:write"],
       request: appCreateSchema,
       status: 201,
+      description:
+        "A new personal app sends its owner one notification that opens it in Hark. A new team app (`teamId`) notifies the team's other members instead.",
       response: object({ app: ref("App"), created: bool, message: str }, ["message"]),
     },
   },

@@ -231,124 +231,151 @@ async function shareApp(actor: Actor, appId: string, input: unknown): Promise<Ou
   return { status: 200, body: { app: await visibleAppDto(actor.id, appId) } };
 }
 
+/** Who is adding an app: a signed-in person, or the owner of an agent token. */
+interface AppActor extends Actor {
+  /** The token the agent route is using; null for a signed-in person. */
+  tokenId: string | null;
+}
+
+/**
+ * Creates an app for the actor, or updates the one they already have at that
+ * URL. Shared by the agent and signed-in routes, which word the "already
+ * added" answer differently.
+ */
+async function createApp(
+  actor: AppActor,
+  payload: unknown,
+  conflictError: (appId: string) => string,
+): Promise<Outcome> {
+  const parsed = appCreateSchema.safeParse(payload);
+  if (!parsed.success) {
+    return { status: 400, body: { error: "Invalid app", issues: parsed.error.issues } };
+  }
+  const input = parsed.data;
+  const destination = input.teamId ? await membership(input.teamId, actor.id) : undefined;
+  if (input.teamId && !destination) return { status: 404, body: { error: "Team not found" } };
+  const teamId = destination?.team.id ?? null;
+  const projectResolution = input.project
+    ? await resolveProjectForDelivery(actor.id, input.project)
+    : undefined;
+  const now = new Date();
+
+  // Synchronous transaction: the existence check, cap check, and write
+  // cannot interleave with another request on the single SQLite connection.
+  const outcome = db.transaction((tx) => {
+    const existing = tx
+      .select({ id: app.id, teamId: app.teamId, userId: app.userId })
+      .from(app)
+      .where(
+        teamId
+          ? and(eq(app.teamId, teamId), eq(app.url, input.url))
+          : and(eq(app.userId, actor.id), eq(app.url, input.url)),
+      )
+      .get();
+    if (existing && existing.teamId === teamId) {
+      // Same rule as PATCH: only whoever added the app or a team admin may
+      // change it, and only the app's owner may move it to their project.
+      const ownsExisting = existing.userId === actor.id;
+      if (!ownsExisting && !(destination && hasRole(destination.role, "admin"))) {
+        return { kind: "forbidden" as const };
+      }
+      tx.update(app)
+        .set({
+          name: input.name,
+          ...(input.iconUrl !== undefined ? { iconUrl: input.iconUrl } : {}),
+          ...(projectResolution && ownsExisting ? { projectId: projectResolution.projectId } : {}),
+          updatedAt: now,
+        })
+        .where(eq(app.id, existing.id))
+        .run();
+      return { kind: "updated" as const, id: existing.id };
+    }
+    if (existing) return { kind: "shared_elsewhere" as const };
+    const sameUrl = tx
+      .select({ id: app.id })
+      .from(app)
+      .where(and(eq(app.userId, actor.id), eq(app.url, input.url)))
+      .get();
+    if (sameUrl) return { kind: "conflict" as const, id: sameUrl.id };
+    const total = tx.select({ value: count() }).from(app).where(eq(app.userId, actor.id)).get();
+    if ((total?.value ?? 0) >= MAX_APPS_PER_ACCOUNT) return { kind: "limit" as const };
+    const id = newId("app");
+    tx.insert(app)
+      .values({
+        id,
+        userId: actor.id,
+        name: input.name,
+        url: input.url,
+        origin: appOrigin(input.url),
+        iconUrl: input.iconUrl ?? null,
+        projectId: projectResolution?.projectId ?? null,
+        createdByTokenId: actor.tokenId,
+        teamId,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+    return { kind: "created" as const, id };
+  });
+
+  if (outcome.kind === "limit") return { status: 409, body: { error: APP_LIMIT_ERROR } };
+  if (outcome.kind === "forbidden") {
+    return {
+      status: 409,
+      body: {
+        error:
+          "This team already has an app at this URL, added by someone else; only they or a team admin can change it",
+      },
+    };
+  }
+  if (outcome.kind === "shared_elsewhere") {
+    return { status: 409, body: { error: "Another app already uses this URL" } };
+  }
+  if (outcome.kind === "conflict") {
+    return { status: 409, body: { error: conflictError(outcome.id) } };
+  }
+  const dto = await visibleAppDto(actor.id, outcome.id);
+  if (!dto) return { status: 404, body: NOT_FOUND };
+  if (outcome.kind === "created") {
+    if (destination) {
+      const [row] = await db.select().from(app).where(eq(app.id, outcome.id)).limit(1);
+      if (row) void notifyTeamOfApp(actor, row, destination.team.id, destination.team.name);
+    } else {
+      // A failed notice must not fail the app the person just added.
+      await sendNotice([actor.id], {
+        title: `${input.name} is ready`,
+        body: "Tap to open it in Hark.",
+        sourceName: "Hark",
+        appId: outcome.id,
+        conversationKey: `app-${outcome.id}`,
+      }).catch((error: unknown) => console.error("[apps] App notice failed", error));
+    }
+  }
+  const body: AppCreateResponse & { message?: string } = {
+    app: dto,
+    created: outcome.kind === "created",
+    ...(projectResolution?.message ? { message: projectResolution.message } : {}),
+  };
+  return { status: outcome.kind === "created" ? 201 : 200, body };
+}
+
 export const appsAgentRoute = new Hono<AgentEnv>()
   .use("*", requireApiToken)
   .get("/", requireScopes("apps:read"), async (c) =>
     c.json({ apps: await listVisibleApps(c.get("apiToken").userId) }),
   )
   .post("/", requireScopes("apps:write"), async (c) => {
-    const token = c.get("apiToken");
-    const parsed = appCreateSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) {
-      return c.json({ error: "Invalid app", issues: parsed.error.issues }, 400);
-    }
-    const input = parsed.data;
-    const destination = input.teamId ? await membership(input.teamId, token.userId) : undefined;
-    if (input.teamId && !destination) return c.json({ error: "Team not found" }, 404);
-    const teamId = destination?.team.id ?? null;
-    const projectResolution = input.project
-      ? await resolveProjectForDelivery(token.userId, input.project)
-      : undefined;
-    const now = new Date();
-
-    // Synchronous transaction: the existence check, cap check, and write
-    // cannot interleave with another request on the single SQLite connection.
-    const outcome = db.transaction((tx) => {
-      const existing = tx
-        .select({ id: app.id, teamId: app.teamId, userId: app.userId })
-        .from(app)
-        .where(
-          teamId
-            ? and(eq(app.teamId, teamId), eq(app.url, input.url))
-            : and(eq(app.userId, token.userId), eq(app.url, input.url)),
-        )
-        .get();
-      if (existing && existing.teamId === teamId) {
-        // Same rule as PATCH: only whoever added the app or a team admin may
-        // change it, and only the app's owner may move it to their project.
-        const ownsExisting = existing.userId === token.userId;
-        if (!ownsExisting && !(destination && hasRole(destination.role, "admin"))) {
-          return { kind: "forbidden" as const };
-        }
-        tx.update(app)
-          .set({
-            name: input.name,
-            ...(input.iconUrl !== undefined ? { iconUrl: input.iconUrl } : {}),
-            ...(projectResolution && ownsExisting
-              ? { projectId: projectResolution.projectId }
-              : {}),
-            updatedAt: now,
-          })
-          .where(eq(app.id, existing.id))
-          .run();
-        return { kind: "updated" as const, id: existing.id };
-      }
-      if (existing) return { kind: "shared_elsewhere" as const };
-      const sameUrl = tx
-        .select({ id: app.id })
-        .from(app)
-        .where(and(eq(app.userId, token.userId), eq(app.url, input.url)))
-        .get();
-      if (sameUrl) return { kind: "conflict" as const, id: sameUrl.id };
-      const total = tx
-        .select({ value: count() })
-        .from(app)
-        .where(eq(app.userId, token.userId))
-        .get();
-      if ((total?.value ?? 0) >= MAX_APPS_PER_ACCOUNT) return { kind: "limit" as const };
-      const id = newId("app");
-      tx.insert(app)
-        .values({
-          id,
-          userId: token.userId,
-          name: input.name,
-          url: input.url,
-          origin: appOrigin(input.url),
-          iconUrl: input.iconUrl ?? null,
-          projectId: projectResolution?.projectId ?? null,
-          createdByTokenId: token.id,
-          teamId,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .run();
-      return { kind: "created" as const, id };
-    });
-
-    if (outcome.kind === "limit") return c.json({ error: APP_LIMIT_ERROR }, 409);
-    if (outcome.kind === "forbidden") {
-      return c.json(
-        {
-          error:
-            "This team already has an app at this URL, added by someone else; only they or a team admin can change it",
-        },
-        409,
-      );
-    }
-    if (outcome.kind === "shared_elsewhere")
-      return c.json({ error: "Another app already uses this URL" }, 409);
-    if (outcome.kind === "conflict") {
-      return c.json(
-        {
-          error: `You already registered this URL as ${outcome.id}; share it with POST /api/agent/apps/${outcome.id}/share`,
-        },
-        409,
-      );
-    }
-    const dto = await visibleAppDto(token.userId, outcome.id);
-    if (!dto) return c.json(NOT_FOUND, 404);
-    if (outcome.kind === "created" && destination) {
-      const actor = await agentActor(c);
-      const [row] = await db.select().from(app).where(eq(app.id, outcome.id)).limit(1);
-      if (actor && row)
-        void notifyTeamOfApp(actor, row, destination.team.id, destination.team.name);
-    }
-    const body: AppCreateResponse & { message?: string } = {
-      app: dto,
-      created: outcome.kind === "created",
-      ...(projectResolution?.message ? { message: projectResolution.message } : {}),
-    };
-    return c.json(body, outcome.kind === "created" ? 201 : 200);
+    const actor = await agentActor(c);
+    if (!actor) return c.json({ error: "Account not found" }, 404);
+    return send(
+      c,
+      await createApp(
+        { ...actor, tokenId: c.get("apiToken").id },
+        await readJson(c),
+        (id) =>
+          `You already registered this URL as ${id}; share it with POST /api/agent/apps/${id}/share`,
+      ),
+    );
   })
   .post("/preview", requireScopes("apps:read"), async (c) => {
     const userId = c.get("apiToken").userId;
@@ -456,6 +483,17 @@ export const appsAgentRoute = new Hono<AgentEnv>()
 export const appsSessionRoute = new Hono<AuthedEnv>()
   .use("*", requireAuth)
   .get("/", async (c) => c.json({ apps: await listVisibleApps(c.get("user").id) }))
+  .post("/", async (c) => {
+    const user = c.get("user");
+    return send(
+      c,
+      await createApp(
+        { id: user.id, name: user.name, email: user.email, tokenId: null },
+        await readJson(c),
+        () => "You already added an app at this URL",
+      ),
+    );
+  })
   .post("/preview", async (c) => {
     const userId = c.get("user").id;
     const parsed = appPreviewSchema.safeParse(await c.req.json().catch(() => null));

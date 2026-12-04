@@ -86,8 +86,8 @@ scopes and take the API's JSON field names (`iconUrl`, `teamId`), not CLI flags:
 | Account | `auth_status`, `devices_list`, `events_list`, `activity_feed`, `billing_get`, `tokens_list`, `feedback_submit` |
 | Notify and ask | `notify`, `notification_withdraw`, `ask` (waits up to 10 minutes), `interactions_*` |
 | Live Activities | `activities_start`, `activities_update`, `activities_end`, `activities_get`, `activities_list` |
-| Web apps | `apps_create`, `apps_list`, `apps_get`, `apps_update`, `apps_share`, `apps_revoke`, `apps_remove` |
-| Teams | `teams_list`, `teams_create`, `teams_get`, `teams_rename`, `teams_invite`, `teams_invites`, `teams_revoke_invite`, `teams_set_role`, `teams_remove_member`, `teams_apps`, `teams_leave`, `teams_delete` |
+| Web apps | `apps_preview`, `apps_create`, `apps_list`, `apps_get`, `apps_update`, `apps_share`, `apps_revoke`, `apps_remove` |
+| Teams | `teams_list`, `teams_create`, `teams_get`, `teams_rename`, `teams_invite`, `teams_invites`, `teams_revoke_invite`, `teams_set_role`, `teams_remove_member`, `teams_apps`, `teams_services`, `teams_leave`, `teams_delete` |
 | On-call | `oncall_list`, `oncall_me`, `oncall_get`, `oncall_create`, `oncall_update`, `oncall_override_add`, `oncall_override_remove`, `oncall_delete`, `oncall_settings_get`, `oncall_settings_update`, `pages_create`, `pages_list`, `pages_get`, `pages_resolve` |
 | Services and inbox | `services_*`, `inbox_*` |
 
@@ -415,6 +415,9 @@ harkctl page ocg_XXXX "API error rate above 20%" --body "5xx since 14:02" --dedu
 harkctl pages list --team team_XXXX
 harkctl pages get page_XXXX --timeline
 harkctl pages resolve page_XXXX --note "Rolled back"
+harkctl services update svc_XXXX --oncall ocg_XXXX
+harkctl services received svc_XXXX --limit 10
+harkctl teams services team_XXXX
 ```
 
 - **Team apps.** To build an app for a team, follow Build a Little App, then register it with
@@ -459,7 +462,16 @@ harkctl pages resolve page_XXXX --note "Rolled back"
 - `teams delete`, `teams remove-member`, `teams role ... owner`, and `oncall` changes affect other
   people. Run them only when the user names the exact team, person, or group.
 - Webhooks page by adding `"oncall": "ocg_XXXX"` to the JSON body (not with `deviceIds` or
-  `response`); the service owner must belong to the group's team.
+  `response`); the service owner must belong to the group's team. Add a stable `"dedupKey"` so
+  repeats merge into the open page, and send `"action": "resolve"` with the same key when the
+  problem is over.
+- A service can page a group on every request: `services create --title <name> --oncall ocg_XXXX`
+  (handle the URL as in Create and Wire a Webhook Service), or `services update svc_XXXX --oncall
+  ocg_XXXX` (`--no-oncall` undoes it). Its webhook URL then reads what Grafana, Alertmanager,
+  Datadog, Sentry, CloudWatch (through SNS), and PagerDuty-format events send, and other JSON, form
+  posts, and plain text on a best-effort basis: an alert opens a page and the tool's recovery
+  report resolves it. `services received svc_XXXX` shows what arrived and what Hark did with it;
+  `teams services team_XXXX` lists the services that page a team's groups.
 
 ## Manage the Account
 

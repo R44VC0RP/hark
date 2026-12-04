@@ -4,6 +4,7 @@ import {
   MAX_PENDING_INVITES_PER_TEAM,
   MAX_TEAMS_PER_ACCOUNT,
   oncallGroupCreateSchema,
+  type PendingTeamInviteDto,
   type ServiceDto,
   sanitizeDisplayText,
   TEAM_INVITE_TTL_SECONDS,
@@ -17,9 +18,22 @@ import {
   teamUpdateSchema,
   USER_NAME_MAX_CHARS,
 } from "@hark/contracts";
-import { and, asc, count, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  notInArray,
+  sql,
+} from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { auth } from "../auth";
 import { db } from "../db";
 import { app, oncallGroup, team, teamInvite, teamMember, user as userTable } from "../db/schema";
 import { env } from "../env";
@@ -37,6 +51,7 @@ import {
   removeMember,
   revokeInvitesBy,
   sendNotice,
+  sendOncallNotice,
   toInviteDto,
   toTeamDto,
 } from "../lib/teams";
@@ -346,6 +361,27 @@ async function revokeInvite(actor: Actor, teamId: string, inviteId: string): Pro
   return result({ ok: true });
 }
 
+/** Conditions an invite must meet to still be accepted. */
+function inviteOpen(now: Date) {
+  return and(
+    isNull(teamInvite.revokedAt),
+    isNull(teamInvite.acceptedAt),
+    gt(teamInvite.expiresAt, now),
+  );
+}
+
+/**
+ * The inviter must still be able to invite: a removed or demoted admin's
+ * codes (or ones whose inviter deleted their account) no longer work.
+ */
+function inviterCanInvite() {
+  return and(
+    eq(teamMember.teamId, teamInvite.teamId),
+    eq(teamMember.userId, teamInvite.invitedByUserId),
+    inArray(teamMember.role, ["owner", "admin"]),
+  );
+}
+
 /** An invite that can still be accepted. */
 async function openInvite(code: string) {
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(code)) return undefined;
@@ -353,36 +389,16 @@ async function openInvite(code: string) {
     .select({ invite: teamInvite, team })
     .from(teamInvite)
     .innerJoin(team, eq(team.id, teamInvite.teamId))
-    // The inviter must still be able to invite: a removed or demoted admin's
-    // codes (or ones whose inviter deleted their account) no longer work.
-    .innerJoin(
-      teamMember,
-      and(
-        eq(teamMember.teamId, teamInvite.teamId),
-        eq(teamMember.userId, teamInvite.invitedByUserId),
-        inArray(teamMember.role, ["owner", "admin"]),
-      ),
-    )
-    .where(
-      and(
-        eq(teamInvite.codeHash, hashTeamInviteCode(code)),
-        isNull(teamInvite.revokedAt),
-        isNull(teamInvite.acceptedAt),
-        gt(teamInvite.expiresAt, new Date()),
-      ),
-    )
+    .innerJoin(teamMember, inviterCanInvite())
+    .where(and(eq(teamInvite.codeHash, hashTeamInviteCode(code)), inviteOpen(new Date())))
     .limit(1);
   return row;
 }
 
-async function acceptInvite(actor: Actor, code: string): Promise<Outcome> {
-  const found = await openInvite(code);
-  if (!found) return failure(404, "This invite is invalid, used, or expired");
-  // An invite addressed to an email binds to that account, not to whoever
-  // holds the code.
-  if (found.invite.email && found.invite.email.toLowerCase() !== actor.email.toLowerCase()) {
-    return failure(403, "This invite was sent to a different email address");
-  }
+type OpenInvite = NonNullable<Awaited<ReturnType<typeof openInvite>>>;
+
+/** Joins the invite's team, or reports the membership the viewer already has. */
+async function acceptOpenInvite(actor: Actor, found: OpenInvite): Promise<Outcome> {
   const existing = await membership(found.team.id, actor.id);
   if (existing) {
     const body: TeamJoinResponse = {
@@ -426,6 +442,89 @@ async function acceptInvite(actor: Actor, code: string): Promise<Outcome> {
     joined: true,
   };
   return result(body);
+}
+
+async function acceptInvite(actor: Actor, code: string): Promise<Outcome> {
+  const found = await openInvite(code);
+  if (!found) return failure(404, "This invite is invalid, used, or expired");
+  // An invite addressed to an email binds to that account, not to whoever
+  // holds the code.
+  if (found.invite.email && found.invite.email.toLowerCase() !== actor.email.toLowerCase()) {
+    return failure(403, "This invite was sent to a different email address");
+  }
+  return acceptOpenInvite(actor, found);
+}
+
+/** Whether the account's address has been verified. */
+async function emailVerified(userId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ emailVerified: userTable.emailVerified })
+    .from(userTable)
+    .where(eq(userTable.id, userId))
+    .limit(1);
+  return row?.emailVerified === true;
+}
+
+/** Invites addressed to this person's address, for teams they are not on. */
+async function listPendingInvites(actor: Actor): Promise<Outcome> {
+  if (!(await emailVerified(actor.id))) return result({ invites: [] });
+  const rows = await db
+    .select({ invite: teamInvite, team })
+    .from(teamInvite)
+    .innerJoin(team, eq(team.id, teamInvite.teamId))
+    .innerJoin(teamMember, inviterCanInvite())
+    .where(
+      and(
+        eq(teamInvite.email, actor.email.toLowerCase()),
+        inviteOpen(new Date()),
+        notInArray(
+          teamInvite.teamId,
+          db
+            .select({ teamId: teamMember.teamId })
+            .from(teamMember)
+            .where(eq(teamMember.userId, actor.id)),
+        ),
+      ),
+    )
+    .orderBy(desc(teamInvite.createdAt))
+    .limit(20);
+  const invites: PendingTeamInviteDto[] = await Promise.all(
+    rows.map(async ({ invite, team: inviteTeam }) => ({
+      id: invite.id,
+      teamName: inviteTeam.name,
+      invitedBy: invite.invitedByName,
+      role: invite.role as TeamRole,
+      memberCount: await memberCount(inviteTeam.id),
+      expiresAt: invite.expiresAt.toISOString(),
+    })),
+  );
+  return result({ invites });
+}
+
+/** An open invite addressed to this person's address, found by ID. */
+async function pendingInvite(inviteId: string, actor: Actor) {
+  const [row] = await db
+    .select({ invite: teamInvite, team })
+    .from(teamInvite)
+    .innerJoin(team, eq(team.id, teamInvite.teamId))
+    .innerJoin(teamMember, inviterCanInvite())
+    .where(
+      and(
+        eq(teamInvite.id, inviteId),
+        eq(teamInvite.email, actor.email.toLowerCase()),
+        inviteOpen(new Date()),
+      ),
+    )
+    .limit(1);
+  return row;
+}
+
+async function acceptPendingInvite(actor: Actor, inviteId: string): Promise<Outcome> {
+  const found = await pendingInvite(inviteId, actor);
+  if (!found || !(await emailVerified(actor.id))) {
+    return failure(404, "This invite is invalid, used, or expired");
+  }
+  return acceptOpenInvite(actor, found);
 }
 
 async function listTeamApps(actor: Actor, teamId: string): Promise<Outcome> {
@@ -505,6 +604,13 @@ async function createGroup(actor: Actor, teamId: string, input: unknown): Promis
     })
     .returning();
   if (!group) return failure(500, "Could not create group");
+  await sendOncallNotice({
+    actor: { id: actor.id, name: actor.name },
+    teamId,
+    groupName: group.name,
+    userIds: group.memberIds,
+    kind: "rotation",
+  });
   return result({ group: await toGroupDto(group) }, 201);
 }
 
@@ -548,8 +654,65 @@ function actorLimited(key: string, limit: number): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Public invite preview (rate limited; no session)
+// Public invite preview (rate limited; session optional)
 // ---------------------------------------------------------------------------
+
+/** `s•••@example.com`: enough for a person to recognise their own address. */
+function maskEmail(email: string): string {
+  const lower = email.toLowerCase();
+  const at = lower.indexOf("@");
+  const local = lower.slice(0, at);
+  return `${local.length > 1 ? local[0] : ""}\u2022\u2022\u2022${lower.slice(at)}`;
+}
+
+async function toInvitePreview(
+  found: OpenInvite,
+  viewer: { id: string; email: string } | undefined,
+  acceptedByViewer = false,
+): Promise<TeamInvitePreviewDto> {
+  const body: TeamInvitePreviewDto = {
+    teamName: found.team.name,
+    invitedBy: found.invite.invitedByName,
+    role: found.invite.role as TeamRole,
+    memberCount: await memberCount(found.team.id),
+    expiresAt: found.invite.expiresAt.toISOString(),
+  };
+  if (found.invite.email) body.emailHint = maskEmail(found.invite.email);
+  if (!viewer) return body;
+  const member = acceptedByViewer || (await membership(found.team.id, viewer.id)) !== undefined;
+  body.viewer = {
+    member,
+    acceptedByViewer,
+    emailMatches: found.invite.email
+      ? found.invite.email.toLowerCase() === viewer.email.toLowerCase()
+      : null,
+    ...(member ? { teamId: found.team.id } : {}),
+  };
+  return body;
+}
+
+/** An invite this person accepted, which stays viewable while they are on its team. */
+async function inviteAcceptedBy(code: string, userId: string) {
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(code)) return undefined;
+  const [row] = await db
+    .select({ invite: teamInvite, team })
+    .from(teamInvite)
+    .innerJoin(team, eq(team.id, teamInvite.teamId))
+    .innerJoin(
+      teamMember,
+      and(eq(teamMember.teamId, teamInvite.teamId), eq(teamMember.userId, userId)),
+    )
+    .where(
+      and(
+        eq(teamInvite.codeHash, hashTeamInviteCode(code)),
+        isNull(teamInvite.revokedAt),
+        isNotNull(teamInvite.acceptedAt),
+        eq(teamInvite.acceptedByUserId, userId),
+      ),
+    )
+    .limit(1);
+  return row;
+}
 
 const previewBuckets = new Map<string, { count: number; resetAt: number }>();
 
@@ -621,23 +784,32 @@ export const teamsSessionRoute = new Hono<AuthedEnv>()
     send(c, await teamPages(sessionActor(c), c.req.param("id"), (name) => c.req.query(name))),
   );
 
-/** Invite preview (public) and acceptance (session only: joining is a human decision). */
+/**
+ * Invite preview (public), pending invites and acceptance (session only:
+ * joining is a human decision).
+ */
 export const teamInvitesRoute = new Hono<AuthedEnv>()
+  .get("/pending", requireAuth, async (c) => send(c, await listPendingInvites(sessionActor(c))))
+  .post("/pending/:inviteId/accept", requireAuth, async (c) =>
+    send(c, await acceptPendingInvite(sessionActor(c), c.req.param("inviteId"))),
+  )
   .get("/:code", async (c) => {
     if (previewLimited(requestKey(c))) {
       c.header("Retry-After", "60");
       return c.json({ error: "Too many requests" }, 429);
     }
-    const found = await openInvite(c.req.param("code"));
-    if (!found) return c.json({ error: "This invite is invalid, used, or expired" }, 404);
+    const session = await auth.api.getSession({ headers: c.req.raw.headers }).catch(() => null);
+    const viewer = session?.user;
+    const code = c.req.param("code");
+    const found = await openInvite(code);
+    if (found) {
+      c.header("Cache-Control", "no-store");
+      return c.json<TeamInvitePreviewDto>(await toInvitePreview(found, viewer));
+    }
+    const accepted = viewer ? await inviteAcceptedBy(code, viewer.id) : undefined;
+    if (!accepted) return c.json({ error: "This invite is invalid, used, or expired" }, 404);
     c.header("Cache-Control", "no-store");
-    return c.json<TeamInvitePreviewDto>({
-      teamName: found.team.name,
-      invitedBy: found.invite.invitedByName,
-      role: found.invite.role as TeamRole,
-      memberCount: await memberCount(found.team.id),
-      expiresAt: found.invite.expiresAt.toISOString(),
-    });
+    return c.json<TeamInvitePreviewDto>(await toInvitePreview(accepted, viewer, true));
   })
   .post("/:code/accept", requireAuth, async (c) =>
     send(c, await acceptInvite(sessionActor(c), c.req.param("code"))),

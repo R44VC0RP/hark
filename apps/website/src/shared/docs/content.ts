@@ -16,6 +16,7 @@
  * Headings are *not* stored here: they come from `./nav.ts` by id, so the
  * sidebar, the in-page headings, and the markdown outline always agree.
  */
+import { DATADOG_PAYLOAD_TEMPLATE } from "@hark/contracts";
 import type { DocItemId, DocSectionId } from "./nav";
 
 /** Placeholder webhook URL used throughout the docs samples. */
@@ -225,7 +226,7 @@ export const DOC_CONTENT: DocSection[] = [
           },
           {
             kind: "p",
-            text: "Send `Content-Type: application/json`. An unrecognised token returns `404`; a payload that fails validation returns `400` with an `issues` array describing each field.",
+            text: "Send `Content-Type: application/json`. An unrecognised token returns `404`; a payload that fails validation returns `400` with an `issues` array describing each field. The same URL also reads what monitoring tools send, with no template: see [Connect a monitoring tool](#oncall-sources).",
           },
         ],
       },
@@ -1347,7 +1348,7 @@ harkctl apps remove app_...`,
           },
           {
             kind: "p",
-            text: "Transferring ownership (setting someone's role to `owner`) makes the previous owner an admin. Removing a member takes effect immediately: they stop receiving Hark passes for the team's apps and leave every rotation.",
+            text: "Transferring ownership (setting someone's role to `owner`) makes the previous owner an admin. Removing a member takes effect immediately: they stop receiving Hark passes for the team's apps and leave every rotation. Services of theirs that page the team's on-call groups pass to the team owner, so alerts keep arriving.",
           },
         ],
       },
@@ -1609,8 +1610,58 @@ harkctl oncall settings set --ring-until-ack on --ring-interval group`,
             ],
           },
           {
+            kind: "p",
+            text: "To check that pages reach you, send yourself a test page from the dashboard or the app. It rings only your own devices, the way a real page does, and nobody else on the team sees it. It never escalates: acknowledge it to finish, or it closes itself after 15 minutes.",
+          },
+          {
             kind: "note",
             text: "Critical Alerts need an Apple entitlement that is still pending, so for now pages are time-sensitive: they break through Focus but not the silent switch. Keep the ringer on while you are on call.",
+          },
+        ],
+      },
+      {
+        id: "oncall-sources",
+        blocks: [
+          {
+            kind: "p",
+            text: "Connect a service to an on-call group and every request to its webhook URL pages whoever is on call, so a monitoring tool needs nothing but the URL. Add one under the team's Sources in the dashboard, or with `harkctl`. The service's owner must belong to the group's team.",
+          },
+          {
+            kind: "code",
+            language: "bash",
+            code: `harkctl services create --title "Grafana" --oncall ocg_...
+
+# Or connect a service you already have; --no-oncall goes back to notifying you
+harkctl services update svc_... --oncall ocg_...`,
+          },
+          {
+            kind: "p",
+            text: "Paste the webhook URL into the tool. Hark recognises what these send, with no template or glue code:",
+          },
+          {
+            kind: "bullets",
+            items: [
+              "Grafana Alerting: a contact point of type Webhook.",
+              "Prometheus Alertmanager: a receiver with `webhook_configs`.",
+              "Datadog: the Webhooks integration. Its default payload works; the payload below adds a link, the monitor's priority, and a key that stays the same from trigger to recovery.",
+              "Sentry: an internal integration's webhook, for metric alerts, issue alerts, and issues.",
+              "Amazon CloudWatch: an SNS topic with an HTTPS subscription to the URL. Hark confirms the subscription itself. Add the topic to the alarm's OK action as well, so a recovery resolves the page.",
+              "Anything that can send PagerDuty Events API payloads (v1 or v2) to a URL you choose. `acknowledge` events are ignored, because a person acknowledges a Hark page.",
+              "Anything else: Hark reads other JSON, form posts, and plain text for a title, a state, and a link on a best-effort basis.",
+            ],
+          },
+          { kind: "code", language: "json", code: DATADOG_PAYLOAD_TEMPLATE },
+          {
+            kind: "p",
+            text: "A report opens a page, repeats of the same problem merge into the open page, and the tool's recovery report resolves it; the page records which service resolved it in `resolvedVia`. Critical and error alerts ring like any `high` page, while warnings and informational alerts arrive once, as `low`. A tool's own test notification arrives as `low` with a `Test:` title, so trying the connection wakes nobody.",
+          },
+          {
+            kind: "p",
+            text: "The response says what Hark recognised and did: `format`, `action` (`trigger` or `resolve`), `pageId`, `deduplicated` when the report merged into an open page, and `resolved` on a recovery. A request that carries several alerts is handled up to the first 20. `harkctl services received svc_...` lists what arrived, newest first, with the format and the outcome.",
+          },
+          {
+            kind: "note",
+            text: "A service that is not connected to a group reads the same formats and delivers them to your own devices as ordinary notifications.",
           },
         ],
       },
@@ -1619,7 +1670,7 @@ harkctl oncall settings set --ring-until-ack on --ring-interval group`,
         blocks: [
           {
             kind: "p",
-            text: "Add `oncall` to a webhook payload to page a group instead of notifying your own devices. The service owner must belong to the group's team, and `oncall` cannot be combined with `deviceIds` or `response`. The `Idempotency-Key` header becomes the page's dedup key, so retries merge into the open page.",
+            text: "From your own code, send Hark's JSON. A service connected to a group pages that group. Any other service pages when the payload names a group with `oncall`; the service owner must belong to the group's team. A request that pages cannot carry `deviceIds` or `response`.",
           },
           {
             kind: "code",
@@ -1628,12 +1679,27 @@ harkctl oncall settings set --ring-until-ack on --ring-interval group`,
   "title": "Checkout API",
   "body": "Error rate above 20% for 5 minutes",
   "oncall": "ocg_...",
-  "urgency": "high"
+  "urgency": "high",
+  "dedupKey": "checkout-5xx"
 }`,
           },
           {
             kind: "p",
-            text: "`urgency` is optional (`high` or `low`, default `high`) and only valid with `oncall`. The response carries `pageId` and `delivered`. Page bodies are limited to 2,000 characters. Agents page with `harkctl page` or `harkctl notify --oncall`.",
+            text: 'Give the problem a `dedupKey` (up to 200 characters): requests with the same key merge into the open page, and the `Idempotency-Key` header is used when it is absent. Send `"action": "resolve"` with the same key when the problem is over and Hark resolves the open page; `resolved` in the response says whether one was found.',
+          },
+          {
+            kind: "code",
+            language: "json",
+            code: `{
+  "body": "Error rate back to normal",
+  "oncall": "ocg_...",
+  "action": "resolve",
+  "dedupKey": "checkout-5xx"
+}`,
+          },
+          {
+            kind: "p",
+            text: "`urgency` is optional (`high` or `low`, default `high`). `urgency`, `action`, and `dedupKey` are only valid on a request that pages. The response carries `pageId` and `delivered`. Page bodies are limited to 2,000 characters. Agents page with `harkctl page` or `harkctl notify --oncall`.",
           },
         ],
       },
@@ -1650,7 +1716,7 @@ harkctl oncall settings set --ring-until-ack on --ring-interval group`,
           },
           {
             kind: "p",
-            text: 'Resolve a page when the incident is over, from the website or with `harkctl pages resolve page_... --note "Rolled back"`. Resolving an unacknowledged page also stops its escalation.',
+            text: 'Resolve a page when the incident is over, from the website or with `harkctl pages resolve page_... --note "Rolled back"`. Resolving an unacknowledged page also stops its escalation. A page opened by a monitoring tool resolves itself when the tool reports the recovery.',
           },
         ],
       },
@@ -1770,18 +1836,26 @@ harkctl oncall settings set --ring-until-ack on --ring-interval group`,
               {
                 method: "POST",
                 path: "/api/agent/services",
-                detail: "Create a service; the webhook URL is returned once. `services:write`.",
+                detail:
+                  "Create a service, optionally one that pages an on-call group (`oncallGroupId`); the webhook URL is returned once. `services:write`.",
               },
               {
                 method: "PATCH",
                 path: "/api/agent/services/:id",
-                detail: "Change title, avatar, or tap URL; `DELETE` removes it. `services:write`.",
+                detail:
+                  "Change title, avatar, tap URL, or on-call group; `DELETE` removes it. `services:write`.",
               },
               {
                 method: "POST",
                 path: "/api/agent/services/:id/rotate",
                 detail:
                   "Replace the webhook token; the new URL is returned once. `services:write`.",
+              },
+              {
+                method: "GET",
+                path: "/api/agent/services/:id/received",
+                detail:
+                  "What the service's webhook URL received, newest first: `limit`. `services:read`.",
               },
               {
                 method: "GET",
@@ -1819,6 +1893,12 @@ harkctl oncall settings set --ring-until-ack on --ring-interval group`,
                 detail: "Move an app you added into a team, or back. `apps:write`.",
               },
               {
+                method: "POST",
+                path: "/api/agent/apps/preview",
+                detail:
+                  "Read a site's name and icon from its URL before registering it. `apps:read`.",
+              },
+              {
                 method: "GET",
                 path: "/api/agent/teams",
                 detail:
@@ -1833,6 +1913,12 @@ harkctl oncall settings set --ring-until-ack on --ring-interval group`,
                 method: "PATCH",
                 path: "/api/agent/teams/:id/members/:userId",
                 detail: "Change a role; `DELETE` removes the member. `teams:write`.",
+              },
+              {
+                method: "GET",
+                path: "/api/agent/teams/:id/services",
+                detail:
+                  "The services that page the team's on-call groups, without webhook URLs. `oncall:read` and `services:read`.",
               },
               {
                 method: "GET",

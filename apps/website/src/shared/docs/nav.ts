@@ -87,6 +87,7 @@ export const DOC_NAV = [
       { id: "oncall-paging", label: "Paging and escalation" },
       { id: "oncall-escalation", label: "Escalation policies" },
       { id: "oncall-ringing", label: "Ring until acknowledged" },
+      { id: "oncall-sources", label: "Connect a monitoring tool" },
       { id: "oncall-webhook", label: "Page from a webhook" },
       { id: "oncall-acknowledge", label: "Acknowledge and resolve" },
     ],
