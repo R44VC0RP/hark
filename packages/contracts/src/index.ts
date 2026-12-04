@@ -1734,6 +1734,38 @@ export interface TeamInvitePreviewDto {
   role: TeamRole;
   memberCount: number;
   expiresAt: string;
+  /**
+   * The address the invite is bound to, masked (`s•••@example.com`). Absent
+   * when anyone holding the link may accept it, and on older servers.
+   */
+  emailHint?: string;
+  /** How the invite relates to the signed-in viewer. Absent when signed out, and on older servers. */
+  viewer?: TeamInviteViewerDto;
+}
+
+export interface TeamInviteViewerDto {
+  /** Already on the team: there is nothing to join. */
+  member: boolean;
+  /** This person accepted this invite; it stays viewable by them afterwards. */
+  acceptedByViewer: boolean;
+  /** Whether the viewer's address is the one the invite is bound to; null when it is not bound. */
+  emailMatches: boolean | null;
+  /** The team's ID, for a viewer who is on the team. */
+  teamId?: string;
+}
+
+/**
+ * An invite addressed to the signed-in person's email. They can accept it by
+ * its ID, without the link (join codes are stored hashed and cannot be shown
+ * again).
+ */
+export interface PendingTeamInviteDto {
+  id: string;
+  teamName: string;
+  invitedBy: string;
+  role: TeamRole;
+  memberCount: number;
+  expiresAt: string;
 }
 
 export interface TeamJoinResponse {
