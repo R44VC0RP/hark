@@ -18,6 +18,7 @@ import { deviceNoun, isPad } from "./layout";
 import { refreshLiveActivityTokenSync } from "./live-activities";
 import { leaveAppTo } from "./navigation";
 import { clearSetupChoices } from "./setup";
+import { PENDING_JOIN_CODE_KEY } from "./teams";
 import { clearAllWebsiteData } from "./website-data";
 
 /**
@@ -170,6 +171,27 @@ export function confirmSignOut(onSigningOut?: () => void): void {
       },
     },
   ]);
+}
+
+/**
+ * "Switch Account…" on an invite: asks, then signs this device out and keeps
+ * the invite, so Sign In shows it and it opens again after the next sign-in.
+ */
+export function confirmSwitchAccount(code: string, email: string): void {
+  Alert.alert(
+    "Switch Account?",
+    `You’ll sign out of ${email} on this ${deviceNoun}. The invite stays open, so you can join with another account.`,
+    [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Sign Out",
+        style: "destructive",
+        onPress: () => {
+          void SecureStore.setItemAsync(PENDING_JOIN_CODE_KEY, code).then(() => signOut());
+        },
+      },
+    ],
+  );
 }
 
 /** Asks "Delete Account?" and permanently deletes the account. */

@@ -4,6 +4,7 @@ import { Redirect, Stack, useLocalSearchParams, useRouter } from "expo-router";
 import * as SecureStore from "expo-secure-store";
 import { useCallback, useEffect, useState } from "react";
 import { StyleSheet, useWindowDimensions, View } from "react-native";
+import { confirmSwitchAccount } from "../../src/lib/account";
 import { ApiError, api } from "../../src/lib/api";
 import { refreshDirectory } from "../../src/lib/app-directory";
 import { useSession } from "../../src/lib/auth";
@@ -13,7 +14,7 @@ import { backOr } from "../../src/lib/navigation";
 import { memberCountLabel, PENDING_JOIN_CODE_KEY, roleLabel } from "../../src/lib/teams";
 import { Avatar } from "../../src/ui/avatar";
 import { EmptyState, ErrorState, isNetworkError, LoadingState } from "../../src/ui/empty-state";
-import { LabeledRow, List, Row, Section } from "../../src/ui/list";
+import { ActionRow, LabeledRow, List, Row, Section } from "../../src/ui/list";
 import { Text } from "../../src/ui/text";
 import { metrics, palette, space } from "../../src/ui/tokens";
 
@@ -45,6 +46,8 @@ export default function JoinTeamSheet() {
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [alreadyMember, setAlreadyMember] = useState<{ id: string; name: string } | null>(null);
+  /** The invite is bound to another email: the server refused it for this account. */
+  const [wrongAccount, setWrongAccount] = useState(false);
   const signedOut = !isPending && !session && !simulatorPreview;
   const short = useWindowDimensions().height < SHORT_SCREEN;
 
@@ -86,7 +89,9 @@ export default function JoinTeamSheet() {
     if (!signedOut) load();
   }, [load, signedOut]);
 
-  if (signedOut) return <Redirect href="/" />;
+  // Sign In shows the invite while the person signs in.
+  if (signedOut) return <Redirect href={{ pathname: "/", params: { invite: code } }} />;
+  const email = session?.user.email ?? null;
 
   /** Apps shows and highlights the team. */
   const showTeamApps = (teamId: string) => {
@@ -115,7 +120,10 @@ export default function JoinTeamSheet() {
       showTeamApps(result.team.id);
     } catch (cause) {
       haptic.error();
-      setJoinError(cause instanceof Error ? cause.message : "Couldn’t join this team.");
+      // 403: the invite was sent to another email address. Said as a notice
+      // with a way forward, not as an error under a Join that can't work.
+      if (cause instanceof ApiError && cause.status === 403) setWrongAccount(true);
+      else setJoinError(cause instanceof Error ? cause.message : "Couldn’t join this team.");
     } finally {
       setJoining(false);
     }
@@ -157,6 +165,31 @@ export default function JoinTeamSheet() {
                 {`${invite.invitedBy} invited you. You’ll see ${invite.teamName}’s apps in Hark and can be added to its on-call rotations.`}
               </Text>
             </View>
+            {/*
+              What happened after Join sits right under the hero, where it is
+              seen first; below Details it ended under the bottom toolbar.
+            */}
+            {alreadyMember ? (
+              <Section>
+                <Row
+                  subtitle="Nothing changed, and the invite still works for someone else."
+                  subtitleLines={3}
+                  symbol="checkmark.circle.fill"
+                  symbolColor="accent"
+                  title={`You’re already on ${alreadyMember.name}`}
+                />
+              </Section>
+            ) : wrongAccount ? (
+              <Section>
+                <Row
+                  subtitle={`It was sent to a different email address. You’re signed in as ${email ?? "another account"}.`}
+                  subtitleLines={3}
+                  symbol="person.crop.circle.badge.exclamationmark"
+                  symbolColor="danger"
+                  title="This Invite Is for Another Account"
+                />
+              </Section>
+            ) : null}
             <Section
               footer="Each team app still asks before signing you in, and you choose what it sees."
               title="Details"
@@ -165,17 +198,16 @@ export default function JoinTeamSheet() {
               <LabeledRow label="Invited By" value={invite.invitedBy} />
               <LabeledRow label="Role" value={roleLabel(invite.role)} />
               <LabeledRow label="Members" value={memberCountLabel(invite.memberCount)} />
-            </Section>
-            {alreadyMember ? (
-              <Section>
-                <Row
-                  subtitle="Nothing changed, and the invite still works for someone else."
-                  symbol="checkmark.circle.fill"
-                  symbolColor="accent"
-                  title={`You’re already on ${alreadyMember.name}`}
+              {email ? <LabeledRow label="Joining As" value={email} /> : null}
+              {email && !alreadyMember && !wrongAccount ? (
+                <ActionRow
+                  accessibilityHint="Signs out and keeps the invite for another account"
+                  onPress={() => confirmSwitchAccount(code, email)}
+                  symbol="person.crop.circle"
+                  title="Switch Account…"
                 />
-              </Section>
-            ) : null}
+              ) : null}
+            </Section>
             {joinError ? (
               <Text
                 accessibilityLiveRegion="polite"
@@ -200,6 +232,15 @@ export default function JoinTeamSheet() {
               variant="prominent"
             >
               Show Apps
+            </Stack.Toolbar.Button>
+          ) : wrongAccount && email ? (
+            <Stack.Toolbar.Button
+              accessibilityHint="Signs out and keeps the invite for another account"
+              onPress={() => confirmSwitchAccount(code, email)}
+              tintColor={palette.accent}
+              variant="prominent"
+            >
+              Switch Account…
             </Stack.Toolbar.Button>
           ) : (
             <Stack.Toolbar.Button
