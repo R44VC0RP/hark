@@ -1,4 +1,6 @@
 import type {
+  MemberReadinessDto,
+  OncallGroupDto,
   TeamDto,
   TeamInviteCreateResponse,
   TeamInviteDto,
@@ -18,25 +20,65 @@ import {
   INPUT,
   LIST_PANEL,
   Modal,
+  nameList,
   PageHeader,
   PersonAvatar,
   relativeFuture,
+  relativeTime,
   SECTION,
   SectionHeading,
   Select,
 } from "../DashboardKit";
+import { RingStatus, useRingMe } from "../dashboard/RingMe";
 import { primaryButtonSmall, rowButton, rowDangerButton, secondaryButton } from "../ui";
 
-/** The People screen: members with their roles, pending invites and the invite dialog. */
+/** Whether a page can reach someone, in a few words; `null` when the server doesn't say. */
+function reach(
+  readiness: MemberReadinessDto | undefined,
+): { tone: "ready" | "warn" | "quiet"; label: string; detail: string } | null {
+  if (!readiness) return null;
+  if (readiness.devices === 0) {
+    return { tone: "warn", label: "No iPhone signed in", detail: "A page has nowhere to ring" };
+  }
+  if (readiness.criticalAlerts === "denied" || readiness.criticalAlerts === "notDetermined") {
+    return {
+      tone: "warn",
+      label: "Critical Alerts are off",
+      detail: "A page may not ring through silent mode or a Focus",
+    };
+  }
+  if (readiness.lastTestAcknowledgedAt) {
+    return {
+      tone: "ready",
+      label: "Reachable",
+      detail: `Acknowledged a test ring ${relativeTime(readiness.lastTestAcknowledgedAt)}`,
+    };
+  }
+  return { tone: "quiet", label: "iPhone signed in", detail: "No test ring yet" };
+}
+
+const REACH_DOT = { ready: "bg-mint", warn: "bg-warn", quiet: "bg-white/40" };
+
+/**
+ * The People screen: members with their roles and whether a page can reach
+ * each of them, pending invites and the invite dialog. The viewer's own row
+ * can ring their iPhone to prove it.
+ */
 export function MembersSection({
   team,
   members,
+  groups,
+  hasPhone,
   viewerId,
   onChanged,
   startInviting = false,
 }: {
   team: TeamDto;
   members: TeamMemberDto[];
+  /** The team's on-call groups; a ring needs one to come from. `null` while loading. */
+  groups: OncallGroupDto[] | null;
+  /** The viewer has an iPhone signed in, so there is something to ring. */
+  hasPhone: boolean;
   viewerId: string;
   onChanged: () => Promise<void> | void;
   /** Open the invite dialog straight away (the setup steps link here). */
@@ -52,6 +94,15 @@ export function MembersSection({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { confirm, dialog } = useConfirm();
+  const ringer = useRingMe(() => void onChanged());
+  // Ring from a group the viewer takes turns in, when there is one.
+  const ringGroup =
+    groups?.find((group) => group.rotation.members.some((person) => person.userId === viewerId)) ??
+    groups?.[0] ??
+    null;
+  const unreachable = members.filter(
+    (member) => member.userId !== viewerId && member.readiness?.devices === 0,
+  );
 
   const loadInvites = useCallback(async () => {
     if (!manage) return;
@@ -168,11 +219,23 @@ export function MembersSection({
         </div>
       ) : null}
 
+      {unreachable.length > 0 ? (
+        <p className="mb-4 rounded-3xl bg-warn/[0.07] px-5 py-3.5 text-[15px] text-pretty text-ink ring-1 ring-warn/35 ring-inset">
+          <span className="font-medium text-white">
+            {nameList(unreachable.map((member) => member.name))}
+          </span>{" "}
+          {unreachable.length === 1 ? "has" : "have"} no iPhone signed in, so a page can't ring{" "}
+          {unreachable.length === 1 ? "them" : "any of them"}. They need Hark on their iPhone,
+          signed in with the account that joined this team.
+        </p>
+      ) : null}
+
       <ul className={LIST_PANEL}>
         {members.map((member) => {
           const self = member.userId === viewerId;
           const busy = busyId === member.userId;
           const editable = manage && !self && member.role !== "owner";
+          const state = reach(member.readiness);
           return (
             <li
               className="flex flex-wrap items-center gap-x-3 gap-y-2.5 py-3.5"
@@ -186,7 +249,32 @@ export function MembersSection({
                 </p>
                 <p className="truncate text-[13px] text-ink-faint">{member.email}</p>
               </div>
+              {state ? (
+                <div className="flex min-w-0 basis-full items-start gap-2 pl-12 sm:basis-60 sm:pl-0">
+                  <span
+                    aria-hidden="true"
+                    className={`mt-[7px] size-2 shrink-0 rounded-full ${REACH_DOT[state.tone]}`}
+                  />
+                  <div className="min-w-0">
+                    <p className={`text-sm ${state.tone === "warn" ? "text-warn" : "text-ink"}`}>
+                      {state.label}
+                    </p>
+                    <p className="text-[13px] text-pretty text-ink-faint">{state.detail}</p>
+                  </div>
+                </div>
+              ) : null}
               <div className="flex w-full flex-wrap items-center gap-2 pl-12 sm:w-auto sm:shrink-0 sm:justify-end sm:pl-0">
+                {self && ringGroup ? (
+                  <button
+                    className={rowButton}
+                    disabled={ringer.busy || !hasPhone || ringer.ring.stage === "ringing"}
+                    onClick={() => void ringer.start(ringGroup.id)}
+                    title={hasPhone ? undefined : "Sign in to Hark on your iPhone first"}
+                    type="button"
+                  >
+                    {ringer.ring.stage === "ringing" ? "Ringing…" : "Ring me"}
+                  </button>
+                ) : null}
                 {editable ? (
                   <Select
                     aria-label={`Role for ${member.name}`}
@@ -225,6 +313,17 @@ export function MembersSection({
                   </button>
                 ) : null}
               </div>
+              {self && ringGroup && (ringer.ring.stage !== "idle" || ringer.error) ? (
+                <div className="basis-full sm:pl-12">
+                  <RingStatus
+                    busy={ringer.busy}
+                    groupName={ringGroup.name}
+                    onStop={() => void ringer.stop()}
+                    ring={ringer.ring}
+                  />
+                  <ErrorText>{ringer.error}</ErrorText>
+                </div>
+              ) : null}
             </li>
           );
         })}

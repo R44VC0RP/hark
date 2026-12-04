@@ -12,6 +12,7 @@ import {
   PageHeader,
   SectionTitle,
 } from "../../components/DashboardKit";
+import { PhoneStrip } from "../../components/dashboard/GetTheApp";
 import { LeaveOrDelete, MembersSection } from "../../components/team/Members";
 import { PagingSettings } from "../../components/team/Oncall";
 import { primaryButtonSmall } from "../../components/ui";
@@ -22,6 +23,7 @@ import { TEAM_NAME_MAX_CHARS, useTeam } from "../../lib/teams";
 /** `/dashboard/teams/:teamId/people`: members, roles and invites. `?invite=1` opens the invite dialog. */
 export function TeamPeople() {
   const team = useTeam();
+  const { devices } = useDashboard();
   const [params, setParams] = useSearchParams();
   const invite = params.get("invite") === "1";
   useEffect(() => {
@@ -29,7 +31,16 @@ export function TeamPeople() {
   }, [invite, setParams]);
   return (
     <div>
+      <div className="mb-5 empty:hidden">
+        <PhoneStrip
+          quietWhenReady
+          reason="No iPhone is signed in to your account, so a page has nowhere to ring."
+          title="You can't be paged yet"
+        />
+      </div>
       <MembersSection
+        groups={team.groups}
+        hasPhone={(devices ?? []).some((device) => device.active)}
         members={team.members}
         onChanged={team.refreshTeam}
         startInviting={invite && team.manage}
