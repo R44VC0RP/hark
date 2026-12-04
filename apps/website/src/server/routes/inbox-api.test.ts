@@ -1,4 +1,5 @@
 import type {
+  AppDto,
   InboxNotificationDetailDto,
   InboxNotificationPageDto,
   InboxProjectsDto,
@@ -576,5 +577,43 @@ describe("legacy activity feed bounding", () => {
     };
     const jumbo = body.items.find((item) => item.id === "event:evt_jumbo_nosummary");
     expect(jumbo?.detail).toBe("x".repeat(2_000));
+  });
+});
+
+describe("POST /api/apps", () => {
+  it("adds an app for the signed-in person", async () => {
+    const url = "https://board.example.com/";
+    const created = await post("/api/apps", { name: "Board", url });
+    expect(created.status).toBe(201);
+    const body = (await created.json()) as { app: AppDto; created: boolean };
+    expect(body.created).toBe(true);
+    const row = await db.query.app.findFirst({
+      where: (table, { eq: whereEq }) => whereEq(table.id, body.app.id),
+    });
+    expect(row).toMatchObject({ userId: "user_a", createdByTokenId: null });
+
+    const again = await post("/api/apps", { name: "Board renamed", url });
+    expect(again.status).toBe(200);
+    expect(((await again.json()) as { created: boolean }).created).toBe(false);
+
+    const invalid = await post("/api/apps", { name: "No URL" });
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toMatchObject({ error: "Invalid app" });
+
+    // Apps are per person, so another account can add the same URL.
+    authState.userId = "user_b";
+    try {
+      const other = await post("/api/apps", { name: "Board", url });
+      expect(other.status).toBe(201);
+      const otherBody = (await other.json()) as { app: AppDto; created: boolean };
+      expect(otherBody.created).toBe(true);
+      expect(otherBody.app.id).not.toBe(body.app.id);
+      const otherRow = await db.query.app.findFirst({
+        where: (table, { eq: whereEq }) => whereEq(table.id, otherBody.app.id),
+      });
+      expect(otherRow).toMatchObject({ userId: "user_b", createdByTokenId: null });
+    } finally {
+      authState.userId = "user_a";
+    }
   });
 });

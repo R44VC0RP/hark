@@ -580,6 +580,37 @@ describe("agent apps", () => {
     expect((await call("POST", "/api/agent/apps/app_foreign_1/revoke", FULL)).status).toBe(404);
     expect((await call("POST", "/api/agent/apps/app_taken_001/pass", FULL, {})).status).toBe(404);
   });
+
+  it("tells an app's owner once when their personal app is added", async () => {
+    const url = "https://personal.example.com/";
+    const created = await call("POST", "/api/agent/apps", FULL, { name: "Personal Board", url });
+    expect(created.status).toBe(201);
+    const body = (await created.json()) as { app: AppDto; created: boolean };
+    expect(body.created).toBe(true);
+
+    const notices = () =>
+      db
+        .select()
+        .from(schema.agentNotification)
+        .where(eq(schema.agentNotification.appId, body.app.id));
+    const first = await notices();
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({
+      userId: "user_a",
+      title: "Personal Board is ready",
+      sourceName: "Hark",
+      appId: body.app.id,
+    });
+
+    // The same URL again updates the app instead of adding one, so no second notice.
+    const updated = await call("POST", "/api/agent/apps", FULL, {
+      name: "Personal Board renamed",
+      url,
+    });
+    expect(updated.status).toBe(200);
+    expect(((await updated.json()) as { created: boolean }).created).toBe(false);
+    expect(await notices()).toHaveLength(1);
+  });
 });
 
 describe("agent billing", () => {
