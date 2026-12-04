@@ -11,6 +11,7 @@ import { api } from "../../lib/api";
 import {
   openPages,
   PERSONAL_WORKSPACE,
+  personalWebhooks,
   readWorkspace,
   teamOpenCount,
   useDashboard,
@@ -177,7 +178,7 @@ function StatusStrip() {
     (event) => isFailedEvent(event, since) && new Date(event.createdAt).getTime() > dayAgo,
   ).length;
   const agents = agentNames(data).length;
-  const serviceCount = services?.length ?? 0;
+  const serviceCount = personalWebhooks(services).length;
   const warn = failures > 0;
 
   return (

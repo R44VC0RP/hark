@@ -31,7 +31,7 @@ import {
   pageOwner,
   pageTiming,
 } from "../../components/dashboard/pages";
-import { textLink } from "../../components/ui";
+import { primaryButtonSmall, textLink } from "../../components/ui";
 import { api } from "../../lib/api";
 import { useDashboard } from "../../lib/dashboard";
 import { useTeam } from "../../lib/teams";
@@ -417,6 +417,44 @@ function ResolvedRow({ page, to, now }: { page: OncallPageDto; to: string; now: 
 // Setup: the recipe's four steps, on the team's own home until they are done
 // ---------------------------------------------------------------------------
 
+/**
+ * A team that is on call but has no source: nothing pages it unless a person
+ * does. Shown to owners and admins until the first source exists.
+ */
+function SourceNudge() {
+  const team = useTeam();
+  const teamId = team.team.id;
+  const [count, setCount] = useState<number | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    api.listTeamServices(teamId).then(
+      (response) => {
+        if (!cancelled) setCount(response.services.length);
+      },
+      () => {
+        // Without the answer, say nothing rather than nag wrongly.
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [teamId]);
+  if (!team.manage || count !== 0) return null;
+  return (
+    <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-3xl border border-line bg-white/[0.03] px-5 py-4">
+      <div className="min-w-0 flex-1 basis-64">
+        <p className="font-medium text-white">Nothing pages {team.team.name} by itself yet</p>
+        <p className="text-sm text-pretty text-ink-muted">
+          Connect a source and your monitoring tool pages whoever is on call. It takes one address.
+        </p>
+      </div>
+      <Link className={primaryButtonSmall} to={`${team.base}/sources?new=1`}>
+        Connect a source
+      </Link>
+    </div>
+  );
+}
+
 function NowSetup() {
   const team = useTeam();
   const teamId = team.team.id;
@@ -450,7 +488,9 @@ function NowSetup() {
     reloadInvites,
   };
   const state = oncallSetupState(team.team, data, team.viewer.id);
-  if (state.loading || state.complete) return null;
+  if (state.loading) return null;
+  // Set up: the next thing is something to page the team, if nothing does yet.
+  if (state.complete) return <SourceNudge />;
   const done = [true, state.invited || state.solo, state.rotation, state.rung].filter(
     Boolean,
   ).length;

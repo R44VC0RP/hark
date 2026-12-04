@@ -630,6 +630,11 @@ function RotationStep({
           Change it first
         </button>
       </div>
+      {order.length > 1 ? (
+        <p className="mt-3 text-[13px] text-pretty text-ink-faint">
+          Hark tells everyone you put on the rotation, on their iPhones.
+        </p>
+      ) : null}
       <ErrorText>{error}</ErrorText>
       {editing ? (
         <GroupModal

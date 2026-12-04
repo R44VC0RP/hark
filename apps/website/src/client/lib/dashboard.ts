@@ -63,6 +63,14 @@ export interface DashboardData {
   revealRotated: (response: ServiceCreatedResponse) => void;
 }
 
+/**
+ * The viewer's own webhooks: services that notify them. A service that pages
+ * a team's on-call group is that team's source and is listed there instead.
+ */
+export function personalWebhooks(services: ServiceDto[] | null): ServiceDto[] {
+  return (services ?? []).filter((service) => !service.oncallGroup);
+}
+
 export const DashboardContext = createContext<DashboardData | null>(null);
 
 export function useDashboard(): DashboardData {

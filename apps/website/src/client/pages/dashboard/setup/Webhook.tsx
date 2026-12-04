@@ -21,7 +21,7 @@ import {
 } from "../../../components/dashboard/Recipe";
 import { primaryButtonSmall, secondaryButton } from "../../../components/ui";
 import { api } from "../../../lib/api";
-import { useDashboard, usePoll } from "../../../lib/dashboard";
+import { personalWebhooks, useDashboard, usePoll } from "../../../lib/dashboard";
 
 const CODE =
   "overflow-x-auto rounded-2xl bg-code p-4 font-mono text-[12.5px] leading-relaxed text-code-ink shadow-[inset_0_0_0_1px_rgb(255_255_255/0.08)]";
@@ -35,7 +35,8 @@ export function WebhookRecipe() {
   const { services, events, devices, refresh, refreshActivity } = useDashboard();
   const [params, setParams] = useSearchParams();
   const startNew = params.get("new") === "1";
-  const list = [...(services ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  // A team's source is not one of your webhooks, even though you made it.
+  const list = personalWebhooks(services).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const service = startNew
     ? null
     : (list.find((item) => item.id === params.get("service")) ?? list[0] ?? null);

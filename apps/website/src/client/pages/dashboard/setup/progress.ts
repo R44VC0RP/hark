@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { relativeTime } from "../../../components/DashboardKit";
 import { api } from "../../../lib/api";
 import type { DashboardData } from "../../../lib/dashboard";
+import { personalWebhooks } from "../../../lib/dashboard";
 import { canManage } from "../../../lib/teams";
 
 /**
@@ -56,7 +57,7 @@ export function teamToSetUp(teams: TeamDto[]): TeamDto | null {
 }
 
 export function recipeProgress(data: DashboardData, facts: SetupFacts): RecipeProgress[] {
-  const services = data.services ?? [];
+  const services = personalWebhooks(data.services);
   const events = data.events ?? [];
   const agents = agentNames(data);
   const ownApps = (data.apps ?? []).filter((app) => !app.team);
