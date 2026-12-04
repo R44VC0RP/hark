@@ -195,6 +195,31 @@ export function joinCodeFromUrl(value: unknown): string | null {
   return /^[A-Za-z0-9_-]{4,128}$/.test(code) ? code : null;
 }
 
+/** Hosts whose `/join/<code>` links are Hark invites: the site, its `www`, and the former domain. */
+const INVITE_HOSTS = new Set(["hark.fyi", "www.hark.fyi", "hark.ryan.ceo"]);
+
+/**
+ * `hark://join/<code>` for an invite's web link (`https://hark.fyi/join/<code>`),
+ * else `null`. Web links reach the app as universal links (builds with
+ * `HARK_ASSOCIATED_DOMAINS=1`) and, in every build, from the invite page's
+ * Smart App Banner, whose Open hands the app its `app-argument` after an
+ * install. Turning them into the app's own link means they take exactly the
+ * path `hark://join/<code>` takes, signed in or not.
+ */
+export function appLinkForInvite(url: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" || !INVITE_HOSTS.has(parsed.hostname.toLowerCase())) {
+    return null;
+  }
+  const code = joinCodeFromUrl(url);
+  return code ? `hark://join/${code}` : null;
+}
+
 export interface PagePush {
   pageId: string;
   responseToken?: string;
