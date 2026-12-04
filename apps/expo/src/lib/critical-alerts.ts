@@ -2,10 +2,21 @@ import type { CriticalAlertState } from "@hark/contracts";
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
 import * as SecureStore from "expo-secure-store";
+import { Settings } from "react-native";
 import { api } from "./api";
 import { DEVICE_ID_KEY } from "./interactions";
 
+/**
+ * Set once this install has shown the system Critical Alerts prompt. It lives
+ * in the app's user defaults, which iOS deletes with the app, and not in the
+ * keychain, which survives a reinstall: a reinstalled app starts with fresh
+ * notification permissions and must be able to ask again.
+ */
 const ASKED_KEY = "hark.criticalAlerts.asked";
+
+function askedThisInstall(): boolean {
+  return Settings.get(ASKED_KEY) === 1;
+}
 
 /**
  * Whether this build carries the Critical Alerts entitlement. It is set at
@@ -19,27 +30,28 @@ export function criticalAlertsEnabled(): boolean {
   );
 }
 
-/** Maps iOS permission state to what the server stores. */
+/**
+ * Maps iOS permission state to what the server stores. iOS reports the
+ * Critical Alerts setting as "not supported" (`null` here) until the app
+ * first asks for it, even when the build has the entitlement, so `null`
+ * means "not asked yet" unless this install already asked.
+ */
 export function toCriticalAlertState(
   enabled: boolean,
   allowsCriticalAlerts: boolean | null | undefined,
   asked: boolean,
 ): CriticalAlertState {
-  if (!enabled || allowsCriticalAlerts === null || allowsCriticalAlerts === undefined) {
-    return "unavailable";
-  }
-  if (allowsCriticalAlerts) return "authorized";
+  if (!enabled) return "unavailable";
+  if (allowsCriticalAlerts === true) return "authorized";
+  if (allowsCriticalAlerts === false) return "denied";
   return asked ? "denied" : "notDetermined";
 }
 
 export async function readCriticalAlertState(): Promise<CriticalAlertState> {
   const enabled = criticalAlertsEnabled();
   if (!enabled) return "unavailable";
-  const [permission, asked] = await Promise.all([
-    Notifications.getPermissionsAsync(),
-    SecureStore.getItemAsync(ASKED_KEY),
-  ]);
-  return toCriticalAlertState(enabled, permission.ios?.allowsCriticalAlerts, asked === "1");
+  const permission = await Notifications.getPermissionsAsync();
+  return toCriticalAlertState(enabled, permission.ios?.allowsCriticalAlerts, askedThisInstall());
 }
 
 /** Sends the current state to the server so page pushes pick the right sound. */
@@ -58,6 +70,8 @@ export async function requestCriticalAlerts(): Promise<CriticalAlertState> {
   await Notifications.requestPermissionsAsync({
     ios: { allowAlert: true, allowBadge: true, allowSound: true, allowCriticalAlerts: true },
   });
-  await SecureStore.setItemAsync(ASKED_KEY, "1");
+  Settings.set({ [ASKED_KEY]: 1 });
+  // Earlier builds kept the flag in the keychain, where it outlived a reinstall.
+  await SecureStore.deleteItemAsync(ASKED_KEY).catch(() => {});
   return reportCriticalAlertState();
 }
