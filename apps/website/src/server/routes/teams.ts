@@ -624,6 +624,7 @@ async function teamPages(
     status: query("status"),
     cursor: query("cursor"),
     limit: query("limit"),
+    q: query("q"),
   });
   return listed.ok ? result(listed.body) : failure(400, listed.error);
 }

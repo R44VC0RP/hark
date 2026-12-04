@@ -1625,6 +1625,7 @@ export interface PageListQuery {
   status?: string;
   cursor?: string;
   limit?: string;
+  q?: string;
 }
 
 function encodeCursor(row: PageRow): string {
@@ -1658,8 +1659,25 @@ export async function listTeamPages(
   const cursor = query.cursor ? decodeCursor(query.cursor) : undefined;
   if (cursor === null) return { ok: false, error: "Invalid cursor" };
   // Test pages are one person's own and never appear in the team's list.
+  const q = query.q?.trim();
+  if (q && q.length > 200) return { ok: false, error: "q must be 200 characters or fewer" };
   const filters = [eq(oncallPage.teamId, teamId), eq(oncallPage.test, false)];
   if (status === "open") filters.push(inArray(oncallPage.status, [...OPEN_STATUSES]));
+  if (q) {
+    const escaped = q
+      .toLowerCase()
+      .replaceAll("\\", "\\\\")
+      .replaceAll("%", "\\%")
+      .replaceAll("_", "\\_");
+    const pattern = `%${escaped}%`;
+    filters.push(
+      or(
+        sql`lower(${oncallPage.title}) like ${pattern} escape '\\'`,
+        sql`lower(${oncallPage.body}) like ${pattern} escape '\\'`,
+        sql`lower(${oncallPage.sourceName}) like ${pattern} escape '\\'`,
+      ) as SQL,
+    );
+  }
   if (cursor) {
     const at = new Date(cursor.createdAt);
     filters.push(

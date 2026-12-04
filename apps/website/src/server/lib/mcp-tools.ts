@@ -636,6 +636,7 @@ export const MCP_TOOLS: McpToolSpec[] = [
       status: { name: "status", schema: z.enum(["open", "all"]).optional() },
       cursor: { name: "cursor", schema: z.string().min(1).optional() },
       limit: { name: "limit", schema: int(1, 50) },
+      q: { name: "q", schema: z.string().trim().min(1).max(200).optional() },
     },
   },
   {

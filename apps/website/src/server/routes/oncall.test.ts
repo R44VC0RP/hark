@@ -816,6 +816,38 @@ describe("escalation policy", () => {
   });
 });
 
+describe("page search", () => {
+  it("filters team pages with ?q= across title and body, escaping LIKE wildcards", async () => {
+    const group = await createGroup("Search group");
+    expect((await page(group.id, { title: "100% CPU spike", body: "web_01 hot" })).status).toBe(
+      201,
+    );
+    expect((await page(group.id, { title: "1000 reqs/s", body: "webX01 fine" })).status).toBe(201);
+
+    const byPercent = await call(
+      "GET",
+      `/api/teams/${TEAM_ID}/pages?status=all&q=${encodeURIComponent("100%")}`,
+    );
+    expect(byPercent.status).toBe(200);
+    const percentPages = ((await byPercent.json()) as { pages: OncallPageDto[] }).pages;
+    expect(percentPages.map((item) => item.title)).toEqual(["100% CPU spike"]);
+
+    const byBody = await call(
+      "GET",
+      `/api/teams/${TEAM_ID}/pages?status=all&q=${encodeURIComponent("WEB_01")}`,
+    );
+    expect(byBody.status).toBe(200);
+    const bodyPages = ((await byBody.json()) as { pages: OncallPageDto[] }).pages;
+    expect(bodyPages.map((item) => item.title)).toEqual(["100% CPU spike"]);
+
+    const tooLong = await call(
+      "GET",
+      `/api/teams/${TEAM_ID}/pages?status=all&q=${"a".repeat(201)}`,
+    );
+    expect(tooLong.status).toBe(400);
+  });
+});
+
 describe("test pages", () => {
   it("rings only the caller and stays invisible to everyone else", async () => {
     // Ben is on call, so a test that reached the rotation would ring him instead.
