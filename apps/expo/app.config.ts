@@ -1,11 +1,11 @@
 import type { ConfigContext, ExpoConfig } from "expo/config";
 
 /**
- * Critical Alerts need an entitlement Apple grants on request. Leave this off
- * until Apple approves it: with it on, the build asks for an entitlement the
- * provisioning profile doesn't have and signing fails. Set
- * `HARK_CRITICAL_ALERTS=1` in the build environment (EAS profile `env`) once
- * the App ID has the capability.
+ * Critical Alerts need an entitlement Apple grants on request. Apple assigned
+ * it to the team and the `ceo.ryan.hark` App ID has the capability (December
+ * 2026), so every EAS build profile sets `HARK_CRITICAL_ALERTS=1` (`env` in
+ * eas.json). A build made without the flag leaves the entitlement out and the
+ * app never offers the prompt.
  */
 const criticalAlerts = process.env.HARK_CRITICAL_ALERTS === "1";
 

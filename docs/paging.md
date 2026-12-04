@@ -84,16 +84,18 @@ capability on the `ceo.ryan.hark` App ID). Without it iOS delivers pages as ordi
 entitlement is in `app.config.ts`; it needs no Apple approval, only the capability enabled on the
 App ID (EAS capability sync does this on the next build).
 
-## Critical Alerts (waiting on Apple)
+## Critical Alerts
 
 A critical alert plays at full volume through the silent switch and every Focus. It needs the
 `com.apple.developer.usernotifications.critical-alerts` entitlement, which Apple grants on request.
+Apple assigned it to the team, and the `ceo.ryan.hark` App ID has the capability enabled
+(December 2026).
 
-It is wired up already, behind a build flag:
+It sits behind a build flag:
 
 - **`HARK_CRITICAL_ALERTS=1`** (build-time env, read in `apps/expo/app.config.ts`) adds the
-  entitlement and sets `extra.criticalAlerts`. Leave it unset until Apple approves: with it set,
-  signing fails because the provisioning profile lacks the entitlement.
+  entitlement and sets `extra.criticalAlerts`. Every build profile in `apps/expo/eas.json` sets
+  it. A build made without it leaves the entitlement out.
 - With the flag on, the app's On call screen shows a Critical Alerts row that opens an
   explanation screen (`app/critical-alerts.tsx`). That screen asks iOS for `allowCriticalAlerts`.
   With the flag off, the app never asks and reports `unavailable`.
@@ -104,13 +106,13 @@ It is wired up already, behind a build flag:
   `authorized`. Every other device gets time-sensitive plus the alarm sound. No server flag is
   needed.
 
-### Turning it on once Apple approves
+### The first build with it on
 
-1. In the Apple Developer portal, confirm that the `ceo.ryan.hark` App ID shows the Critical
-   Alerts capability, then regenerate the provisioning profiles (or let EAS do it).
-2. Add `HARK_CRITICAL_ALERTS=1` to the `env` of the EAS build profiles in `apps/expo/eas.json`,
-   or set it as an EAS environment variable.
-3. Build, install, open On call › Critical Alerts › Allow, and send a test page with the phone on
+1. Enabling the capability invalidated the `ceo.ryan.hark` provisioning profiles (App Store and
+   ad hoc). The first build of each kind has to regenerate its profile: run `eas build`
+   interactively and sign in to Apple when it asks. If signing reports a missing critical-alerts
+   entitlement, the build used an old profile.
+2. Build, install, open On call › Critical Alerts › Allow, and send a test page with the phone on
    silent.
 
 ## Why not AlarmKit

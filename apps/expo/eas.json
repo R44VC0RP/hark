@@ -9,7 +9,8 @@
       "distribution": "internal",
       "env": {
         "EXPO_PUBLIC_API_URL": "https://hark.fyi",
-        "EXPO_PUBLIC_APNS_ENVIRONMENT": "sandbox"
+        "EXPO_PUBLIC_APNS_ENVIRONMENT": "sandbox",
+        "HARK_CRITICAL_ALERTS": "1"
       }
     },
     "development-simulator": {
@@ -20,7 +21,8 @@
       },
       "env": {
         "EXPO_PUBLIC_API_URL": "https://hark.fyi",
-        "EXPO_PUBLIC_APNS_ENVIRONMENT": "sandbox"
+        "EXPO_PUBLIC_APNS_ENVIRONMENT": "sandbox",
+        "HARK_CRITICAL_ALERTS": "1"
       }
     },
     "production": {
@@ -31,7 +33,8 @@
       },
       "env": {
         "EXPO_PUBLIC_API_URL": "https://hark.fyi",
-        "EXPO_PUBLIC_APNS_ENVIRONMENT": "production"
+        "EXPO_PUBLIC_APNS_ENVIRONMENT": "production",
+        "HARK_CRITICAL_ALERTS": "1"
       }
     }
   },
