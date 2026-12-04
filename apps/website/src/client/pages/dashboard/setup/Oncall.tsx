@@ -275,7 +275,7 @@ export function OncallSetup({
       key: "people",
       title: "Invite people",
       done: state.invited || state.solo,
-      summary: "Send a join link to the people who take turns with you.",
+      summary: "Send a join link to each person who takes turns with you.",
       result: state.invited
         ? `${nameList(others.map((member) => member.name))} ${others.length === 1 ? "has" : "have"} joined.`
         : "Just you for now. Invite people any time from People.",
@@ -378,8 +378,8 @@ export function OncallSetup({
                   state.rotation
                     ? ""
                     : `create an on-call group called "${GROUP_NAME}" with every member in a weekly rotation that hands off at ${HANDOFF} ${browserTimeZone()}, then `
-                }${state.invited ? "" : "give me an invite link for my teammates, then "}send a test page to the on-call group and tell me who it rang.`
-              : `Set up on-call for me in Hark: create a team called "${suggestTeamName(user)}", add an on-call group called "${GROUP_NAME}" with me in a weekly rotation that hands off at ${HANDOFF} ${browserTimeZone()}, give me an invite link for my teammates, then send a test page to the group.`
+                }${state.invited ? "" : "give me an invite link for each teammate I name, then "}send a test page to the on-call group and tell me who it rang.`
+              : `Set up on-call for me in Hark: create a team called "${suggestTeamName(user)}", add an on-call group called "${GROUP_NAME}" with me in a weekly rotation that hands off at ${HANDOFF} ${browserTimeZone()}, give me an invite link for each teammate I name, then send a test page to the group.`
           }
         />
       )}
@@ -451,7 +451,9 @@ function InviteStep({
   onInvited: () => void;
   onSolo: () => void;
 }) {
+  // A link lets one person in, so the step hands out one at a time, newest on show.
   const [link, setLink] = useState<TeamInviteCreateResponse | null>(null);
+  const [made, setMade] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -460,6 +462,7 @@ function InviteStep({
     setError(null);
     try {
       setLink(await api.createTeamInvite(team.id, { role: "member" }));
+      setMade((count) => count + 1);
       onInvited();
     } catch (err) {
       setError(errorMessage(err, "Could not create the invite link"));
@@ -472,17 +475,30 @@ function InviteStep({
     <div>
       {link ? (
         <div className="flex flex-wrap items-center gap-x-5 gap-y-4">
-          <QrCode label={`QR code for the link to join ${team.name}`} size={132} value={link.url} />
+          <QrCode label={`QR code for a link to join ${team.name}`} size={132} value={link.url} />
           <div className="min-w-0 flex-1 basis-60">
-            <p className="text-[15px] text-white">Send this link to your teammates.</p>
+            <p className="text-[15px] text-white">
+              {made > 1
+                ? "Send this new link to the next person."
+                : "Send this link to one teammate."}
+            </p>
             <div className="mt-2 rounded-2xl bg-code py-0.5 pr-0.5 pl-4 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.08)]">
               <CopyField label="invite link" value={link.url} />
             </div>
             <p className="mt-2 text-[13px] text-pretty text-ink-faint">
-              Anyone with it joins as a member until it expires{" "}
-              {relativeFuture(link.invite.expiresAt)}. It's shown once, so copy it now. Someone
-              beside you can scan the code.
+              It lets one person join as a member and expires{" "}
+              {relativeFuture(link.invite.expiresAt)}. It's only shown here, so copy it now. Someone
+              beside you can scan the code instead.
+              {made > 1 ? " The links you made before still work." : ""}
             </p>
+            <button
+              className={`${secondaryButton} mt-3`}
+              disabled={busy}
+              onClick={() => void create()}
+              type="button"
+            >
+              {busy ? "Creating…" : "Create a link for someone else"}
+            </button>
           </div>
         </div>
       ) : (

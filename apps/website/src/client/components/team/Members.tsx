@@ -238,7 +238,7 @@ export function MembersSection({
               <li className="flex items-center gap-3 py-3.5" key={invite.id}>
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium text-white">
-                    {invite.email ?? "Anyone with the link"}
+                    {invite.email ?? "Invite link, for one person"}
                   </p>
                   <p className="truncate text-[13px] text-ink-faint">
                     {ROLE_LABELS[invite.role]} · invited by {invite.invitedBy} · expires{" "}
