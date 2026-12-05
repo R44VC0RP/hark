@@ -5,6 +5,7 @@ import {
   check,
   index,
   integer,
+  real,
   sqliteTable,
   text,
   uniqueIndex,
@@ -624,6 +625,10 @@ export const oncallPreference = sqliteTable("oncall_preference", {
     .default(true),
   /** Overrides the group's repeat interval for this person; null uses the group's. */
   ringIntervalSeconds: integer("ring_interval_seconds"),
+  /** Bundled alarm sound key for on-call pages. */
+  pageSound: text("page_sound").notNull().default("classic"),
+  /** Volume (0.2–1) used for iOS Critical Alerts playing through silent mode. */
+  criticalVolume: real("critical_volume").notNull().default(1),
   /** When the person last acknowledged their own test page. */
   lastTestAcknowledgedAt: integer("last_test_acknowledged_at", { mode: "timestamp_ms" }),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),

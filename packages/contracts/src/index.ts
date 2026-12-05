@@ -1205,6 +1205,96 @@ export const HARK_ESCALATE_ACTION_ID = "HARK_ESCALATE" as const;
  * file fall back to the default sound, so the name is safe to send to any build.
  */
 export const HARK_PAGE_SOUND = "hark-page.caf" as const;
+
+export const HARK_PAGE_SOUNDS = [
+  "classic",
+  "beacon",
+  "pager",
+  "sonar",
+  "radar",
+  "klaxon",
+  "chime_rise",
+  "wind_chimes",
+] as const;
+export const harkPageSoundSchema = z.enum(HARK_PAGE_SOUNDS);
+export type HarkPageSound = z.infer<typeof harkPageSoundSchema>;
+
+export interface HarkPageSoundMeta {
+  readonly id: HarkPageSound;
+  readonly label: string;
+  readonly description: string;
+  readonly file: string;
+}
+
+export const HARK_PAGE_SOUND_CATALOG: readonly HarkPageSoundMeta[] = [
+  {
+    id: "classic",
+    label: "Classic",
+    description: "Original Hark pager tone",
+    file: HARK_PAGE_SOUND,
+  },
+  {
+    id: "beacon",
+    label: "Beacon",
+    description: "Rising two-tone glassy bell, gently escalating",
+    file: "hark-beacon.caf",
+  },
+  {
+    id: "pager",
+    label: "Classic Pager",
+    description: "Retro quad-beep burst",
+    file: "hark-pager.caf",
+  },
+  {
+    id: "sonar",
+    label: "Sonar",
+    description: "Resonant submarine ping with soft echo",
+    file: "hark-sonar.caf",
+  },
+  {
+    id: "radar",
+    label: "Radar",
+    description: "Rapid triple-pulse staccato triad",
+    file: "hark-radar.caf",
+  },
+  {
+    id: "klaxon",
+    label: "Klaxon",
+    description: "Heavy-sleeper dual-tone industrial sweep",
+    file: "hark-klaxon.caf",
+  },
+  {
+    id: "chime_rise",
+    label: "Chime Rise",
+    description: "Warm ascending glass arpeggio",
+    file: "hark-chime-rise.caf",
+  },
+  {
+    id: "wind_chimes",
+    label: "Wind Chimes",
+    description: "Cascading metallic tubular chimes",
+    file: "hark-wind-chimes.caf",
+  },
+] as const;
+
+const HARK_PAGE_SOUND_FILES: Record<HarkPageSound, string> = {
+  classic: HARK_PAGE_SOUND,
+  beacon: "hark-beacon.caf",
+  pager: "hark-pager.caf",
+  sonar: "hark-sonar.caf",
+  radar: "hark-radar.caf",
+  klaxon: "hark-klaxon.caf",
+  chime_rise: "hark-chime-rise.caf",
+  wind_chimes: "hark-wind-chimes.caf",
+};
+
+/** Returns the bundled `.caf` filename for a page sound key, falling back to `HARK_PAGE_SOUND`. */
+export function harkPageSoundFile(sound: string | null | undefined): string {
+  if (sound && Object.hasOwn(HARK_PAGE_SOUND_FILES, sound)) {
+    return HARK_PAGE_SOUND_FILES[sound as HarkPageSound];
+  }
+  return HARK_PAGE_SOUND;
+}
 export const HARK_APPROVE_ACTION_ID = "HARK_APPROVE" as const;
 export const HARK_DENY_ACTION_ID = "HARK_DENY" as const;
 export const HARK_REPLY_ACTION_ID = "HARK_REPLY" as const;
@@ -2701,6 +2791,10 @@ export interface OncallSettingsDto {
   ringUntilAcknowledged: boolean;
   /** Personal repeat interval in seconds; null uses each group's interval. */
   ringIntervalSeconds: number | null;
+  /** Bundled alarm sound key for on-call pages (default `"classic"`). */
+  pageSound?: HarkPageSound;
+  /** Volume (`0.2`–`1`) used for iOS Critical Alerts when ringing through silent mode (default `1`). */
+  criticalVolume?: number;
   /**
    * Best Critical Alerts state across the person's active iPhones:
    * `authorized` when any device allows them, null when no device reported.
@@ -2717,6 +2811,8 @@ export const oncallSettingsUpdateSchema = z
   .strictObject({
     ringUntilAcknowledged: z.boolean().optional(),
     ringIntervalSeconds: oncallRingIntervalSchema.nullable().optional(),
+    pageSound: harkPageSoundSchema.optional(),
+    criticalVolume: z.number().min(0.2).max(1).optional(),
   })
   .refine((input) => Object.keys(input).length > 0, "At least one field is required");
 export type OncallSettingsUpdateInput = z.infer<typeof oncallSettingsUpdateSchema>;

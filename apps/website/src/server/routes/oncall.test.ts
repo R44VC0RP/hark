@@ -560,6 +560,72 @@ describe("ringing", () => {
       criticalAlerts: "unavailable",
     });
   });
+
+  it("persists pageSound and criticalVolume, sends them in page pushes, and validates input", async () => {
+    const group = await createGroup("Custom Sound", [{ afterMinutes: 30, target: "group" }]);
+    as("user_a");
+    expect(
+      (
+        await call("POST", "/api/devices/alert-settings", {
+          deviceId: "dev_user_a",
+          criticalAlerts: "authorized",
+        })
+      ).status,
+    ).toBe(200);
+
+    // Rejects unknown sound key and out-of-range critical volume.
+    expect((await call("PATCH", "/api/oncall/settings", { pageSound: "airhorn" })).status).toBe(
+      400,
+    );
+    expect((await call("PATCH", "/api/oncall/settings", { criticalVolume: 0.1 })).status).toBe(400);
+    expect((await call("PATCH", "/api/oncall/settings", { criticalVolume: 1.2 })).status).toBe(400);
+
+    const patched = await call("PATCH", "/api/oncall/settings", {
+      pageSound: "wind_chimes",
+      criticalVolume: 0.75,
+    });
+    expect(patched.status).toBe(200);
+    expect(((await patched.json()) as { settings: OncallSettingsDto }).settings).toMatchObject({
+      pageSound: "wind_chimes",
+      criticalVolume: 0.75,
+    });
+
+    const fetched = (await (await call("GET", "/api/oncall/settings")).json()) as {
+      settings: OncallSettingsDto;
+    };
+    expect(fetched.settings).toMatchObject({
+      pageSound: "wind_chimes",
+      criticalVolume: 0.75,
+    });
+
+    sent.length = 0;
+    const created = (await (
+      await page(group.id, { title: "Queue depth high" })
+    ).json()) as OncallPageCreateResponse;
+    expect(sent[0]).toMatchObject({
+      to: "ExponentPushToken[user_a]",
+      sound: { critical: true, name: "hark-wind-chimes.caf", volume: 0.75 },
+      interruptionLevel: "critical",
+    });
+
+    // Repeat ring also carries the updated sound and volume.
+    sent.length = 0;
+    await runDueRings(created.page.id);
+    expect(sent[0]).toMatchObject({
+      to: "ExponentPushToken[user_a]",
+      sound: { critical: true, name: "hark-wind-chimes.caf", volume: 0.75 },
+      interruptionLevel: "critical",
+    });
+
+    expect((await call("POST", `/api/pages/${created.page.id}/resolve`, {})).status).toBe(200);
+
+    // Reset personal preferences for subsequent tests.
+    await call("PATCH", "/api/oncall/settings", { pageSound: "classic", criticalVolume: 1 });
+    await call("POST", "/api/devices/alert-settings", {
+      deviceId: "dev_user_a",
+      criticalAlerts: "unavailable",
+    });
+  });
 });
 
 describe("escalation policy", () => {

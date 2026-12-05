@@ -1,11 +1,13 @@
-import type {
-  CriticalAlertState,
-  OncallEscalationStep,
-  OncallGroupDto,
-  OncallOverrideDto,
-  OncallSettingsDto,
-  OncallSettingsUpdateInput,
-  TeamMemberDto,
+import {
+  type CriticalAlertState,
+  HARK_PAGE_SOUND_CATALOG,
+  type HarkPageSound,
+  type OncallEscalationStep,
+  type OncallGroupDto,
+  type OncallOverrideDto,
+  type OncallSettingsDto,
+  type OncallSettingsUpdateInput,
+  type TeamMemberDto,
 } from "@hark/contracts";
 import { useEffect, useId, useMemo, useState } from "react";
 import { ApiRequestError, api } from "../../lib/api";
@@ -966,6 +968,12 @@ const CRITICAL_ALERTS: Record<
   },
 };
 
+const CRITICAL_VOLUME_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 1, label: "100% (Full)" },
+  { value: 0.75, label: "75%" },
+  { value: 0.5, label: "50%" },
+];
+
 /** The viewer's own ringing preferences and each iPhone's Critical Alerts status. */
 export function PagingSettings() {
   const [settings, setSettings] = useState<OncallSettingsDto | null>(null);
@@ -973,6 +981,8 @@ export function PagingSettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const headingId = useId();
+  const soundId = useId();
+  const volumeId = useId();
 
   useEffect(() => {
     let cancelled = false;
@@ -1010,6 +1020,19 @@ export function PagingSettings() {
     interval !== null && !PERSONAL_INTERVALS.some((value) => value === interval)
       ? [...PERSONAL_INTERVALS, interval].sort((a, b) => a - b)
       : PERSONAL_INTERVALS;
+  const pageSound: HarkPageSound = settings?.pageSound ?? "classic";
+  const criticalVolume = settings?.criticalVolume ?? 1;
+  const volumeOptions = CRITICAL_VOLUME_OPTIONS.some(
+    (option) => Math.abs(option.value - criticalVolume) < 0.005,
+  )
+    ? CRITICAL_VOLUME_OPTIONS
+    : [
+        ...CRITICAL_VOLUME_OPTIONS,
+        { value: criticalVolume, label: `${Math.round(criticalVolume * 100)}%` },
+      ].sort((a, b) => b.value - a.value);
+  const selectedVolumeValue =
+    volumeOptions.find((option) => Math.abs(option.value - criticalVolume) < 0.005)?.value ??
+    criticalVolume;
 
   return (
     <article
@@ -1061,6 +1084,47 @@ export function PagingSettings() {
             {settings.ringUntilAcknowledged
               ? "Pages repeat until someone acknowledges, up to each group's limit."
               : "You get one alert per page. Escalation still moves on if nobody acknowledges."}
+          </p>
+
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <Field htmlFor={soundId} label="Alert sound">
+              <Select
+                className="w-full"
+                disabled={busy}
+                id={soundId}
+                onChange={(event) =>
+                  void update({ pageSound: event.target.value as HarkPageSound })
+                }
+                size="sm"
+                value={pageSound}
+              >
+                {HARK_PAGE_SOUND_CATALOG.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field htmlFor={volumeId} label="Critical volume">
+              <Select
+                className="w-full"
+                disabled={busy}
+                id={volumeId}
+                onChange={(event) => void update({ criticalVolume: Number(event.target.value) })}
+                size="sm"
+                value={String(selectedVolumeValue)}
+              >
+                {volumeOptions.map((option) => (
+                  <option key={option.value} value={String(option.value)}>
+                    {option.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+          <p className="mt-2 text-small text-fg-muted">
+            Preview alert tones in the Hark iOS app. Critical volume applies when Critical Alerts
+            ring through silent mode.
           </p>
 
           <h4 className="mt-5 text-body font-medium text-fg">Critical Alerts</h4>

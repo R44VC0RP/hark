@@ -1,6 +1,9 @@
 import {
   type CriticalAlertState,
   criticalAlertStateSchema,
+  type HarkPageSound,
+  harkPageSoundFile,
+  harkPageSoundSchema,
   type OncallGroupDto,
   type OncallOverrideDto,
   type OncallPageCreateInput,
@@ -526,14 +529,19 @@ async function sendPageAlert(
   targets: Array<{ token: string; criticalAlerts: string | null }>,
   responseToken: string | undefined,
   ring: number,
+  preference?: PreferenceRow,
 ): Promise<number> {
   if (targets.length === 0) return 0;
+  const sound = harkPageSoundFile(preference?.pageSound);
+  const criticalVolume = preference?.criticalVolume ?? 1;
   const result = await sendPushMessages(
     buildPagePushMessages({
       to: targets.map(
         (target): PageTarget => ({
           token: target.token,
           critical: target.criticalAlerts === "authorized",
+          sound,
+          criticalVolume,
         }),
       ),
       pageId: page.id,
@@ -583,7 +591,14 @@ async function notifyRecipients(
     if (inserted.length === 0) continue;
     const tokens = targets.filter((target) => target.userId === userId);
     if (tokens.length === 0) continue;
-    const sent = await sendPageAlert(page, group.name, tokens, responseToken, 0);
+    const sent = await sendPageAlert(
+      page,
+      group.name,
+      tokens,
+      responseToken,
+      0,
+      preferences.get(userId),
+    );
     await db
       .update(oncallPageRecipient)
       .set({ acceptedCount: sent })
@@ -652,6 +667,7 @@ async function realert(page: PageRow, group: GroupRow, userIds: string[]): Promi
       targets.filter((target) => target.userId === userId),
       responseToken,
       0,
+      preferences.get(userId),
     );
   }
   return accepted;
@@ -715,7 +731,7 @@ async function ringOnce(
     .returning({ userId: oncallPageRecipient.userId });
   if (!claimed) return;
   const targets = await devicesOf([userId]);
-  await sendPageAlert(page, group.name, targets, responseToken, nextCount);
+  await sendPageAlert(page, group.name, targets, responseToken, nextCount, preference);
   // Acknowledged while this repeat was in flight: clear it again.
   const [latest] = await db.select().from(oncallPage).where(eq(oncallPage.id, page.id)).limit(1);
   if (latest && latest.status !== "triggered") {
@@ -758,6 +774,11 @@ function criticalState(value: string | null): CriticalAlertState | null {
   return parsed.success ? parsed.data : null;
 }
 
+function pageSoundOf(value: string | null | undefined): HarkPageSound {
+  const parsed = harkPageSoundSchema.safeParse(value);
+  return parsed.success ? parsed.data : "classic";
+}
+
 const CRITICAL_RANK: Record<CriticalAlertState, number> = {
   authorized: 3,
   notDetermined: 2,
@@ -783,6 +804,8 @@ export async function oncallSettings(userId: string): Promise<OncallSettingsDto>
   return {
     ringUntilAcknowledged: preference?.ringUntilAcknowledged ?? true,
     ringIntervalSeconds: preference?.ringIntervalSeconds ?? null,
+    pageSound: pageSoundOf(preference?.pageSound),
+    criticalVolume: preference?.criticalVolume ?? 1,
     criticalAlerts: best ?? null,
     devices: devices.map((row, index) => ({
       id: row.id,
@@ -804,6 +827,8 @@ export async function updateOncallSettings(
     ...(input.ringIntervalSeconds !== undefined
       ? { ringIntervalSeconds: input.ringIntervalSeconds }
       : {}),
+    ...(input.pageSound !== undefined ? { pageSound: input.pageSound } : {}),
+    ...(input.criticalVolume !== undefined ? { criticalVolume: input.criticalVolume } : {}),
     updatedAt: now,
   };
   await db

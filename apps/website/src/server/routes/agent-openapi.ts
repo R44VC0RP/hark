@@ -17,6 +17,7 @@ import {
   FEEDBACK_LIMIT_PER_DAY,
   FEEDBACK_LIMIT_PER_HOUR,
   feedbackCreateSchema,
+  HARK_PAGE_SOUNDS,
   INBOUND_FORMATS,
   INBOX_ACTIVITY_KINDS,
   INBOX_PAGE_MAX_LIMIT,
@@ -682,6 +683,16 @@ const schemas: Record<string, JsonSchema> = {
       type: ["integer", "null"],
       description: "Personal repeat interval; null uses each group's.",
     },
+    pageSound: {
+      enum: [...HARK_PAGE_SOUNDS],
+      description: "Bundled alarm sound key for on-call pages.",
+    },
+    criticalVolume: {
+      type: "number",
+      minimum: 0.2,
+      maximum: 1,
+      description: "Volume for iOS Critical Alerts ringing through silent mode.",
+    },
     criticalAlerts: { anyOf: [{ enum: [...CRITICAL_ALERT_STATES] }, { type: "null" }] },
     devices: arrayOf(
       object({
@@ -1261,7 +1272,8 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
       response: wrap("settings", ref("OncallSettings")),
     },
     patch: {
-      summary: "Change your ringing settings (ring until acknowledged, repeat interval)",
+      summary:
+        "Change your ringing settings (ring until acknowledged, repeat interval, alert sound, critical volume)",
       scopes: ["oncall:write"],
       request: oncallSettingsUpdateSchema,
       response: wrap("settings", ref("OncallSettings")),

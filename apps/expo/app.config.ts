@@ -149,8 +149,17 @@ export default ({ config: _config }: ConfigContext): ExpoConfig => ({
       "expo-notifications",
       {
         enableBackgroundRemoteNotifications: true,
-        // Alarm for on-call pages (generated, 28 s, under the 30 s iOS limit).
-        sounds: ["./assets/sounds/hark-page.caf"],
+        // Alarm sounds for on-call pages (28 s mono 44.1 kHz ima4, under the 30 s iOS limit).
+        sounds: [
+          "./assets/sounds/hark-page.caf",
+          "./assets/sounds/hark-beacon.caf",
+          "./assets/sounds/hark-pager.caf",
+          "./assets/sounds/hark-sonar.caf",
+          "./assets/sounds/hark-radar.caf",
+          "./assets/sounds/hark-klaxon.caf",
+          "./assets/sounds/hark-chime-rise.caf",
+          "./assets/sounds/hark-wind-chimes.caf",
+        ],
       },
     ],
     "expo-web-browser",

@@ -1,9 +1,11 @@
 import { Toggle } from "@expo/ui/swift-ui";
-import type {
-  CriticalAlertState,
-  OncallGroupDto,
-  OncallPageDto,
-  OncallSettingsDto,
+import {
+  type CriticalAlertState,
+  HARK_PAGE_SOUND_CATALOG,
+  type HarkPageSound,
+  type OncallGroupDto,
+  type OncallPageDto,
+  type OncallSettingsDto,
 } from "@hark/contracts";
 import * as Device from "expo-device";
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
@@ -73,9 +75,15 @@ function intervalLabel(seconds: number | null): string {
   return RING_INTERVALS.find((option) => option.seconds === seconds)?.label ?? `${seconds} Seconds`;
 }
 
+function pageSoundLabel(sound: HarkPageSound | undefined): string {
+  return HARK_PAGE_SOUND_CATALOG.find((item) => item.id === sound)?.label ?? "Classic";
+}
+
 const PREVIEW_SETTINGS: OncallSettingsDto = {
   ringUntilAcknowledged: true,
   ringIntervalSeconds: null,
+  pageSound: "classic",
+  criticalVolume: 1,
   criticalAlerts: null,
   devices: [],
 };
@@ -352,6 +360,21 @@ export default function OncallScreen() {
                     />
                   </RowMenu>
                 ) : null}
+                <Row
+                  accessibilityHint="Chooses the alarm sound and Critical Alert volume for pages"
+                  chevron
+                  onPress={() =>
+                    router.push({
+                      pathname: "/page-sound",
+                      params: {
+                        sound: settings.pageSound ?? "classic",
+                        volume: String(settings.criticalVolume ?? 1),
+                      },
+                    })
+                  }
+                  title="Alert Sound"
+                  value={pageSoundLabel(settings.pageSound)}
+                />
                 <Row
                   accessibilityHint={
                     criticalEnabled ? "Explains Critical Alerts and turns them on" : undefined

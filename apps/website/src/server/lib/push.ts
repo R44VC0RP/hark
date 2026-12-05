@@ -300,6 +300,10 @@ export interface PageTarget {
   token: string;
   /** The device reported that its user allowed Critical Alerts. */
   critical: boolean;
+  /** Bundled `.caf` filename for high-urgency alerts (defaults to `HARK_PAGE_SOUND`). */
+  sound?: string;
+  /** Volume (`0.2`–`1`) for iOS Critical Alerts (defaults to `1`). */
+  criticalVolume?: number;
 }
 
 export interface BuildPagePushInput {
@@ -345,8 +349,10 @@ export function buildPagePushMessages(input: BuildPagePushInput): ExpoPushMessag
     ...(input.appId ? { appId: input.appId } : {}),
     ...(input.ring ? { ring: input.ring } : {}),
   };
-  return input.to.map((target) =>
-    fitPushMessage({
+  return input.to.map((target) => {
+    const soundName = target.sound || HARK_PAGE_SOUND;
+    const volume = Math.min(1, Math.max(0.2, target.criticalVolume ?? 1));
+    return fitPushMessage({
       to: target.token,
       title: input.title,
       body: input.body,
@@ -356,15 +362,15 @@ export function buildPagePushMessages(input: BuildPagePushInput): ExpoPushMessag
         ? { sound: "default", interruptionLevel: "active" as const }
         : target.critical
           ? {
-              sound: { critical: true, name: HARK_PAGE_SOUND, volume: 1 },
+              sound: { critical: true, name: soundName, volume },
               interruptionLevel: "critical" as const,
             }
-          : { sound: HARK_PAGE_SOUND, interruptionLevel: "time-sensitive" as const }),
+          : { sound: soundName, interruptionLevel: "time-sensitive" as const }),
       collapseId: pageCollapseId(input.pageId),
       mutableContent: true,
       data,
-    }),
-  );
+    });
+  });
 }
 
 /**
