@@ -73,6 +73,8 @@ export const SHEET_ROUTES: ReadonlySet<string> = new Set([
   "pages/[id]",
   "join/[code]",
   "critical-alerts",
+  "paging-setup",
+  "connect",
   "reply/[id]",
   "settings",
 ]);

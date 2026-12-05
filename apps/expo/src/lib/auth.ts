@@ -60,6 +60,17 @@ export function keepSessionCookieReadable(raw: string): string {
 
 const memoryCache = new Map<string, string | null>();
 const migratedKeys = new Set<string>();
+const writeChains = new Map<string, Promise<void>>();
+
+/** Serializes Keychain writes per key so async migration swaps cannot reorder. */
+function serializeWrite(key: string, task: () => Promise<void>): Promise<void> {
+  const previous = writeChains.get(key) ?? Promise.resolve();
+  const next = previous.catch(() => {}).then(task);
+  writeChains.set(key, next);
+  return next.finally(() => {
+    if (writeChains.get(key) === next) writeChains.delete(key);
+  });
+}
 let migratedLoaded = false;
 let lastCookieReadLocked = false;
 let cachedSessionRaw: string | null = null;
@@ -141,7 +152,7 @@ const authStorage = {
   async setItem(key: string, value: string): Promise<void> {
     memoryCache.set(key, value);
     if (key === COOKIE_KEY) lastCookieReadLocked = false;
-    await writeWithAccessibility(key, value);
+    await serializeWrite(key, () => writeWithAccessibility(key, value));
     // Upgrade the cookie item on the first active session-data write too, so
     // an existing install whose cookie was not re-issued yet is migrated immediately.
     if (
@@ -151,10 +162,14 @@ const authStorage = {
       !migratedKeys.has(COOKIE_KEY) &&
       AppState.currentState === "active"
     ) {
-      const existing = readKeychainRaw(COOKIE_KEY);
-      if (existing.ok && existing.value !== null) {
-        await writeWithAccessibility(COOKIE_KEY, existing.value).catch(() => {});
-      }
+      await serializeWrite(COOKIE_KEY, async () => {
+        if (migratedKeys.has(COOKIE_KEY)) return;
+        const existing = readKeychainRaw(COOKIE_KEY);
+        // Never restore a cookie over a concurrent sign-out (which writes "{}").
+        if (existing.ok && existing.value !== null && existing.value !== "{}") {
+          await writeWithAccessibility(COOKIE_KEY, existing.value);
+        }
+      }).catch(() => {});
     }
   },
 };

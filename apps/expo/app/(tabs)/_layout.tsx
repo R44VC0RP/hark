@@ -3,7 +3,7 @@ import { Redirect } from "expo-router";
 import { NativeTabs } from "expo-router/unstable-native-tabs";
 import * as SecureStore from "expo-secure-store";
 import { useEffect, useRef, useState } from "react";
-import { View } from "react-native";
+import { AppState, View } from "react-native";
 import { KeyboardShortcuts } from "../../src/components/keyboard-shortcuts";
 import { PagesAccessory } from "../../src/components/pages-accessory";
 import { useDirectory, useDirectoryRefresh } from "../../src/lib/app-directory";
@@ -38,9 +38,24 @@ export default function TabsLayout() {
   const signedOut = useRef(false);
 
   useEffect(() => {
-    void SecureStore.getItemAsync(DEVICE_ID_KEY).then((value) =>
-      setDeviceId(value ?? (simulatorPreview ? "preview-device" : "")),
-    );
+    let active = true;
+    const read = () => {
+      void SecureStore.getItemAsync(DEVICE_ID_KEY)
+        .then((value) => {
+          if (active) setDeviceId(value ?? (simulatorPreview ? "preview-device" : ""));
+        })
+        .catch(() => {
+          // Keychain can reject while locked in a background wake; retry when unlocked.
+        });
+    };
+    read();
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") read();
+    });
+    return () => {
+      active = false;
+      sub.remove();
+    };
   }, []);
 
   const sessionKnown = simulatorPreview || Boolean(session) || !isPending;

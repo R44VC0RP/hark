@@ -708,9 +708,11 @@ export default function PageSheet() {
                 <Stack.Toolbar.MenuAction disabled={busy !== null} onPress={resolve}>
                   Resolve…
                 </Stack.Toolbar.MenuAction>
-                <Stack.Toolbar.MenuAction disabled={busy !== null} onPress={() => escalate(page)}>
-                  Escalate
-                </Stack.Toolbar.MenuAction>
+                {page.test ? null : (
+                  <Stack.Toolbar.MenuAction disabled={busy !== null} onPress={() => escalate(page)}>
+                    Escalate
+                  </Stack.Toolbar.MenuAction>
+                )}
               </Stack.Toolbar.Menu>
             ) : (
               <Stack.Toolbar.Button

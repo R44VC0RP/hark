@@ -1,7 +1,7 @@
 import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
 import { useEffect, useRef } from "react";
-import { Linking } from "react-native";
+import { AppState, Linking } from "react-native";
 import { registerThisDevice } from "../../lib/account";
 import { deviceNoun } from "../../lib/layout";
 import { useDeviceReadiness } from "../../lib/setup";
@@ -16,18 +16,26 @@ import { StepRow } from "./step-row";
  */
 export function NotificationsOffRow() {
   const [readiness, refresh] = useDeviceReadiness();
-  const registering = useRef(false);
+  const attempted = useRef(false);
 
   useEffect(() => {
-    if (!readiness || registering.current) return;
-    if (readiness.notifications === "granted" && !readiness.registered) {
-      registering.current = true;
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") attempted.current = false;
+    });
+    return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
+    if (!readiness) return;
+    if (readiness.notifications !== "granted") {
+      attempted.current = false;
+      return;
+    }
+    if (!readiness.registered && !attempted.current) {
+      attempted.current = true;
       void registerThisDevice()
-        .catch(() => {})
-        .finally(() => {
-          registering.current = false;
-          void refresh();
-        });
+        .then(() => refresh())
+        .catch(() => {});
     }
   }, [readiness, refresh]);
 

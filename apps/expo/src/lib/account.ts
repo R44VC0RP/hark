@@ -73,10 +73,11 @@ export async function registerThisDevice(): Promise<void> {
       ...(criticalAlerts ? { criticalAlerts } : {}),
     });
 
-    await SecureStore.setItemAsync(EXPO_TOKEN_KEY, expoToken);
-    await SecureStore.setItemAsync(DEVICE_ID_KEY, registered.device.id);
+    const kc = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY };
+    await SecureStore.setItemAsync(EXPO_TOKEN_KEY, expoToken, kc);
+    await SecureStore.setItemAsync(DEVICE_ID_KEY, registered.device.id, kc);
     if (apns) {
-      await SecureStore.setItemAsync(APNS_TOKEN_KEY, apns);
+      await SecureStore.setItemAsync(APNS_TOKEN_KEY, apns, kc);
     } else {
       await SecureStore.deleteItemAsync(APNS_TOKEN_KEY);
     }
@@ -142,7 +143,8 @@ async function signOut(): Promise<void> {
 
 async function deleteAccount(): Promise<void> {
   try {
-    await unregisterPushToken();
+    // Device rows cascade on user deletion; never unregister first or a failed
+    // deletion silently leaves the account active with broken notifications.
     const result = await authClient.deleteUser();
     if (result.error) {
       throw new Error(result.error.message ?? "Account deletion was not completed.");
@@ -160,7 +162,7 @@ async function deleteAccount(): Promise<void> {
  * unregistered (a moment on a good network).
  */
 export function confirmSignOut(onSigningOut?: () => void): void {
-  Alert.alert("Sign Out?", "This device will stop receiving notifications.", [
+  Alert.alert("Sign Out?", `This ${deviceNoun} will stop receiving notifications.`, [
     { text: "Cancel", style: "cancel" },
     {
       text: "Sign Out",

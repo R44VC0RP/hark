@@ -79,7 +79,8 @@ export function testedAt(): string | null {
 }
 
 export function markTested(at: string): void {
-  Settings.set({ [TESTED_AT_KEY]: at, [TEST_PAGE_KEY]: null });
+  // RN 0.86's Settings TurboModule drops null keys instead of clearing them.
+  Settings.set({ [TESTED_AT_KEY]: at, [TEST_PAGE_KEY]: "" });
 }
 
 export function pendingTestPage(): string | null {
@@ -87,16 +88,16 @@ export function pendingTestPage(): string | null {
 }
 
 export function setPendingTestPage(pageId: string | null): void {
-  Settings.set({ [TEST_PAGE_KEY]: pageId });
+  Settings.set({ [TEST_PAGE_KEY]: pageId ?? "" });
 }
 
 /** Signing out forgets the choices made on this device for the account. */
 export function clearSetupChoices(): void {
   Settings.set({
-    [PAGING_SKIPPED_KEY]: null,
-    [WITHOUT_NOTIFICATIONS_KEY]: null,
-    [TESTED_AT_KEY]: null,
-    [TEST_PAGE_KEY]: null,
+    [PAGING_SKIPPED_KEY]: 0,
+    [WITHOUT_NOTIFICATIONS_KEY]: 0,
+    [TESTED_AT_KEY]: "",
+    [TEST_PAGE_KEY]: "",
   });
 }
 

@@ -8,7 +8,7 @@ import {
   readCriticalAlertState,
   requestCriticalAlerts,
 } from "../src/lib/critical-alerts";
-import { deviceNoun } from "../src/lib/layout";
+import { deviceNoun, isPad } from "../src/lib/layout";
 import { backOr } from "../src/lib/navigation";
 import { List } from "../src/ui/list";
 import { Text } from "../src/ui/text";
@@ -19,7 +19,9 @@ const TILE = 64;
 function stateLine(state: CriticalAlertState): string | null {
   switch (state) {
     case "authorized":
-      return "Critical Alerts are on. Pages will ring through silent mode.";
+      return isPad
+        ? "Critical Alerts are on. Pages will ring when muted."
+        : "Critical Alerts are on. Pages will ring through silent mode.";
     case "denied":
       return "Critical Alerts are off. Turn them on in Settings › Notifications › Hark.";
     case "unavailable":
@@ -89,7 +91,7 @@ export default function CriticalAlertsSheet() {
             {"Never Sleep Through a\u00A0Page"}
           </Text>
           <Text align="center" color="secondaryLabel" variant="body">
-            {`Critical Alerts let on-call pages ring at full volume even when your ${deviceNoun} is on silent or in a Focus like Sleep or Do Not Disturb.`}
+            {`Critical Alerts let on-call pages ring at full volume even when your ${deviceNoun} is ${isPad ? "muted" : "on silent"} or in a Focus like Sleep or Do Not Disturb.`}
           </Text>
         </View>
         <View style={styles.notes}>

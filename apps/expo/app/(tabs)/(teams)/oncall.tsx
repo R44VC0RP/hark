@@ -30,6 +30,7 @@ import {
   previewTeams,
   previewViewer,
 } from "../../../src/lib/inbox-preview";
+import { isPad } from "../../../src/lib/layout";
 import { pagingSetupRemaining, pagingTeams, useDeviceReadiness } from "../../../src/lib/setup";
 import { escalationPolicySummary, isUnsupportedRoute, onPageClaimed } from "../../../src/lib/teams";
 import { spoken } from "../../../src/ui/a11y";
@@ -298,7 +299,11 @@ export default function OncallScreen() {
 
             {!teamId && settings ? (
               <Section
-                footer="Pages break through Focus with an alarm sound. Critical Alerts also ring through silent mode."
+                footer={
+                  isPad
+                    ? "Pages break through Focus with an alarm sound. Critical Alerts also ring when muted."
+                    : "Pages break through Focus with an alarm sound. Critical Alerts also ring through silent mode."
+                }
                 prominent
                 title="Paging"
               >

@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("expo-secure-store", () => ({
+  AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 6,
   getItemAsync: async (key: string) => state.store.get(key) ?? null,
   setItemAsync: async (key: string, value: string) => {
     state.store.set(key, value);

@@ -309,8 +309,11 @@ export default function SetUpScreen() {
             email={session?.user.email}
             invites={offeredInvites}
             onChange={(rest, joined) => {
+              if (joined) {
+                setTeamsLoaded(false);
+                void refreshTeams();
+              }
               setInvites(rest);
-              if (joined) void refreshTeams();
             }}
           />
         ) : null}
