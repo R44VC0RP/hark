@@ -540,7 +540,15 @@ export default function AsksDeckScreen() {
         }, UNDO_WINDOW_MS),
       };
       pendingCommitRef.current = entry;
-      setToast({ id: item.id, label, refusal });
+      const toastText =
+        label === "Approve"
+          ? "Approved"
+          : label === "Deny"
+            ? "Denied"
+            : label === "Dismiss"
+              ? "Dismissed"
+              : label;
+      setToast({ id: item.id, label: toastText, refusal });
       setPendingIdsVersion((v) => v + 1);
       haptic.success();
       AccessibilityInfo.announceForAccessibility(`${label}. Double tap Undo to cancel.`);
@@ -851,7 +859,7 @@ export default function AsksDeckScreen() {
                     deckHeight={deckHeight}
                     isPreview={usePreview}
                     item={ask}
-                    key={ask.id}
+                    key={`${ask.id}:${position}`}
                     now={now}
                     onAnswer={handleAnswer}
                     onOpenAttachment={handleOpenAttachment}
@@ -879,7 +887,7 @@ export default function AsksDeckScreen() {
           style={[
             styles.toastAnchor,
             {
-              bottom: Math.max(insets.bottom, space.m) + space.xs,
+              top: Math.max(insets.top, space.m) + 4,
               paddingHorizontal: horizontalMargin,
             },
           ]}

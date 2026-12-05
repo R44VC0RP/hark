@@ -239,7 +239,7 @@ export function DeckCard({
       const exitX =
         direction === "right" ? windowWidth * 1.15 : direction === "left" ? -windowWidth * 1.15 : 0;
       const exitY =
-        direction === "down" ? Math.max(deckHeight, 560) * 0.9 : direction === "send" ? -56 : 32;
+        direction === "down" ? Math.max(deckHeight, 560) * 0.9 : direction === "send" ? -56 : 0;
 
       Animated.parallel([
         Animated.timing(pan, {
@@ -565,12 +565,19 @@ export function DeckCard({
   );
   const skipStampOpacity = useMemo(
     () =>
-      pan.y.interpolate({
-        inputRange: [24, SKIP_THRESHOLD],
-        outputRange: [0, 1],
-        extrapolate: "clamp",
-      }),
-    [pan.y],
+      Animated.multiply(
+        pan.y.interpolate({
+          inputRange: [36, SKIP_THRESHOLD],
+          outputRange: [0, 1],
+          extrapolate: "clamp",
+        }),
+        pan.x.interpolate({
+          inputRange: [-48, -16, 0, 16, 48],
+          outputRange: [0, 1, 1, 1, 0],
+          extrapolate: "clamp",
+        }),
+      ),
+    [pan.x, pan.y],
   );
 
   const onMediaLayout = useCallback((event: LayoutChangeEvent) => {
@@ -990,7 +997,9 @@ export function DeckCard({
                 >
                   <SymbolView name="xmark" size={15} tintColor={colors.danger} weight="semibold" />
                   <Text
+                    adjustsFontSizeToFit
                     color="danger"
+                    minimumFontScale={0.78}
                     numberOfLines={1}
                     style={styles.thumbLabel}
                     variant="subheadline"
@@ -1035,7 +1044,9 @@ export function DeckCard({
                     weight="semibold"
                   />
                   <Text
+                    adjustsFontSizeToFit
                     color="onAccent"
+                    minimumFontScale={0.78}
                     numberOfLines={1}
                     style={styles.thumbLabel}
                     variant="subheadline"
@@ -1348,9 +1359,9 @@ function MediaSlide({
         ) : (
           <Image
             accessibilityIgnoresInvertColors
-            resizeMode="cover"
+            resizeMode="contain"
             source={{ uri: downloadState.uri }}
-            style={{ width, height }}
+            style={{ width, height, backgroundColor: "#111111" }}
           />
         )}
       </Pressable>
@@ -1427,11 +1438,11 @@ function InlineVideoPlayer({
   return (
     <VideoView
       allowsPictureInPicture={false}
-      contentFit="cover"
+      contentFit="contain"
       nativeControls={false}
       player={player}
       pointerEvents="none"
-      style={{ width, height }}
+      style={{ width, height, backgroundColor: "#111111" }}
     />
   );
 }

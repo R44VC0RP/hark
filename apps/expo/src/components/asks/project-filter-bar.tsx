@@ -48,7 +48,13 @@ export function ProjectFilterBar({
   horizontalPadding = space.m,
   onSelect,
 }: ProjectFilterBarProps) {
-  const activeProjects = projects.filter((project) => project.openCount > 0);
+  const activeProjects = projects
+    .filter((project) => project.openCount > 0)
+    .sort((a, b) => {
+      if (a.projectId === null) return 1;
+      if (b.projectId === null) return -1;
+      return a.name.localeCompare(b.name);
+    });
   if (activeProjects.length === 0) return null;
 
   const allSelected = selected === null;
