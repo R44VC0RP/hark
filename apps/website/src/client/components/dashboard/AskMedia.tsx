@@ -196,7 +196,7 @@ export function AskMedia({
             <div
               className={cn(
                 "relative flex w-full items-center justify-center overflow-hidden bg-pit",
-                compact ? "h-[240px] sm:h-[320px]" : "h-[280px] sm:h-[400px]",
+                compact ? "h-[210px] sm:h-[260px]" : "h-[230px] sm:h-[296px]",
               )}
             >
               {activeFailure === "expired" || !activeSrc ? (
@@ -229,7 +229,7 @@ export function AskMedia({
                 </button>
               ) : (
                 <video
-                  className="max-h-[420px] h-full w-full bg-pit object-contain"
+                  className="h-full max-h-[296px] w-full bg-pit object-contain"
                   controls
                   key={`${active.id}:${retryCounts[active.id] ?? 0}`}
                   onError={() => handleMediaError(active)}
