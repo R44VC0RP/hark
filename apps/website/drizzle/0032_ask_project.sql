@@ -1,0 +1,2 @@
+ALTER TABLE `interaction` ADD `project_id` text REFERENCES project(id) ON UPDATE no action ON DELETE set null;--> statement-breakpoint
+CREATE INDEX `interaction_project_created_at_idx` ON `interaction` (`project_id`,`created_at`);

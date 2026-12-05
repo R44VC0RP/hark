@@ -30,7 +30,7 @@ import {
 import { AttachmentsSection } from "../../src/components/asks/attachments";
 import { Markdown } from "../../src/components/asks/markdown";
 import { OptionRow } from "../../src/components/asks/option-row";
-import { openSession, SessionRow } from "../../src/components/asks/session-row";
+import { SessionRow } from "../../src/components/asks/session-row";
 import { ApiError, api } from "../../src/lib/api";
 import {
   type AskInteraction,
@@ -43,7 +43,6 @@ import {
   hasSession,
   isAsk,
   onAskClosed,
-  openCodeUrl,
   PRIORITY_WORDS,
   previewAskById,
   readableText,
@@ -682,16 +681,6 @@ function AskContent({
             {ask.context && hasSession(ask.context) ? (
               <Section title="Session">
                 <SessionRow context={ask.context} sourceName={item.sourceName} />
-                {openCodeUrl(ask.context) ? (
-                  <ActionRow
-                    accessibilityHint="Opens the session in the OpenCode app"
-                    onPress={() => {
-                      if (ask.context) openSession(ask.context);
-                    }}
-                    symbol="arrow.up.forward.app"
-                    title="Open in OpenCode"
-                  />
-                ) : null}
               </Section>
             ) : null}
             {openedOpen ? (

@@ -106,7 +106,7 @@ export function normalizeProjectName(name: string): string {
   return name.normalize("NFC").toLowerCase();
 }
 
-const projectNameSchema = z
+export const projectNameSchema = z
   .string()
   .refine(
     (value) =>
@@ -1297,7 +1297,7 @@ export const interactionCreateSchema = z
   });
 export type InteractionCreateInput = z.infer<typeof interactionCreateSchema>;
 
-const interactionResponseDeviceId = z.string().trim().min(1).max(100);
+const interactionResponseDeviceId = z.string().trim().min(1).max(100).optional();
 const interactionResponseDigest = z.string().regex(/^[a-f0-9]{64}$/);
 /** A note sent with an ask's answer; the server refuses notes on classic prompts. */
 const interactionResponseNote = z.string().trim().min(1).max(2_000).optional();
@@ -1401,8 +1401,10 @@ export interface InteractionDto {
 export interface InboxInteractionDto extends InteractionDto {
   sourceName: string;
   sourceImageUrl: string | null;
-  /** Present for webhook interactions created from a project notification. */
+  /** Present for project asks and webhook interactions created from a project notification. */
   projectId?: string | null;
+  /** Display name of the linked project when present. */
+  projectName?: string | null;
 }
 
 export const INBOX_ACTIVITY_KINDS = ["notification", "live_activity", "response"] as const;
@@ -1479,7 +1481,6 @@ export const ASK_DEFAULT_PRIORITY: AskPriority = "soon";
 export const ASK_EVENT_NAME = "ask.closed" as const;
 export const MCP_EVENTS_EXTENSION = "io.modelcontextprotocol/events" as const;
 export const MCP_EVENTS_SUBSCRIPTION_META = "io.modelcontextprotocol/subscriptionId" as const;
-export const OPENCODE_SESSION_META = "ai.opencode/sessionID" as const;
 /** Prefix of the short-lived, upload-only credential `asks_upload_token` issues. */
 export const ASK_UPLOAD_TOKEN_PREFIX = "hark_upl_" as const;
 
@@ -1581,15 +1582,12 @@ export const askLinkSchema = z.object({
 });
 export type AskLink = z.infer<typeof askLinkSchema>;
 
-export const ASK_SESSION_ID_PATTERN = /^ses_[A-Za-z0-9]{6,64}$/;
+export const ASK_SESSION_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
 
 export const askContextSchema = z.object({
   sessionId: z.string().regex(ASK_SESSION_ID_PATTERN).optional(),
-  serverKey: z
-    .string()
-    .regex(/^[0-9a-f]{12}$/)
-    .optional(),
   sessionTitle: askLine(120).optional(),
+  client: askLine(60).optional(),
   repo: askLine(100).optional(),
   branch: askLine(200).optional(),
   model: askLine(100).optional(),
@@ -1637,6 +1635,8 @@ export const askCreateSchema = z
     primaryLabel: askLine(24).optional(),
     secondaryLabel: askLine(24).optional(),
     priority: z.enum(ASK_PRIORITIES).optional(),
+    /** Optional project bucket; when omitted, derived from `context.repo` if present. */
+    project: projectNameSchema.optional(),
     attachments: z.array(askAttachmentRefSchema).max(ASK_LIMITS.attachments).optional(),
     links: z.array(askLinkSchema).max(ASK_LIMITS.links).optional(),
     context: askContextSchema.optional(),
@@ -1744,15 +1744,13 @@ export interface AskLinkDto {
 }
 export interface AskContextDto {
   sessionId: string | null;
-  serverKey: string | null;
   sessionTitle: string | null;
+  client: string | null;
   repo: string | null;
   branch: string | null;
   model: string | null;
   machine: string | null;
   directory: string | null;
-  /** opencode://session/<id>[?server=<key>] when sessionId is set. */
-  openUrl: string | null;
 }
 export interface AskAttachmentDto {
   /** att_… */
@@ -1796,9 +1794,23 @@ export interface AskDto {
   closedAt: string | null;
   answer: AskAnswer | null;
   message: string;
+  projectId: string | null;
+  projectName: string | null;
   replacesId: string | null;
   replacedById: string | null;
   accepted: number;
+}
+
+export interface AskProjectSummaryDto {
+  /** Null represents asks not filed under any project. */
+  projectId: string | null;
+  name: string;
+  openCount: number;
+}
+
+export interface AskSessionListDto {
+  asks: InboxInteractionDto[];
+  projects: AskProjectSummaryDto[];
 }
 
 export interface AskCreateResponse {

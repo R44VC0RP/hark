@@ -1173,6 +1173,8 @@ type AskJson = {
   status: string;
   kind: string;
   priority: string;
+  projectId: string | null;
+  projectName: string | null;
   answer: Record<string, unknown> | null;
   message: string;
   replacesId: string | null;
@@ -2102,5 +2104,156 @@ describe("asks: security review fixes", () => {
     expect(byId.int_retain_new?.body).toBe("x".repeat(1000));
     expect(byId.int_retain_open?.body).toBe("x".repeat(1000));
     expect(byId.int_retain_classic?.body).toBe("x".repeat(1000));
+  });
+});
+
+describe("asks: agent-agnostic sessions, project grouping and web session endpoints", () => {
+  it("accepts generic sessionIds, omits openUrl/serverKey, and groups asks by explicit project or context.repo", async () => {
+    // Explicit project overrides context.repo.
+    const explicit = await newAsk({
+      title: "Explicit project?",
+      prompt: "P",
+      kind: "yes_no",
+      project: "Payments API",
+      context: {
+        sessionId: "claude:thread-9001",
+        client: "claude-code",
+        repo: "acme/billing-service",
+        branch: "main",
+      },
+    });
+    expect(explicit.projectId).toMatch(/^prj_/);
+    expect(explicit.projectName).toBe("Payments API");
+
+    // Case-insensitive match reuses the same project.
+    const reused = await newAsk({
+      title: "Same project?",
+      prompt: "P",
+      kind: "yes_no",
+      project: "payments api",
+      context: { sessionId: "cursor.run_42", client: "cursor" },
+    });
+    expect(reused.projectId).toBe(explicit.projectId);
+    expect(reused.projectName).toBe("Payments API");
+
+    // Omitting project auto-buckets from context.repo.
+    const fromRepo = await newAsk({
+      title: "From repo?",
+      prompt: "P",
+      kind: "yes_no",
+      context: {
+        sessionId: "550e8400-e29b-41d4-a716-446655440000",
+        repo: "acme/ios-app",
+        branch: "feat/deck",
+      },
+    });
+    expect(fromRepo.projectId).toMatch(/^prj_/);
+    expect(fromRepo.projectName).toBe("acme/ios-app");
+
+    // Long context.repo (81..100 chars) is clipped cleanly to 80 chars.
+    const longRepo = "r".repeat(95);
+    const clipped = await newAsk({
+      title: "Long repo?",
+      prompt: "P",
+      kind: "yes_no",
+      context: { repo: longRepo },
+    });
+    expect(clipped.projectId).toMatch(/^prj_/);
+    expect(clipped.projectName).toBe("r".repeat(80));
+
+    // No project and no context.repo stays unfiled (null).
+    const unfiled = await newAsk({
+      title: "Unfiled ask?",
+      prompt: "P",
+      kind: "yes_no",
+    });
+    expect(unfiled.projectId).toBeNull();
+    expect(unfiled.projectName).toBeNull();
+
+    // GET /api/asks returns full AskDetailsDto without openUrl + per-project open counts.
+    const allRes = await app.request("/api/asks");
+    expect(allRes.status).toBe(200);
+    const allBody = (await allRes.json()) as {
+      asks: Array<{
+        id: string;
+        projectId: string | null;
+        projectName: string | null;
+        actionDigest: string;
+        ask?: { context: Record<string, unknown> | null };
+      }>;
+      projects: Array<{ projectId: string | null; name: string; openCount: number }>;
+    };
+    const explicitRow = allBody.asks.find((item) => item.id === explicit.id);
+    expect(explicitRow?.projectId).toBe(explicit.projectId);
+    expect(explicitRow?.projectName).toBe("Payments API");
+    expect(explicitRow?.ask?.context).toEqual({
+      sessionId: "claude:thread-9001",
+      sessionTitle: null,
+      client: "claude-code",
+      repo: "acme/billing-service",
+      branch: "main",
+      model: null,
+      machine: null,
+      directory: null,
+    });
+    expect(explicitRow?.ask?.context).not.toHaveProperty("openUrl");
+    expect(explicitRow?.ask?.context).not.toHaveProperty("serverKey");
+    expect(allBody.projects).toEqual(
+      expect.arrayContaining([
+        { projectId: explicit.projectId, name: "Payments API", openCount: 2 },
+        { projectId: fromRepo.projectId, name: "acme/ios-app", openCount: 1 },
+      ]),
+    );
+
+    // Filter by project id, project name (case-insensitive), and unfiled on GET /api/asks & GET /api/interactions.
+    const byId = (await (await app.request(`/api/asks?project=${explicit.projectId}`)).json()) as {
+      asks: Array<{ id: string }>;
+      projects: Array<{ projectId: string | null; openCount: number }>;
+    };
+    expect(byId.asks.map((item) => item.id).sort()).toEqual([explicit.id, reused.id].sort());
+    // projects summary stays global across all open asks so filter pills keep their counts.
+    expect(byId.projects.some((p) => p.projectId === fromRepo.projectId)).toBe(true);
+
+    const byName = (await (await app.request("/api/asks?project=ACME%2FIOS-APP")).json()) as {
+      asks: Array<{ id: string }>;
+    };
+    expect(byName.asks.map((item) => item.id)).toEqual([fromRepo.id]);
+
+    const onlyUnfiled = (await (await app.request("/api/interactions?project=unfiled")).json()) as {
+      interactions: Array<{ id: string; projectId: string | null }>;
+    };
+    expect(onlyUnfiled.interactions.some((item) => item.id === unfiled.id)).toBe(true);
+    expect(onlyUnfiled.interactions.every((item) => item.projectId === null)).toBe(true);
+
+    // GET /api/asks/:id returns the single ask with project metadata.
+    const single = await app.request(`/api/asks/${fromRepo.id}`);
+    expect(single.status).toBe(200);
+    expect(await single.json()).toMatchObject({
+      ask: { id: fromRepo.id, projectId: fromRepo.projectId, projectName: "acme/ios-app" },
+    });
+
+    // POST /api/interactions/:id/respond works without deviceId (web dashboard session response).
+    const webAnswer = await app.request(`/api/interactions/${explicit.id}/respond`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "yes",
+        actionDigest: explicitRow?.actionDigest,
+        note: "Answered from web",
+      }),
+    });
+    expect(webAnswer.status).toBe(200);
+    expect(await webAnswer.json()).toMatchObject({
+      interaction: { id: explicit.id, status: "yes", respondingDeviceId: null },
+    });
+
+    // Closed ask shows up under GET /api/asks?status=closed with its project intact.
+    const closedBody = (await (
+      await app.request(`/api/asks?status=closed&project=${explicit.projectId}`)
+    ).json()) as { asks: Array<{ id: string; status: string; projectName: string | null }> };
+    expect(closedBody.asks.map((item) => item.id)).toContain(explicit.id);
+    expect(closedBody.asks.find((item) => item.id === explicit.id)?.projectName).toBe(
+      "Payments API",
+    );
   });
 });

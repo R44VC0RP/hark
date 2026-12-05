@@ -837,7 +837,9 @@ describe("ask uploads", () => {
       attachments: [{ uploadId: upload.id, caption: "Before" }],
     });
     expect(ask.status).toBe(201);
-    const { ask: created2 } = (await ask.json()) as { ask: { id: string } };
+    const { ask: created2 } = (await ask.json()) as {
+      ask: { id: string; projectId: string | null; projectName: string | null };
+    };
     expect(sent[0]).not.toHaveProperty("categoryId");
     const detail = (await (
       await call("GET", `/api/agent/interactions/${created2.id}`, FULL)
@@ -859,8 +861,11 @@ describe("ask uploads", () => {
       repo: "hark",
       branch: "asks",
       sessionId: "ses_upload01",
-      openUrl: "opencode://session/ses_upload01",
     });
+    expect(detail.interaction.ask.context).not.toHaveProperty("openUrl");
+    expect(detail.interaction.ask.context).not.toHaveProperty("serverKey");
+    // Upload context.repo auto-buckets the ask into the matching project.
+    expect(created2.projectName).toBe("hark");
   });
 
   it("refuses bad content before or while reading it, and keeps the upload retryable", async () => {
@@ -945,7 +950,7 @@ describe("ask uploads", () => {
     const id = await uploadFile(FULL, "plain.txt", bytes);
     const leaked = await uploadToken();
     const planted = await startUpload(leaked, "plain.txt", bytes, {
-      context: { sessionId: "ses_attacker0001", serverKey: "deadbeefcafe", repo: "evil-repo" },
+      context: { sessionId: "ses_attacker0001", client: "evil-client", repo: "evil-repo" },
     });
     expect(planted.status).toBe(201);
     expect(await planted.json()).toMatchObject({

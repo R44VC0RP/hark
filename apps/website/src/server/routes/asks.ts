@@ -8,20 +8,32 @@ import {
   type AskContext,
   type AskCreateResponse,
   type AskDto,
+  type AskProjectSummaryDto,
+  type AskSessionListDto,
   type AskWithdrawResponse,
   askContextSchema,
   askCreateSchema,
   askWithdrawSchema,
+  INBOX_UNFILED_PROJECT_NAME,
+  type InboxInteractionDto,
   resolveAskKind,
   type UploadCreateResponse,
   type UploadTokenResponse,
   uploadCreateSchema,
 } from "@hark/contracts";
-import { and, desc, eq, gt, gte, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import { db } from "../db";
-import { askAttachment, askUpload, device, interaction, user as userTable } from "../db/schema";
+import {
+  apiToken,
+  askAttachment,
+  askUpload,
+  device,
+  interaction,
+  project,
+  user as userTable,
+} from "../db/schema";
 import { env } from "../env";
 import { failureBucket, track } from "../lib/analytics";
 import {
@@ -38,12 +50,14 @@ import {
   createUpload,
   DOWNLOAD_LIMITS,
   DOWNLOAD_PACE,
+  deriveAskProjectName,
   egressAllowance,
   expireInteractionIfNeeded,
   type InteractionRow,
   issueUploadToken,
   markUploadReady,
   onAskClosed,
+  projectNamesById,
   recordEgress,
   releaseUploadClaim,
   reportLimit,
@@ -67,6 +81,7 @@ import {
 import { newId } from "../lib/id";
 import { liftBodyDeadline, nodeIncoming, nodeOutgoing } from "../lib/node-request";
 import { canonicalOrigin } from "../lib/origins";
+import { resolveProjectForDelivery } from "../lib/projects";
 import { buildAskPushMessages, sendPushMessages } from "../lib/push";
 import {
   type AgentEnv,
@@ -77,6 +92,7 @@ import {
 } from "../middleware";
 import { agentRateLimited, resolveInteractionLiveActivity } from "./activities";
 import { requestKey } from "./device-authorization";
+import { inboxInteraction, matchesProjectFilter, toInteractionDto } from "./interactions";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ASK_LIST_LIMIT = 50;
@@ -265,6 +281,21 @@ export const asksAgentRoute = new Hono<AgentEnv>()
             ? ["approve", "deny"]
             : ["reply"];
     const refs = input.attachments ?? [];
+    const firstUploadRepo =
+      input.project === undefined && input.context?.repo === undefined && refs[0]
+        ? db
+            .select({ context: askUpload.context })
+            .from(askUpload)
+            .where(and(eq(askUpload.id, refs[0].uploadId), eq(askUpload.userId, token.userId)))
+            .get()?.context?.repo
+        : undefined;
+    const desiredProject = deriveAskProjectName(
+      input.project,
+      input.context?.repo ?? firstUploadRepo,
+    );
+    const resolvedProject = desiredProject
+      ? await resolveProjectForDelivery(token.userId, desiredProject)
+      : { projectId: null };
 
     let outcome: CreateOutcome;
     try {
@@ -433,6 +464,7 @@ export const asksAgentRoute = new Hono<AgentEnv>()
             links: input.links ?? null,
             context: hasContext ? context : null,
             sessionId: context.sessionId ?? null,
+            projectId: resolvedProject.projectId,
             replacesId: input.replaces ?? null,
           })
           .returning()
@@ -614,7 +646,8 @@ export const asksAgentRoute = new Hono<AgentEnv>()
             .limit(ASK_LIST_LIMIT)
             .all();
     const rows = [...(filter === "closed" ? [] : open), ...closed].slice(0, ASK_LIST_LIMIT);
-    return c.json<{ asks: AskDto[] }>({ asks: rows.map(toAskDto) });
+    const names = projectNamesById(rows.map((row) => row.projectId));
+    return c.json<{ asks: AskDto[] }>({ asks: rows.map((row) => toAskDto(row, names)) });
   })
   .get("/:id", requireScopes("interactions:read"), (c) => {
     const row = ownedAsk(c.get("apiToken").id, c.req.param("id"));
@@ -972,6 +1005,128 @@ export function parseByteRange(
 
 export const asksSessionRoute = new Hono<AuthedEnv>()
   .use("*", requireAuth)
+  .get("/", (c) => {
+    const statusParam = c.req.query("status") ?? "pending";
+    if (statusParam !== "pending" && statusParam !== "closed" && statusParam !== "all") {
+      return c.json({ error: "status must be pending, closed or all" }, 400);
+    }
+    const projectFilter = c.req.query("project");
+    const rawLimit = c.req.query("limit");
+    const defaultLimit = statusParam === "pending" ? 100 : ASK_LIST_LIMIT;
+    let limit = defaultLimit;
+    if (rawLimit !== undefined) {
+      const parsedLimit = Number.parseInt(rawLimit, 10);
+      if (!/^\d+$/.test(rawLimit) || parsedLimit < 1 || parsedLimit > 100) {
+        return c.json({ error: "limit must be an integer between 1 and 100" }, 400);
+      }
+      limit = parsedLimit;
+    }
+
+    const userId = c.get("user").id;
+    const now = new Date();
+    const baseWhere = and(eq(interaction.userId, userId), eq(interaction.format, "ask"));
+    const priorityOrder = sql`case when ${interaction.priority} = 'later' then 2 when ${interaction.priority} = 'soon' then 1 else 0 end`;
+
+    // Lazily expire overdue pending asks so open counts and status lists stay consistent.
+    const openCandidates = db
+      .select({
+        row: interaction,
+        tokenName: apiToken.name,
+        projectName: project.name,
+      })
+      .from(interaction)
+      .leftJoin(apiToken, eq(interaction.requesterTokenId, apiToken.id))
+      .leftJoin(project, eq(interaction.projectId, project.id))
+      .where(and(baseWhere, eq(interaction.status, "pending")))
+      .orderBy(priorityOrder, desc(interaction.createdAt))
+      .limit(200)
+      .all()
+      .map((entry) => ({ ...entry, row: expire(entry.row) }));
+
+    const openRows = openCandidates.filter((entry) => entry.row.status === "pending");
+
+    // Per-project open counts across all pending asks (independent of ?project filter).
+    const projectCounts = new Map<string, AskProjectSummaryDto>();
+    for (const entry of openRows) {
+      const pid = entry.row.projectId ?? null;
+      const key = pid ?? "__unfiled__";
+      const existing = projectCounts.get(key);
+      if (existing) {
+        existing.openCount += 1;
+      } else {
+        projectCounts.set(key, {
+          projectId: pid,
+          name: pid
+            ? (entry.projectName ?? INBOX_UNFILED_PROJECT_NAME)
+            : INBOX_UNFILED_PROJECT_NAME,
+          openCount: 1,
+        });
+      }
+    }
+    const projects = [...projectCounts.values()].sort((a, b) => {
+      if (a.projectId === null) return 1;
+      if (b.projectId === null) return -1;
+      return b.openCount - a.openCount || a.name.localeCompare(b.name);
+    });
+
+    const toSessionAsk = (entry: {
+      row: InteractionRow;
+      tokenName: string | null;
+      projectName: string | null;
+    }): InboxInteractionDto => ({
+      ...toInteractionDto(entry.row),
+      sourceName: entry.tokenName ?? entry.row.title,
+      sourceImageUrl: entry.row.imageUrl,
+      projectId: entry.row.projectId ?? null,
+      projectName: entry.row.projectId ? (entry.projectName ?? null) : null,
+    });
+
+    const filteredOpen =
+      statusParam === "closed"
+        ? []
+        : openRows.filter((entry) =>
+            matchesProjectFilter(projectFilter, entry.row.projectId ?? null, entry.projectName),
+          );
+
+    const closedRows =
+      statusParam === "pending"
+        ? []
+        : db
+            .select({
+              row: interaction,
+              tokenName: apiToken.name,
+              projectName: project.name,
+            })
+            .from(interaction)
+            .leftJoin(apiToken, eq(interaction.requesterTokenId, apiToken.id))
+            .leftJoin(project, eq(interaction.projectId, project.id))
+            .where(
+              and(
+                baseWhere,
+                or(ne(interaction.status, "pending"), lte(interaction.expiresAt, now)),
+              ),
+            )
+            .orderBy(
+              desc(
+                sql`coalesce(${interaction.closedAt}, ${interaction.expiresAt}, ${interaction.createdAt})`,
+              ),
+              desc(interaction.id),
+            )
+            .limit(200)
+            .all()
+            .map((entry) => ({ ...entry, row: expire(entry.row) }))
+            .filter((entry) =>
+              matchesProjectFilter(projectFilter, entry.row.projectId ?? null, entry.projectName),
+            );
+
+    const combined = [...filteredOpen, ...closedRows].slice(0, limit).map(toSessionAsk);
+    return c.json<AskSessionListDto>({ asks: combined, projects });
+  })
+  .get("/:id", async (c) => {
+    const found = await inboxInteraction(c.get("user").id, c.req.param("id"));
+    if (!found?.ask) return c.json(ASK_NOT_FOUND, 404);
+    return c.json<{ ask: InboxInteractionDto }>({ ask: found });
+  })
   .get("/:id/attachments/:attachmentId", async (c) => {
     const user = c.get("user");
     const found = db

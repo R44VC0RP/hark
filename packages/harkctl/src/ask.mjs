@@ -10,7 +10,7 @@ import { readFile, stat } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { homedir, hostname } from "node:os";
-import { basename, extname, join, resolve as resolvePath } from "node:path";
+import { basename, extname, resolve as resolvePath } from "node:path";
 import {
   assertApiUrl,
   DEFAULT_API_URL,
@@ -26,7 +26,6 @@ import {
 /** Server limit per file (50 MiB). */
 export const MAX_FILE_BYTES = 52_428_800;
 const UPLOAD_TOKEN_PREFIX = "hark_upl_";
-const SESSION_ID_PATTERN = /^ses_[A-Za-z0-9]{6,64}$/;
 const CONTEXT_TIMEOUT_MS = 1500;
 const UPLOAD_RETRIES = 3;
 const ASK_KINDS = ["choice", "yes_no", "approval", "reply"];
@@ -180,104 +179,23 @@ export function repoNameFromRemote(remote) {
   return segment ? segment.replace(/\.git$/i, "") : "";
 }
 
-function withTimeout(promise, milliseconds) {
-  let timer;
-  return Promise.race([
-    promise,
-    new Promise((resolve) => {
-      timer = setTimeout(() => resolve(undefined), milliseconds);
-      timer.unref?.();
-    }),
-  ]).finally(() => clearTimeout(timer));
-}
-
-const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
-
 /**
- * The local OpenCode service. The bundled client's discovery probes a health
- * route that current OpenCode builds no longer answer (404 on dev-1323 and
- * dev-1324, seen in the end-to-end test), so when it finds nothing, read the
- * service's own registration (what the client reads too) and talk to its
- * loopback URL directly.
- */
-async function discoverOpenCode(env) {
-  try {
-    const { Service } = await import("@opencode-ai/client/service");
-    const endpoint = await Service.discover();
-    if (endpoint) return { url: endpoint.url, headers: Service.headers(endpoint) ?? {} };
-  } catch {
-    // Fall through to the registration file.
-  }
-  const stateHome = env.XDG_STATE_HOME || join(homedir(), ".local", "state");
-  let info;
-  try {
-    info = JSON.parse(await readFile(join(stateHome, "opencode", "service.json"), "utf8"));
-  } catch {
-    return undefined;
-  }
-  let url;
-  try {
-    url = new URL(String(info?.url));
-  } catch {
-    return undefined;
-  }
-  if (url.protocol !== "http:" || !LOOPBACK.has(url.hostname)) return undefined;
-  const headers =
-    typeof info.password === "string"
-      ? { authorization: `Basic ${Buffer.from(`opencode:${info.password}`).toString("base64")}` }
-      : {};
-  return { url: url.origin, headers };
-}
-
-/** Title and model of an OpenCode session, from the local OpenCode service; best effort. */
-async function openCodeSession(sessionId, env, runtime) {
-  const endpoint = await (runtime.discoverOpenCode ?? discoverOpenCode)(env);
-  if (!endpoint) return {};
-  const response = await fetch(
-    new URL(`/api/session/${encodeURIComponent(sessionId)}`, endpoint.url),
-    { headers: endpoint.headers ?? {}, signal: AbortSignal.timeout(CONTEXT_TIMEOUT_MS) },
-  );
-  if (!response.ok) return {};
-  const body = await response.json();
-  // The service wraps the session in { data }; accept a bare session too.
-  const session = body?.data && typeof body.data === "object" ? body.data : body;
-  if (session?.id !== undefined && session.id !== sessionId) return {};
-  const model =
-    typeof session?.model?.providerID === "string" && typeof session.model.id === "string"
-      ? `${session.model.providerID}/${session.model.id}`
-      : undefined;
-  return {
-    ...(typeof session?.title === "string" ? { sessionTitle: session.title } : {}),
-    ...(model ? { model } : {}),
-  };
-}
-
-/**
- * Session context for an upload or an ask: the OpenCode session, repo, branch,
- * machine and directory. Every source is best effort (1.5 s) and left out on
- * failure. Returns {} when turned off (--no-context or HARK_ASK_CONTEXT=0).
+ * Context for an upload or an ask: git repo, branch, machine and directory.
+ * Every source is best effort (1.5 s) and left out on failure. Returns {} when
+ * turned off (--no-context or HARK_ASK_CONTEXT=0).
  */
 export async function collectAskContext(env = process.env, runtime = {}, options = {}) {
   if (options["no-context"] || env.HARK_ASK_CONTEXT === "0") return {};
   const cwd = runtime.cwd?.() ?? process.cwd();
   const home = runtime.homedir?.() ?? homedir();
-  const sessionId = SESSION_ID_PATTERN.test(env.OPENCODE_SESSION_ID ?? "")
-    ? env.OPENCODE_SESSION_ID
-    : undefined;
   // git never needs Hark's credentials.
   const gitEnv = { ...env, GIT_TERMINAL_PROMPT: "0" };
   delete gitEnv.HARK_TOKEN;
   delete gitEnv.HARK_UPLOAD_TOKEN;
-  const [remote, topLevel, branch, session] = await Promise.all([
+  const [remote, topLevel, branch] = await Promise.all([
     runGit(["remote", "get-url", "origin"], { cwd, env: gitEnv }),
     runGit(["rev-parse", "--show-toplevel"], { cwd, env: gitEnv }),
     runGit(["branch", "--show-current"], { cwd, env: gitEnv }),
-    sessionId
-      ? withTimeout(
-          openCodeSession(sessionId, env, runtime).catch(() => ({})),
-          CONTEXT_TIMEOUT_MS,
-        ).then((value) => value ?? {})
-      : {},
   ]);
   const repo = repoNameFromRemote(remote) || (topLevel ? basename(topLevel) : "");
   const machine = String(runtime.hostname?.() ?? hostname()).split(".")[0];
@@ -286,11 +204,8 @@ export async function collectAskContext(env = process.env, runtime = {}, options
       ? `~${cwd.slice(home.length)}`
       : cwd;
   const raw = {
-    sessionId,
-    sessionTitle: session.sessionTitle,
     repo,
     branch,
-    model: session.model,
     machine,
     directory,
   };
@@ -665,6 +580,7 @@ async function createAsk(positionals, options, env, runtime) {
       ? { secondaryLabel: parseActionLabel(options["secondary-label"], "secondary-label") }
       : {}),
     ...(priority ? { priority } : {}),
+    ...(options.project !== undefined ? { project: options.project } : {}),
     ...(attachments ? { attachments } : {}),
     ...(links ? { links } : {}),
     ...(options.replaces ? { replaces: options.replaces } : {}),

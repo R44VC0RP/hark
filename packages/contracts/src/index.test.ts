@@ -540,11 +540,21 @@ describe("askCreateSchema", () => {
     for (const url of ["javascript:alert(1)", "https://user:pass@example.com/", "ftp://x.y/"]) {
       expect(issues({ ...base, links: [{ title: "PR", url }] }).length).toBeGreaterThan(0);
     }
-    expect(
-      issues({ ...base, context: { sessionId: "ses_abc123XYZ", serverKey: "0123456789ab" } }),
-    ).toEqual([]);
+    for (const sessionId of [
+      "ses_abc123XYZ",
+      "claude:thread-42",
+      "cursor.run_01",
+      "550e8400-e29b-41d4-a716-446655440000",
+    ]) {
+      expect(issues({ ...base, context: { sessionId, client: "claude-code" } })).toEqual([]);
+    }
+    expect(issues({ ...base, context: { sessionId: "" } }).length).toBeGreaterThan(0);
     expect(issues({ ...base, context: { sessionId: "ses_../../x" } }).length).toBeGreaterThan(0);
-    expect(issues({ ...base, context: { serverKey: "XYZ" } }).length).toBeGreaterThan(0);
+    expect(issues({ ...base, context: { sessionId: "has space" } }).length).toBeGreaterThan(0);
+    expect(issues({ ...base, context: { sessionId: "a".repeat(129) } }).length).toBeGreaterThan(0);
+    expect(issues({ ...base, context: { client: "a".repeat(61) } }).length).toBeGreaterThan(0);
+    expect(issues({ ...base, project: "acme/api" })).toEqual([]);
+    expect(issues({ ...base, project: "line1\nline2" }).length).toBeGreaterThan(0);
     expect(issues({ ...base, replaces: "int_AAAAAAAAAAAAAAAA" })).toEqual([]);
     expect(issues({ ...base, replaces: "evt_AAAAAAAAAAAAAAAA" }).length).toBeGreaterThan(0);
     expect(issues({ ...base, expiresInSeconds: 59 }).length).toBeGreaterThan(0);

@@ -2,7 +2,6 @@ import { createHash, randomBytes } from "node:crypto";
 import { Transform, type TransformCallback } from "node:stream";
 import {
   ASK_EVENT_NAME,
-  ASK_SESSION_ID_PATTERN,
   ASK_UPLOAD_TOKEN_PREFIX,
   type AskAnswer,
   type AskAttachmentDto,
@@ -19,6 +18,9 @@ import {
   askMessage,
   type InteractionResponseInput,
   type InteractionStatus,
+  PROJECT_NAME_MAX_CHARS,
+  projectNameSchema,
+  sanitizeDisplayText,
   type UploadCreateInput,
   type UploadDto,
 } from "@hark/contracts";
@@ -31,6 +33,7 @@ import {
   askUploadGrant,
   device,
   interaction,
+  project,
 } from "../db/schema";
 import { blobStore, S3_HTTP } from "./blob-store";
 import { buildInteractionClosedPushMessages, sendPushMessages } from "./push";
@@ -65,7 +68,7 @@ export const ASK_QUOTAS = {
    * Open ask.closed event streams. Each holds a stateless MCP server and its
    * SSE response for up to an hour: about 190 KB of heap and 420 KB of RSS
    * measured per stream (code review P2-4), so 400 cost about 165 MB of RSS
-   * on the 2 GiB host. A person needs one watch per OpenCode session with
+   * on the 2 GiB host. A person needs one watch per agent session with
    * open asks (watches end 5 minutes after the session's last ask closed),
    * so 16 per account covers a busy day and 12 per grant a busy machine. 25
    * accounts are needed to fill the pool, and a full pool still admits every
@@ -213,27 +216,48 @@ export const ASK_UPLOAD_SWEEP_MS = HOUR;
 // DTOs
 // ---------------------------------------------------------------------------
 
-/** `opencode://session/<id>[?server=<key>]`, built only from validated values. */
-export function askOpenUrl(context: AskContext | null | undefined): string | null {
-  const sessionId = context?.sessionId;
-  if (!sessionId || !ASK_SESSION_ID_PATTERN.test(sessionId)) return null;
-  const serverKey = context?.serverKey;
-  const server = serverKey && /^[0-9a-f]{12}$/.test(serverKey) ? `?server=${serverKey}` : "";
-  return `opencode://session/${sessionId}${server}`;
+/**
+ * Picks the project name for an ask: explicit `project` first, else derived
+ * from `context.repo` (sanitized and clipped to PROJECT_NAME_MAX_CHARS).
+ */
+export function deriveAskProjectName(
+  explicitProject: string | undefined,
+  repo: string | undefined,
+): string | null {
+  if (explicitProject !== undefined) return explicitProject;
+  if (!repo) return null;
+  const clipped = sanitizeDisplayText(repo).slice(0, PROJECT_NAME_MAX_CHARS).trim();
+  const parsed = projectNameSchema.safeParse(clipped);
+  return parsed.success ? parsed.data : null;
+}
+
+/** Looks up display names for a set of project IDs in one query. */
+export function projectNamesById(
+  ids: ReadonlyArray<string | null | undefined>,
+): Map<string, string> {
+  const unique = [
+    ...new Set(ids.filter((id): id is string => typeof id === "string" && id.length > 0)),
+  ];
+  if (unique.length === 0) return new Map();
+  const rows = db
+    .select({ id: project.id, name: project.name })
+    .from(project)
+    .where(inArray(project.id, unique))
+    .all();
+  return new Map(rows.map((row) => [row.id, row.name]));
 }
 
 function contextDto(context: AskContext | null): AskContextDto | null {
   if (!context || Object.values(context).every((value) => value === undefined)) return null;
   return {
     sessionId: context.sessionId ?? null,
-    serverKey: context.serverKey ?? null,
     sessionTitle: context.sessionTitle ?? null,
+    client: context.client ?? null,
     repo: context.repo ?? null,
     branch: context.branch ?? null,
     model: context.model ?? null,
     machine: context.machine ?? null,
     directory: context.directory ?? null,
-    openUrl: askOpenUrl(context),
   };
 }
 
@@ -298,9 +322,15 @@ export function askDetailsOf(row: InteractionRow): AskDetailsDto {
 }
 
 /** What agents read about an ask. */
-export function toAskDto(row: InteractionRow): AskDto {
+export function toAskDto(row: InteractionRow, projectNames?: ReadonlyMap<string, string>): AskDto {
   const status = row.status as InteractionStatus;
   const expiresAt = row.expiresAt.toISOString();
+  const projectId = row.projectId ?? null;
+  const projectName = projectId
+    ? ((projectNames
+        ? projectNames.get(projectId)
+        : projectNamesById([projectId]).get(projectId)) ?? null)
+    : null;
   return {
     id: row.id,
     status,
@@ -321,6 +351,8 @@ export function toAskDto(row: InteractionRow): AskDto {
       withdrawReason: row.withdrawReason,
       replacedById: row.replacedById,
     }),
+    projectId,
+    projectName,
     replacesId: row.replacesId,
     replacedById: row.replacedById,
     accepted: row.acceptedCount,
@@ -1106,8 +1138,8 @@ export function createUpload(
       .limit(1)
       .get();
     // A reuse never changes the stored row: its context comes only from the
-    // request that created it, so a leaked upload token can't plant a session
-    // (and an Open in OpenCode target) on the agent's own upload (security review L1).
+    // request that created it, so a leaked upload token can't plant session
+    // metadata on the agent's own upload (security review L1).
     if (reusable) return { kind: "reused", upload: reusable };
 
     const stored = tx

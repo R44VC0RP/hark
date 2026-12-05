@@ -5,6 +5,7 @@ import {
   API_ERROR_CODE_NOT_FOUND,
   agentNotificationCreateSchema,
   type BillingDto,
+  INBOX_UNFILED_PROJECT_NAME,
   type InboxInteractionDto,
   type InteractionDto,
   type InteractionKind,
@@ -13,6 +14,7 @@ import {
   interactionCredentialResponseSchema,
   interactionResponseSchema,
   liveActivityInteractionResponseSchema,
+  normalizeProjectName,
 } from "@hark/contracts";
 import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
@@ -25,6 +27,7 @@ import {
   interaction,
   liveActivity,
   liveActivityDelivery,
+  project,
   service,
   user as userTable,
 } from "../db/schema";
@@ -74,7 +77,7 @@ function digest(value: unknown): string {
  * attachments, context) go only to the token that created it (spec review
  * S3-2). Session reads by the owner always include them.
  */
-function toDto(row: InteractionRow, viewerTokenId?: string): InteractionDto {
+export function toInteractionDto(row: InteractionRow, viewerTokenId?: string): InteractionDto {
   const withAsk =
     row.format === "ask" && (viewerTokenId === undefined || row.requesterTokenId === viewerTokenId);
   return {
@@ -206,9 +209,31 @@ async function insertAgentNotification(
  * The account's answerable prompts from every source: classic prompts and
  * `now` asks, then `soon` asks, then `later` asks; newest first in each.
  */
+/** Matches a `?project=<projectId|unfiled|name>` query filter against an effective project id/name. */
+export function matchesProjectFilter(
+  filter: string | undefined,
+  projectId: string | null,
+  projectName: string | null,
+): boolean {
+  if (!filter) return true;
+  const trimmed = filter.trim();
+  if (!trimmed) return true;
+  if (trimmed.toLowerCase() === "unfiled") return projectId === null;
+  if (projectId === trimmed) return true;
+  if (projectName === null) {
+    return normalizeProjectName(trimmed) === normalizeProjectName(INBOX_UNFILED_PROJECT_NAME);
+  }
+  return normalizeProjectName(projectName) === normalizeProjectName(trimmed);
+}
+
+const effectiveProjectId = sql<
+  string | null
+>`coalesce(${interaction.projectId}, ${event.projectId})`;
+
 async function listPendingInteractions(
   userId: string,
   viewerTokenId?: string,
+  projectFilter?: string,
 ): Promise<InboxInteractionDto[]> {
   const now = new Date();
   const rows = await db
@@ -217,12 +242,14 @@ async function listPendingInteractions(
       tokenName: apiToken.name,
       serviceName: service.title,
       serviceImageUrl: service.imageUrl,
-      projectId: event.projectId,
+      projectId: effectiveProjectId,
+      projectName: project.name,
     })
     .from(interaction)
     .leftJoin(apiToken, eq(interaction.requesterTokenId, apiToken.id))
     .leftJoin(service, eq(interaction.requesterServiceId, service.id))
     .leftJoin(event, eq(interaction.eventId, event.id))
+    .leftJoin(project, eq(project.id, effectiveProjectId))
     .where(
       and(
         eq(interaction.userId, userId),
@@ -235,16 +262,21 @@ async function listPendingInteractions(
       desc(interaction.createdAt),
     )
     .limit(100);
-  return rows.map(({ row, tokenName, serviceName, serviceImageUrl, projectId }) => ({
-    ...toDto(row, viewerTokenId),
-    sourceName: serviceName ?? tokenName ?? row.title,
-    sourceImageUrl: row.imageUrl ?? serviceImageUrl,
-    projectId,
-  }));
+  return rows
+    .filter(({ projectId, projectName }) =>
+      matchesProjectFilter(projectFilter, projectId, projectName),
+    )
+    .map(({ row, tokenName, serviceName, serviceImageUrl, projectId, projectName }) => ({
+      ...toInteractionDto(row, viewerTokenId),
+      sourceName: serviceName ?? tokenName ?? row.title,
+      sourceImageUrl: row.imageUrl ?? serviceImageUrl,
+      projectId,
+      projectName: projectName ?? null,
+    }));
 }
 
 /** One of the account's prompts in any status, for the ask sheet and outcome lookups. */
-async function inboxInteraction(
+export async function inboxInteraction(
   userId: string,
   id: string,
 ): Promise<InboxInteractionDto | undefined> {
@@ -254,21 +286,24 @@ async function inboxInteraction(
       tokenName: apiToken.name,
       serviceName: service.title,
       serviceImageUrl: service.imageUrl,
-      projectId: event.projectId,
+      projectId: effectiveProjectId,
+      projectName: project.name,
     })
     .from(interaction)
     .leftJoin(apiToken, eq(interaction.requesterTokenId, apiToken.id))
     .leftJoin(service, eq(interaction.requesterServiceId, service.id))
     .leftJoin(event, eq(interaction.eventId, event.id))
+    .leftJoin(project, eq(project.id, effectiveProjectId))
     .where(and(eq(interaction.id, id), eq(interaction.userId, userId)))
     .limit(1);
   if (!found) return undefined;
   const row = await expireIfNeeded(found.row);
   return {
-    ...toDto(row),
+    ...toInteractionDto(row),
     sourceName: found.serviceName ?? found.tokenName ?? row.title,
     sourceImageUrl: row.imageUrl ?? found.serviceImageUrl,
     projectId: found.projectId,
+    projectName: found.projectName ?? null,
   };
 }
 
@@ -657,7 +692,7 @@ export const agentRoute = new Hono<AgentEnv>()
         const current = await expireIfNeeded(existing);
         const liveActivityId = await linkedLiveActivityId(current.id);
         return c.json({
-          interaction: toDto(current),
+          interaction: toInteractionDto(current),
           accepted: current.acceptedCount,
           idempotent: true,
           ...(liveActivityId ? { liveActivityId } : {}),
@@ -770,7 +805,7 @@ export const agentRoute = new Hono<AgentEnv>()
         if (existing?.requestHash === requestHash) {
           const liveActivityId = await linkedLiveActivityId(existing.id);
           return c.json({
-            interaction: toDto(await expireIfNeeded(existing)),
+            interaction: toInteractionDto(await expireIfNeeded(existing)),
             accepted: existing.acceptedCount,
             idempotent: true,
             ...(liveActivityId ? { liveActivityId } : {}),
@@ -801,7 +836,7 @@ export const agentRoute = new Hono<AgentEnv>()
       });
       return c.json(
         {
-          interaction: toDto(row),
+          interaction: toInteractionDto(row),
           accepted: 0,
           message: "No active iOS devices are registered for this account.",
         },
@@ -839,7 +874,7 @@ export const agentRoute = new Hono<AgentEnv>()
       }
       return c.json(
         {
-          interaction: toDto(row),
+          interaction: toInteractionDto(row),
           accepted: liveResult.accepted,
           ...(liveResult.activityId ? { liveActivityId: liveResult.activityId } : {}),
           ...(liveResult.accepted === 0
@@ -898,7 +933,7 @@ export const agentRoute = new Hono<AgentEnv>()
     }
     return c.json(
       {
-        interaction: toDto(row),
+        interaction: toInteractionDto(row),
         accepted: result.accepted,
         // Provider errors can embed push tokens, so the reason is deliberately coarse.
         ...(result.accepted === 0 ? { message: "No notifications were accepted by Expo." } : {}),
@@ -909,7 +944,7 @@ export const agentRoute = new Hono<AgentEnv>()
   .get("/interactions/:id", requireScopes("interactions:read"), async (c) => {
     const row = await ownedInteraction(c.get("apiToken").id, c.req.param("id"));
     if (!row) return c.json({ error: "Interaction not found" }, 404);
-    return c.json({ interaction: toDto(row) });
+    return c.json({ interaction: toInteractionDto(row) });
   })
   .get("/interactions/:id/wait", requireScopes("interactions:read"), async (c) => {
     const requested = Number.parseFloat(c.req.query("timeout") ?? "20");
@@ -930,7 +965,7 @@ export const agentRoute = new Hono<AgentEnv>()
         const row = await ownedInteraction(tokenId, c.req.param("id"));
         if (!row) return c.json({ error: "Interaction not found" }, 404);
         if (row.status !== "pending" || Date.now() >= deadline) {
-          return c.json({ interaction: toDto(row), timedOut: row.status === "pending" });
+          return c.json({ interaction: toInteractionDto(row), timedOut: row.status === "pending" });
         }
         const delay = Math.min(250, deadline - Date.now());
         await new Promise<void>((resolve) => {
@@ -974,16 +1009,27 @@ export const agentRoute = new Hono<AgentEnv>()
     if (row) {
       void resolveInteractionLiveActivity(row);
       afterInteractionClosed(row);
-      return c.json({ interaction: toDto(row) });
+      return c.json({ interaction: toInteractionDto(row) });
     }
     const current = await ownedInteraction(token.id, c.req.param("id"));
     if (!current) return c.json({ error: "Interaction not found" }, 404);
-    return c.json({ error: "Interaction is already terminal", interaction: toDto(current) }, 409);
+    return c.json(
+      { error: "Interaction is already terminal", interaction: toInteractionDto(current) },
+      409,
+    );
   });
 
 export const interactionResponseRoute = new Hono<AuthedEnv>()
   .use("*", requireAuth)
-  .get("/", async (c) => c.json({ interactions: await listPendingInteractions(c.get("user").id) }))
+  .get("/", async (c) =>
+    c.json({
+      interactions: await listPendingInteractions(
+        c.get("user").id,
+        undefined,
+        c.req.query("project"),
+      ),
+    }),
+  )
   .get("/:id", async (c) => {
     const found = await inboxInteraction(c.get("user").id, c.req.param("id"));
     if (!found) {
@@ -997,18 +1043,22 @@ export const interactionResponseRoute = new Hono<AuthedEnv>()
       return c.json({ error: "Invalid interaction response", issues: parsed.error.issues }, 400);
     }
     const user = c.get("user");
-    const [registeredDevice] = await db
-      .select({ id: device.id })
-      .from(device)
-      .where(
-        and(
-          eq(device.id, parsed.data.deviceId),
-          eq(device.userId, user.id),
-          eq(device.active, true),
-        ),
-      )
-      .limit(1);
-    if (!registeredDevice) return c.json({ error: "Device not found" }, 404);
+    let respondingDeviceId: string | null = null;
+    if (parsed.data.deviceId !== undefined) {
+      const [registeredDevice] = await db
+        .select({ id: device.id })
+        .from(device)
+        .where(
+          and(
+            eq(device.id, parsed.data.deviceId),
+            eq(device.userId, user.id),
+            eq(device.active, true),
+          ),
+        )
+        .limit(1);
+      if (!registeredDevice) return c.json({ error: "Device not found" }, 404);
+      respondingDeviceId = registeredDevice.id;
+    }
 
     const [current] = await db
       .select()
@@ -1028,7 +1078,7 @@ export const interactionResponseRoute = new Hono<AuthedEnv>()
       .set({
         status: answered.status,
         response: answered.response,
-        respondingDeviceId: registeredDevice.id,
+        respondingDeviceId,
         respondedAt: now,
         closedAt: closedAtFor(current),
         ...(current.format === "ask" ? { answer: answered.answer } : {}),
@@ -1047,14 +1097,14 @@ export const interactionResponseRoute = new Hono<AuthedEnv>()
       track({
         name: "interaction_responded",
         userId: user.id,
-        deviceId: registeredDevice.id,
+        deviceId: respondingDeviceId,
         outcome: parsed.data.action,
         metadata: { kind: current.kind, ...(current.format ? { format: current.format } : {}) },
       });
       void deliverInteractionCallbacks();
       void resolveInteractionLiveActivity(row);
       afterInteractionClosed(row);
-      return c.json({ interaction: toDto(row) });
+      return c.json({ interaction: toInteractionDto(row) });
     }
 
     const terminal = await expireIfNeeded(current);
@@ -1064,7 +1114,10 @@ export const interactionResponseRoute = new Hono<AuthedEnv>()
       .where(eq(interaction.id, current.id))
       .limit(1);
     return c.json(
-      { error: "Interaction is already terminal", interaction: toDto(latest ?? terminal) },
+      {
+        error: "Interaction is already terminal",
+        interaction: toInteractionDto(latest ?? terminal),
+      },
       409,
     );
   });

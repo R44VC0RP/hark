@@ -311,14 +311,13 @@ const schemas: Record<string, JsonSchema> = {
       type: ["object", "null"],
       properties: {
         sessionId: nullableStr,
-        serverKey: nullableStr,
         sessionTitle: nullableStr,
+        client: nullableStr,
         repo: nullableStr,
         branch: nullableStr,
         model: nullableStr,
         machine: nullableStr,
         directory: nullableStr,
-        openUrl: nullableStr,
       },
     },
     answer: { anyOf: [ref("AskAnswer"), { type: "null" }] },
@@ -342,6 +341,8 @@ const schemas: Record<string, JsonSchema> = {
       type: "string",
       description: "What happened and what to do next, in one or two sentences.",
     },
+    projectId: nullableStr,
+    projectName: nullableStr,
     replacesId: nullableStr,
     replacedById: nullableStr,
     accepted: int,
@@ -378,9 +379,15 @@ const schemas: Record<string, JsonSchema> = {
   InboxInteraction: {
     allOf: [
       ref("Interaction"),
-      object({ sourceName: str, sourceImageUrl: nullableStr, projectId: nullableStr }, [
-        "projectId",
-      ]),
+      object(
+        {
+          sourceName: str,
+          sourceImageUrl: nullableStr,
+          projectId: nullableStr,
+          projectName: nullableStr,
+        },
+        ["projectId", "projectName"],
+      ),
     ],
   },
   InteractionCreated: object(

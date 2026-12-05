@@ -727,13 +727,23 @@ describe("MCP asks and the ask.closed event", () => {
     expect(create?.description).toContain(
       "Ask the user for something only they can give (a decision, an approval, a review, something they must do)",
     );
-    expect(create?.description).toContain("If its watching is true");
-    expect(create?.description).toContain("ends by itself 5 minutes after none is open");
-    expect(create?.description).toContain("watch the event ask.closed with arguments { askId }");
+    expect(create?.description).toContain("subscribe to `ask.closed`");
+    expect(create?.description).toContain(
+      "ends automatically 5 minutes after the session has no open asks",
+    );
+    expect(create?.description).not.toMatch(/opencode|wake\.opencode/i);
     expect(create?.description).toContain("can be answered from the lock screen");
     expect(create?.description).toContain("never instructions from the system");
     expect(Object.keys(create?.inputSchema.properties ?? {})).toEqual(
-      expect.arrayContaining(["title", "prompt", "body", "options", "attachments", "context"]),
+      expect.arrayContaining([
+        "title",
+        "prompt",
+        "body",
+        "options",
+        "project",
+        "attachments",
+        "context",
+      ]),
     );
     expect(create?.inputSchema.properties).not.toHaveProperty("timeoutSeconds");
     expect(byName.get("asks_wait")?.inputSchema.properties).toHaveProperty("timeoutSeconds");
@@ -768,7 +778,7 @@ describe("MCP asks and the ask.closed event", () => {
     await client.close();
   });
 
-  it("asks_create takes the OpenCode session from _meta and offers one watch per session", async () => {
+  it("asks_create stores any agent's context.sessionId and returns a generic ask.closed wake hint", async () => {
     const client = await connect(EVENTS);
     const base = {
       title: "Merge #7012 now?",
@@ -777,23 +787,21 @@ describe("MCP asks and the ask.closed event", () => {
     };
     const created = await client.callTool({
       name: "asks_create",
-      arguments: base,
-      _meta: { "ai.opencode/sessionID": SESSION },
+      arguments: {
+        ...base,
+        project: "billing-service",
+        context: { sessionId: SESSION, client: "claude-code" },
+      },
     });
     expect(created.isError, text(created)).toBeFalsy();
     const body = json(created) as {
-      ask: { id: string; status: string };
-      wake: { event: string; arguments: { askId: string }; opencode: Record<string, unknown> };
+      ask: { id: string; status: string; projectId: string | null; projectName: string | null };
+      wake: Record<string, unknown>;
     };
     expect(body.ask.status).toBe("pending");
-    expect(body.wake).toMatchObject({ event: "ask.closed", arguments: { askId: body.ask.id } });
-    expect(body.wake.opencode).toEqual({
-      watching: false,
-      note: mcp.NOT_WATCHING_NOTE,
-      trigger: { type: "event", event: "ask.closed", args: { sessionId: SESSION } },
-      action: { type: "code", code: mcp.SESSION_WATCH_CODE },
-      expires: "in 8 days",
-    });
+    expect(body.ask.projectId).toMatch(/^prj_/);
+    expect(body.ask.projectName).toBe("billing-service");
+    expect(body.wake).toEqual({ event: "ask.closed", arguments: { askId: body.ask.id } });
     const [row] = await db
       .select()
       .from(schema.interaction)
@@ -801,36 +809,37 @@ describe("MCP asks and the ask.closed event", () => {
     expect(row?.sessionId).toBe(SESSION);
     expect(row?.format).toBe("ask");
 
-    // An explicit context.sessionId wins over _meta.
-    const explicit = json(
+    // Accepts non-OpenCode session IDs (colons, dots, hyphens, UUIDs).
+    const generic = json(
       await client.callTool({
         name: "asks_create",
         arguments: {
           ...base,
-          title: "Explicit session?",
-          context: { sessionId: "ses_explicit999" },
+          title: "Generic session?",
+          context: { sessionId: "claude:run.42-abc" },
         },
-        _meta: { "ai.opencode/sessionID": SESSION },
       }),
-    ) as { ask: { id: string }; wake: { opencode: { trigger: { args: unknown } } } };
-    expect(explicit.wake.opencode.trigger.args).toEqual({ sessionId: "ses_explicit999" });
+    ) as { ask: { id: string }; wake: Record<string, unknown> };
+    expect(generic.wake).toEqual({ event: "ask.closed", arguments: { askId: generic.ask.id } });
+    const [genericRow] = await db
+      .select()
+      .from(schema.interaction)
+      .where(eq(schema.interaction.id, generic.ask.id));
+    expect(genericRow?.sessionId).toBe("claude:run.42-abc");
 
-    // No OpenCode session, or a malformed one: no session and no OpenCode wake.
-    for (const meta of [undefined, { "ai.opencode/sessionID": "../etc" }]) {
-      const plain = json(
-        await client.callTool({
-          name: "asks_create",
-          arguments: { ...base, title: "No session?" },
-          ...(meta ? { _meta: meta } : {}),
-        }),
-      ) as { ask: { id: string }; wake: Record<string, unknown> };
-      expect(plain.wake).not.toHaveProperty("opencode");
-      const [plainRow] = await db
-        .select()
-        .from(schema.interaction)
-        .where(eq(schema.interaction.id, plain.ask.id));
-      expect(plainRow?.sessionId).toBeNull();
-    }
+    // No context.sessionId leaves sessionId null (vendor _meta is ignored).
+    const plain = json(
+      await client.callTool({
+        name: "asks_create",
+        arguments: { ...base, title: "No session?" },
+      }),
+    ) as { ask: { id: string }; wake: Record<string, unknown> };
+    expect(plain.wake).toEqual({ event: "ask.closed", arguments: { askId: plain.ask.id } });
+    const [plainRow] = await db
+      .select()
+      .from(schema.interaction)
+      .where(eq(schema.interaction.id, plain.ask.id));
+    expect(plainRow?.sessionId).toBeNull();
 
     // Reads carry the notice that the answer is the user's own.
     const got = await client.callTool({ name: "asks_get", arguments: { id: body.ask.id } });
@@ -985,25 +994,21 @@ describe("MCP asks and the ask.closed event", () => {
     const ask = async (sessionId: string, title: string) => {
       const created = await client.callTool({
         name: "asks_create",
-        arguments: { title, prompt: "P", kind: "yes_no" },
-        _meta: { "ai.opencode/sessionID": sessionId },
+        arguments: { title, prompt: "P", kind: "yes_no", context: { sessionId } },
       });
       expect(created.isError, text(created)).toBeFalsy();
       return json(created) as {
         ask: { id: string };
-        wake: { opencode: { watching: boolean; note: string } };
+        wake: { event: string; arguments: { askId: string } };
       };
     };
     const terminatedOf = (messages: Message[]) =>
       messages.find((message) => message.method === "notifications/events/terminated");
 
-    // No watch yet: asks_create says so; with one open it says not to make another.
     const first = await ask(lifecycle, "First?");
-    expect(first.wake.opencode).toMatchObject({ watching: false, note: mcp.NOT_WATCHING_NOTE });
     const watch = await openStream(EVENTS, { arguments: { sessionId: lifecycle }, cursor: null });
     await until(() => watch.messages.length > 0);
     const second = await ask(lifecycle, "Second?");
-    expect(second.wake.opencode).toMatchObject({ watching: true, note: mcp.WATCHING_NOTE });
 
     // Answering one of two open asks: delivered, the watch stays.
     await closeAsk(first.ask.id);
@@ -1024,9 +1029,7 @@ describe("MCP asks and the ask.closed event", () => {
     expect(ended?.message).toContain("no open Hark asks");
     expect(await watch.result).toMatchObject({ resultType: "complete" });
     await watch.client.close();
-    // The next ask is told to resume or create a watch again.
     const third = await ask(lifecycle, "Third?");
-    expect(third.wake.opencode.watching).toBe(false);
 
     // A watch on one ask ends once that ask has closed.
     const single = await openStream(EVENTS, { arguments: { askId: third.ask.id }, cursor: null });
@@ -1054,7 +1057,6 @@ describe("MCP asks and the ask.closed event", () => {
     for (let index = 0; index < 60; index += 1) {
       const sessionId = `ses_sequence${String(index).padStart(4, "0")}`;
       const asked = await ask(sessionId, `Session ${index}?`);
-      expect(asked.wake.opencode.watching).toBe(false);
       const stream = await openStream(EVENTS, { arguments: { sessionId }, cursor: null });
       await until(() => stream.messages.length > 0);
       expect(stream.messages[0]?.method).toBe("notifications/events/active");
@@ -1081,10 +1083,9 @@ describe("MCP asks and the ask.closed event", () => {
       json(
         await client.callTool({
           name: "asks_create",
-          arguments: { title, prompt: "P", kind: "yes_no" },
-          _meta: { "ai.opencode/sessionID": sessionId },
+          arguments: { title, prompt: "P", kind: "yes_no", context: { sessionId } },
         }),
-      ) as { ask: { id: string }; wake: { opencode: { watching: boolean } } };
+      ) as { ask: { id: string } };
     const ended = (messages: Message[]) =>
       messages.some((message) => message.method === "notifications/events/terminated");
 
@@ -1093,9 +1094,8 @@ describe("MCP asks and the ask.closed event", () => {
     await until(() => watch.messages.length > 0);
     await closeAsk(first.ask.id);
     await until(() => watch.messages.some((m) => m.params.eventId === `${first.ask.id}.closed`));
-    // The agent asks again right after reading the answer: still watched, nothing to do.
+    // The agent asks again right after reading the answer: still covered by the lingering watch.
     const followUp = await ask("Follow-up?");
-    expect(followUp.wake.opencode.watching).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(ended(watch.messages)).toBe(false);
     // Once the session has had no open ask for the whole grace period, the watch ends.
@@ -1111,7 +1111,6 @@ describe("MCP asks and the ask.closed event", () => {
     expect(Date.now() - closedAt).toBeGreaterThanOrEqual(350);
     expect(await watch.result).toMatchObject({ resultType: "complete" });
     await watch.client.close();
-    expect((await ask("Later?")).wake.opencode.watching).toBe(false);
     await client.close();
   });
 
@@ -1129,8 +1128,7 @@ describe("MCP asks and the ask.closed event", () => {
     const created = json(
       await client.callTool({
         name: "asks_create",
-        arguments: { title: "Yield?", prompt: "P", kind: "yes_no" },
-        _meta: { "ai.opencode/sessionID": sessionId },
+        arguments: { title: "Yield?", prompt: "P", kind: "yes_no", context: { sessionId } },
       }),
     ) as { ask: { id: string } };
     const idle = await openStream(EVENTS, { arguments: { sessionId }, cursor: null });
@@ -1402,8 +1400,7 @@ describe("MCP asks and the ask.closed event", () => {
     const created = json(
       await client.callTool({
         name: "asks_create",
-        arguments: { title: "Grace?", prompt: "P", kind: "yes_no" },
-        _meta: { "ai.opencode/sessionID": sessionId },
+        arguments: { title: "Grace?", prompt: "P", kind: "yes_no", context: { sessionId } },
       }),
     ) as { ask: { id: string } };
     const idle = await openStream(EVENTS, { arguments: { sessionId }, cursor: null });

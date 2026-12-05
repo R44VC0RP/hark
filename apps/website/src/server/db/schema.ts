@@ -767,6 +767,8 @@ export const interaction = sqliteTable(
     cancelReason: text("cancel_reason"),
     /** The agent's words when it withdrew the ask, one line, at most 200 characters. */
     withdrawReason: text("withdraw_reason"),
+    /** Optional project association for asks; ask survives project deletion. */
+    projectId: text("project_id").references(() => project.id, { onDelete: "set null" }),
     /** Plain ids, no foreign keys: the other ask may be gone. */
     replacesId: text("replaces_id"),
     replacedById: text("replaced_by_id"),
@@ -794,6 +796,7 @@ export const interaction = sqliteTable(
     index("interaction_status_expiry_idx").on(table.status, table.expiresAt),
     index("interaction_token_session_idx").on(table.requesterTokenId, table.sessionId),
     index("interaction_user_created_idx").on(table.userId, table.createdAt),
+    index("interaction_project_created_at_idx").on(table.projectId, table.createdAt),
   ],
 );
 

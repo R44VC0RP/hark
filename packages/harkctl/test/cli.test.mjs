@@ -2265,7 +2265,7 @@ test("ask upload retries a broken send with a new upload and never follows a red
   }
 });
 
-test("ask context reads the OpenCode session, git through PATH, the machine and the directory", async () => {
+test("ask context reads git through PATH, the machine and the directory", async () => {
   const directory = await mkdtemp(join(tmpdir(), "harkctl-context-"));
   const bin = join(directory, "bin");
   await mkdir(bin);
@@ -2286,163 +2286,44 @@ test("ask context reads the OpenCode session, git through PATH, the machine and 
       { mode: 0o755 },
     );
   await fakeGit("git@github.com:acme/widgets.git", "feature/asks", "/src/widgets-checkout");
-  const sessions = [];
   try {
-    await withHttpServer(
-      (request) => {
-        sessions.push(request.path);
-        return {
-          body: {
-            data: {
-              id: "ses_abc123XYZ",
-              title: "Fix the\nbilling migration",
-              model: { id: "opus", providerID: "claude-agent", variant: "high" },
-            },
-          },
-        };
+    const env = { PATH: `${bin}:${process.env.PATH}` };
+    const runtime = {
+      cwd: () => "/home/ana/code/widgets",
+      homedir: () => "/home/ana",
+      hostname: () => "build-box.local",
+    };
+    const result = await execute(["ask", "context"], env, runtime);
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(result.body, {
+      context: {
+        repo: "widgets",
+        branch: "feature/asks",
+        machine: "build-box",
+        directory: "~/code/widgets",
       },
-      async (openCodeUrl) => {
-        const env = { PATH: `${bin}:${process.env.PATH}`, OPENCODE_SESSION_ID: "ses_abc123XYZ" };
-        const runtime = {
-          cwd: () => "/home/ana/code/widgets",
-          homedir: () => "/home/ana",
-          hostname: () => "build-box.local",
-          discoverOpenCode: async () => ({ url: openCodeUrl, headers: {} }),
-        };
-        const result = await execute(["ask", "context"], env, runtime);
-        assert.equal(result.exitCode, 0);
-        assert.deepEqual(result.body, {
-          context: {
-            sessionId: "ses_abc123XYZ",
-            sessionTitle: "Fix the billing migration",
-            repo: "widgets",
-            branch: "feature/asks",
-            model: "claude-agent/opus",
-            machine: "build-box",
-            directory: "~/code/widgets",
-          },
-        });
-        assert.deepEqual(sessions, ["/api/session/ses_abc123XYZ"]);
-        // git starts in the home directory (with -C the checkout), never inside
-        // the repository, where Windows would find a planted git.exe first.
-        assert.equal(
-          await realpath((await readFile(join(directory, "git-cwd"), "utf8")).trim()),
-          await realpath(homedir()),
-        );
-
-        // No origin and a detached HEAD: the repo is the checkout's folder, no branch.
-        // A malformed session id is ignored and OpenCode is not asked.
-        await fakeGit("", "", "/src/widgets-checkout");
-        const detached = await execute(
-          ["ask", "context"],
-          { ...env, OPENCODE_SESSION_ID: "ses_../../x" },
-          runtime,
-        );
-        assert.deepEqual(detached.body.context, {
-          repo: "widgets-checkout",
-          machine: "build-box",
-          directory: "~/code/widgets",
-        });
-        assert.equal(sessions.length, 1);
-
-        // Turned off by flag or environment.
-        const off = await execute(["ask", "context", "--no-context"], env, runtime);
-        assert.deepEqual(off.body, { context: {} });
-        const offByEnv = await execute(
-          ["ask", "context"],
-          { ...env, HARK_ASK_CONTEXT: "0" },
-          runtime,
-        );
-        assert.deepEqual(offByEnv.body, { context: {} });
-      },
+    });
+    // git starts in the home directory (with -C the checkout), never inside
+    // the repository, where Windows would find a planted git.exe first.
+    assert.equal(
+      await realpath((await readFile(join(directory, "git-cwd"), "utf8")).trim()),
+      await realpath(homedir()),
     );
 
-    // Current OpenCode builds answer 404 on the health route the bundled client's discovery
-    // probes, so harkctl reads the service's own registration and asks its loopback URL directly.
-    const state = join(directory, "state");
-    await mkdir(join(state, "opencode"), { recursive: true });
-    const seen = [];
-    await withHttpServer(
-      (request) => {
-        seen.push(`${request.path} ${request.headers.authorization ?? "-"}`);
-        if (request.path !== "/api/session/ses_abc123XYZ") return { status: 404, body: {} };
-        if (
-          request.headers.authorization !==
-          `Basic ${Buffer.from("opencode:pw-1").toString("base64")}`
-        ) {
-          return { status: 401, body: {} };
-        }
-        return {
-          body: {
-            data: {
-              id: "ses_abc123XYZ",
-              title: "Ship the onboarding",
-              model: { id: "big-pickle", providerID: "opencode" },
-            },
-          },
-        };
-      },
-      async (openCodeUrl) => {
-        await writeFile(
-          join(state, "opencode", "service.json"),
-          JSON.stringify({
-            id: "x",
-            version: "0.0.0-dev-1324",
-            url: openCodeUrl,
-            pid: 1,
-            password: "pw-1",
-          }),
-        );
-        const previous = process.env.XDG_STATE_HOME;
-        process.env.XDG_STATE_HOME = state; // the bundled client reads process.env
-        try {
-          const result = await execute(
-            ["ask", "context"],
-            {
-              PATH: `${bin}:${process.env.PATH}`,
-              OPENCODE_SESSION_ID: "ses_abc123XYZ",
-              XDG_STATE_HOME: state,
-            },
-            {
-              cwd: () => "/home/ana/code/widgets",
-              homedir: () => "/home/ana",
-              hostname: () => "box",
-            },
-          );
-          assert.equal(result.body.context.sessionTitle, "Ship the onboarding");
-          assert.equal(result.body.context.model, "opencode/big-pickle");
-        } finally {
-          if (previous === undefined) delete process.env.XDG_STATE_HOME;
-          else process.env.XDG_STATE_HOME = previous;
-        }
-        assert.ok(seen.some((line) => line.startsWith("/api/session/ses_abc123XYZ Basic ")));
-        // A registration pointing anywhere but loopback is ignored.
-        await writeFile(
-          join(state, "opencode", "service.json"),
-          JSON.stringify({ url: "http://example.com:4196", password: "pw-1" }),
-        );
-        process.env.XDG_STATE_HOME = state;
-        try {
-          const remote = await execute(
-            ["ask", "context"],
-            {
-              PATH: `${bin}:${process.env.PATH}`,
-              OPENCODE_SESSION_ID: "ses_abc123XYZ",
-              XDG_STATE_HOME: state,
-            },
-            {
-              cwd: () => "/home/ana/code/widgets",
-              homedir: () => "/home/ana",
-              hostname: () => "box",
-            },
-          );
-          assert.equal(remote.body.context.sessionTitle, undefined);
-        } finally {
-          if (previous === undefined) delete process.env.XDG_STATE_HOME;
-          else process.env.XDG_STATE_HOME = previous;
-        }
-      },
-    );
+    // No origin and a detached HEAD: the repo is the checkout's folder, no branch.
+    await fakeGit("", "", "/src/widgets-checkout");
+    const detached = await execute(["ask", "context"], env, runtime);
+    assert.deepEqual(detached.body.context, {
+      repo: "widgets-checkout",
+      machine: "build-box",
+      directory: "~/code/widgets",
+    });
+
+    // Turned off by flag or environment.
+    const off = await execute(["ask", "context", "--no-context"], env, runtime);
+    assert.deepEqual(off.body, { context: {} });
+    const offByEnv = await execute(["ask", "context"], { ...env, HARK_ASK_CONTEXT: "0" }, runtime);
+    assert.deepEqual(offByEnv.body, { context: {} });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -2492,6 +2373,8 @@ test("ask create sends options, links, a body file and priority; ask-only flags 
             "Wait for the migration",
             "--priority",
             "now",
+            "--project",
+            "Billing",
             "--link",
             "PR #7012=https://github.com/acme/app/pull/7012?tab=files",
             "--expires-in",
@@ -2517,6 +2400,7 @@ test("ask create sends options, links, a body file and priority; ask-only flags 
                 { label: "Wait for the migration", recommended: true },
               ],
               priority: "now",
+              project: "Billing",
               links: [
                 { title: "PR #7012", url: "https://github.com/acme/app/pull/7012?tab=files" },
               ],

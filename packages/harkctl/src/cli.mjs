@@ -626,6 +626,7 @@ const STDIN_KEYS = {
     "primaryLabel",
     "secondaryLabel",
     "priority",
+    "project",
     "attachments",
     "links",
     "context",
@@ -721,7 +722,8 @@ function help() {
                      [--kind <choice|yes_no|approval|reply>] [--option <label>]...
                      [--recommend <label>]... [--multiple]
                      [--primary-label <label>] [--secondary-label <label>]
-                     [--priority <now|soon|later>] [--attach <path> [--caption <text>]]...
+                     [--priority <now|soon|later>] [--project <name>]
+                     [--attach <path> [--caption <text>]]...
                      [--link <title>=<url>]... [--replaces <ask_id>] [--expires-in <duration>]
                      [--idempotency-key <key>] [--stdin] [--no-context]
                      [--wait [--timeout <duration>]]
@@ -838,9 +840,9 @@ links, context); flags win.
 ask upload streams local files (50 MB each) for an ask and prints their upload IDs, which
 go in an ask's attachments. It uses HARK_UPLOAD_TOKEN when set (from the MCP tool
 asks_upload_token; the config file is not read), else your login; ask create --attach
-uploads with your login. Uploads and asks carry session context (OpenCode session, repo,
-branch, machine, directory): ask context prints it; --no-context or HARK_ASK_CONTEXT=0
-leaves it out.
+uploads with your login. Uploads and asks carry workspace context (repo, branch,
+machine, directory): ask context prints it; --no-context or HARK_ASK_CONTEXT=0
+leaves it out. --project files the ask under a named project (defaults to context.repo).
 
 Exit codes: 0 success, 1 error, 2 usage, 3 auth, 4 expired (classic prompts: also
 canceled or timed out), 5 no or denied, 6 network, 7 no phone accepted the push. For an

@@ -292,14 +292,6 @@ export function closedReason(
 
 // --- The session that asked ------------------------------------------------
 
-const OPEN_URL = /^opencode:\/\/session\/ses_[A-Za-z0-9]{6,64}(\?server=[0-9a-f]{12})?$/;
-
-/** Only the one link the server builds (SPEC 7): `opencode://session/<id>[?server=<key>]`. */
-export function openCodeUrl(context: AskContextDto | null): string | null {
-  const url = context?.openUrl;
-  return url && OPEN_URL.test(url) ? url : null;
-}
-
 /** "repo · branch · model · machine", the parts that are known. */
 export function sessionDetails(context: AskContextDto | null): string[] {
   if (!context) return [];
@@ -497,15 +489,14 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
 const PREVIEW_CONTEXT: AskContextDto = {
-  sessionId: "ses_preview7012merge",
-  serverKey: null,
+  sessionId: "run_preview7012merge",
   sessionTitle: "Meter usage from usage_events_v2",
-  repo: "opencode-console",
+  client: null,
+  repo: "acme-api",
   branch: "billing-meter-v2",
   model: "anthropic/claude-opus-5-5",
-  machine: "basebook",
-  directory: "~/dev/opencode-console",
-  openUrl: "opencode://session/ses_preview7012merge",
+  machine: "devbox",
+  directory: "~/dev/acme-api",
 };
 
 const PREVIEW_BODY = `The meter rewrite in **#7012** is green and reviewed. It reads from \`usage_events_v2\`, which the billing migration creates.
@@ -524,7 +515,7 @@ const events = await db.query("usage_events_v2").catch(() => db.query("usage_eve
 
 > If I don't hear back I'll keep the branch rebased and check again in an hour.
 
-See the [pull request](https://github.com/anomalyco/opencode/pull/7012) and https://example.com/deploys/482.`;
+See the [pull request](https://github.com/acme/acme-api/pull/7012) and https://example.com/deploys/482.`;
 
 function previewDetails(details: Partial<AskDetailsDto>): AskDetailsDto {
   return {
@@ -553,7 +544,7 @@ function previewAsk(
 ): AskInteraction {
   const kind = fields.kind ?? "choice";
   return {
-    sourceName: "OpenCode",
+    sourceName: "Agent",
     sourceImageUrl: null,
     projectId: null,
     kind,
@@ -658,7 +649,7 @@ export const previewAsks: AskInteraction[] = [
       links: [
         {
           title: "#7012 Meter usage from usage_events_v2",
-          url: "https://github.com/anomalyco/opencode/pull/7012",
+          url: "https://github.com/acme/acme-api/pull/7012",
         },
       ],
       context: PREVIEW_CONTEXT,
@@ -680,8 +671,7 @@ export const previewAsks: AskInteraction[] = [
       context: {
         ...PREVIEW_CONTEXT,
         sessionId: null,
-        openUrl: null,
-        repo: "hail",
+        repo: "acme-auth",
         branch: "key-rotation",
       },
     },
@@ -704,7 +694,7 @@ export const previewAsks: AskInteraction[] = [
         { label: "iPad", detail: "96 waiting", recommended: false },
         { label: "Android", detail: "350 waiting, new crash reporter", recommended: false },
       ],
-      context: { ...PREVIEW_CONTEXT, repo: "opencode-ios", branch: "beta-rollout" },
+      context: { ...PREVIEW_CONTEXT, repo: "acme-ios", branch: "beta-rollout" },
     },
     HOUR,
   ),
@@ -810,7 +800,7 @@ export const previewAskHistory: InboxActivityDto[] = [
   {
     id: "response:int_previewansweredA",
     kind: "response",
-    sourceName: "OpenCode",
+    sourceName: "Agent",
     sourceImageUrl: null,
     title: "Squash or merge-commit the docs PR?",
     detail: "The branch has 14 commits, mostly fixups.",
@@ -822,7 +812,7 @@ export const previewAskHistory: InboxActivityDto[] = [
   {
     id: "response:int_previewdismissed",
     kind: "response",
-    sourceName: "OpenCode",
+    sourceName: "Agent",
     sourceImageUrl: null,
     title: "Retry the flaky e2e job?",
     detail: "It failed twice on the same test.",

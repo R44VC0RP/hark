@@ -6,7 +6,6 @@ import {
   MCP_EVENTS_EXTENSION,
   MCP_EVENTS_SUBSCRIPTION_META,
   MCP_PATH,
-  OPENCODE_SESSION_META,
 } from "@hark/contracts";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
@@ -68,7 +67,7 @@ const WAIT_SLICE_SECONDS = 20;
 export const MCP_SERVER_INSTRUCTIONS = [
   "Hark puts an AI agent's messages on the user's iPhone: push notifications, questions they answer from the Lock Screen, and Live Activities that show progress. It also manages their webhook services, inbox, web apps, teams, and on-call paging.",
   "Use `notify` to tell the user something, `ask` when you need a decision (it waits for the answer from their phone), and `activities_start`/`activities_update`/`activities_end` to show a long task's progress. Give Live Activities a stable `key` and end them when the task finishes.",
-  "Use `asks_create` when you need the user's decision and shouldn't block: choices, a Markdown body, files from your machine (`asks_upload_token`, then `harkctl ask upload`), links and session context. It returns at once; get the answer from the `ask.closed` event (MCP Events; in OpenCode, an `automation_create` event trigger), or with `asks_wait` / `asks_get`. The user can also dismiss an ask or ask for more context.",
+  "Use `asks_create` when you need the user's decision and shouldn't block: choices, a Markdown body, files from your machine (`asks_upload_token`, then `harkctl ask upload`), links, optional `project` grouping (auto-derived from `context.repo` when omitted), and session context. It returns at once; get the answer from the `ask.closed` event (MCP Events), or with `asks_wait` / `asks_get`. The user can also dismiss an ask or ask for more context.",
   `Human-only boundary: these are decisions a person makes on their phone or in a signed-in session, so no tool can do them: ${HUMAN_ONLY_ACTIONS.join("; ")}. Never claim to have answered a prompt or acknowledged a page.`,
   "Hark is free: there are no plans, seat limits or monthly quotas.",
   "Each tool needs the scopes listed in its description, limited to what the user granted when connecting. An `Insufficient scope` error means the user must reconnect Hark and grant that permission.",
@@ -205,12 +204,6 @@ function timeoutOf(args: Record<string, unknown>): number {
   return Math.min(Math.max(requested ?? ASK_DEFAULT_TIMEOUT_SECONDS, 0), ASK_MAX_TIMEOUT_SECONDS);
 }
 
-/** The calling OpenCode session (`_meta["ai.opencode/sessionID"]`), when it is a valid id. */
-function openCodeSessionOf(extra: ToolExtra): string | undefined {
-  const value = extra._meta?.[OPENCODE_SESSION_META];
-  return typeof value === "string" && ASK_SESSION_ID_PATTERN.test(value) ? value : undefined;
-}
-
 async function runTool(
   dispatch: AgentDispatch,
   token: ApiTokenRow,
@@ -235,40 +228,12 @@ async function runTool(
     );
   }
 
-  // asks_create: the session OpenCode reports fills in a missing context.sessionId.
-  const session = tool.spec.custom === "askCreate" ? openCodeSessionOf(extra) : undefined;
-  if (session) {
-    const context = (args.context ?? {}) as Record<string, unknown>;
-    if (context.sessionId === undefined)
-      args = { ...args, context: { ...context, sessionId: session } };
-  }
-
   const request = buildAgentRequest(tool, tool.spec.operation, args, {
     origin: INTERNAL_ORIGIN,
     signal: extra.signal,
   });
   const created = await callAgent(dispatch, token, request);
   if (!created.ok) return errorResult(created);
-  if (tool.spec.custom === "askCreate") {
-    const data = created.data as { ask?: { id?: string }; wake?: Record<string, unknown> };
-    // The ask's session: an explicit context.sessionId, else the one OpenCode sent.
-    const askSession = (args.context as { sessionId?: unknown } | undefined)?.sessionId;
-    if (!session || typeof askSession !== "string" || !data.wake) return successResult(tool, data);
-    const watching = isSessionWatched(token.id, askSession);
-    return successResult(tool, {
-      ...data,
-      wake: {
-        ...data.wake,
-        opencode: {
-          watching,
-          note: watching ? WATCHING_NOTE : NOT_WATCHING_NOTE,
-          trigger: { type: "event", event: ASK_EVENT_NAME, args: { sessionId: askSession } },
-          action: { type: "code", code: SESSION_WATCH_CODE },
-          expires: SESSION_WATCH_EXPIRES,
-        },
-      },
-    });
-  }
   if (tool.spec.custom !== "ask") return successResult(tool, created.data);
 
   const interaction = (created.data as { interaction?: { id?: string } }).interaction;
@@ -310,8 +275,8 @@ export const EVENT_ERRORS = {
 
 /**
  * With sessionId and no cursor, a watch first delivers this session's closes
- * from this long before it started: OpenCode's automations open with no
- * cursor, and the recommended watch is created after the first asks_create.
+ * from this long before it started, so clients subscribing after asks_create
+ * without a cursor never miss a fast answer.
  */
 export const SESSION_CATCH_UP_MS = 10 * 60_000;
 
@@ -319,7 +284,7 @@ export const SESSION_CATCH_UP_MS = 10 * 60_000;
 export const ASK_CLOSED_EVENT = {
   name: ASK_EVENT_NAME,
   description:
-    "An ask you sent stopped waiting: answered, dismissed, needs more context, expired, withdrawn or replaced. The payload has only ids, the status and the kind of answer: read the ask with asks_get. Watch one ask with { askId }, or (OpenCode) every ask of a session with { sessionId }. A watch on an ask or a session ends with terminated once nothing is left to wait for.",
+    "An ask you sent stopped waiting: answered, dismissed, needs more context, expired, withdrawn or replaced. The payload has only ids, the status and the kind of answer: read the ask with asks_get. Watch one ask with { askId }, or every ask of a session with { sessionId }. A watch on an ask or a session ends with terminated once nothing is left to wait for.",
   delivery: ["push"],
   inputSchema: {
     type: "object",
@@ -332,7 +297,7 @@ export const ASK_CLOSED_EVENT = {
       sessionId: {
         type: "string",
         description:
-          "Only asks from this OpenCode session (ses_…): one watch per session. Without a cursor it also delivers this session's closes from the 10 minutes before it started; it ends once the session has no open asks.",
+          "Only asks with this context.sessionId: one watch per session. Without a cursor it also delivers this session's closes from the 10 minutes before it started; it ends once the session has no open asks.",
       },
     },
     additionalProperties: false,
@@ -353,22 +318,6 @@ export const ASK_CLOSED_EVENT = {
   },
 };
 
-/** The OpenCode automation action for a session watch: wakes the session on every close. */
-/** A backstop on the suggested watch: a day past the longest an ask can stay open. */
-export const SESSION_WATCH_EXPIRES = "in 8 days";
-export const WATCHING_NOTE =
-  "A Hark watch for this session is open: it will wake you when they answer. Don't create another.";
-export const NOT_WATCHING_NOTE =
-  "No Hark watch is open for this session. Look at automation_list: if a Hark ask.closed watch for this session is active, leave it; if it is paused, resume it with automation_resume (it replays what it missed); if there is none, create one with automation_create using trigger (add server: the name of this Hark server in your config, the prefix of this tool's name), action and expires below. A watch ends by itself 5 minutes after this session's last open ask closed. If automation_create is missing or fails (event automations off), wait with asks_wait instead.";
-
-/** Session watches streaming in this process, by grant and session (for wake.opencode.watching). */
-const sessionStreams = new Map<string, number>();
-const sessionKey = (tokenId: string, sessionId: string) => `${tokenId}\u0000${sessionId}`;
-
-export function isSessionWatched(tokenId: string, sessionId: string): boolean {
-  return (sessionStreams.get(sessionKey(tokenId, sessionId)) ?? 0) > 0;
-}
-
 /**
  * How long a session watch stays open after the session's last open ask
  * closed. An agent usually asks again right after reading an answer (a re-ask
@@ -386,7 +335,7 @@ export const SESSION_WATCH_LINGER = { ms: 5 * 60_000 };
 const lingeringWatches = new Set<{ tokenId: string; userId: string; yieldSlot: () => void }>();
 
 const SESSION_IDLE_REASON =
-  "Watch ended: this session has no open Hark asks. After your next asks_create, follow its wake.opencode (resume this watch or create one).";
+  "Watch ended: this session has no open Hark asks. Subscribe again after your next asks_create.";
 
 /** Whether the grant's session has open asks, and when its last ask closed (ms). */
 function sessionAskState(
@@ -403,9 +352,6 @@ function sessionAskState(
     .get();
   return { open: (row?.open ?? 0) > 0, lastClosedAt: row?.lastClosedAt ?? null };
 }
-
-export const SESSION_WATCH_CODE =
-  "const d = input.event.data; return { send: { prompt: 'Hark ask ' + d.askId + ' closed (' + d.status + '). Read it with asks_get.' } }";
 
 /** Stream timing: heartbeats within 15–30 s (default 30 s), a 1-hour life (access tokens live 1 h). */
 export const ASK_STREAM_TIMING = {
@@ -467,7 +413,7 @@ function parseStreamInput(params: Record<string, unknown>): StreamInput {
     filter[key] = value;
   }
   if (filter.sessionId !== undefined && !ASK_SESSION_ID_PATTERN.test(filter.sessionId)) {
-    throw invalidParams("sessionId must be an OpenCode session id (ses_…)");
+    throw invalidParams("Invalid sessionId");
   }
   const cursor = params.cursor ?? null;
   if (cursor !== null && typeof cursor !== "string") throw invalidParams("cursor must be a string");
@@ -495,8 +441,8 @@ function compareCursors(a: AskCursor, b: AskCursor): number {
  * Where a stream starts and whether events were skipped (SEP "Cursor
  * Lifecycle"). A null cursor means now, except: with askId it starts just
  * before the ask was created, and with sessionId SESSION_CATCH_UP_MS back, so
- * a close between asks_create and the watch is still delivered (OpenCode's
- * automations open with no cursor). maxAgeMs and the 30-day replay ceiling
+ * a close between asks_create and the watch is still delivered when a client
+ * subscribes without a cursor. maxAgeMs and the 30-day replay ceiling
  * move a cursor forward; `truncated` is set only when a matching close was
  * really skipped, so a quiet watch with an old cursor never reports a gap.
  */
@@ -627,22 +573,9 @@ async function streamAskEvents(
       },
     };
     // A watch on one session (not one ask) counts as that session's watch.
-    const watchedSession =
-      input.filter.sessionId && !input.filter.askId
-        ? sessionKey(token.id, input.filter.sessionId)
-        : undefined;
-    if (watchedSession) {
-      sessionStreams.set(watchedSession, (sessionStreams.get(watchedSession) ?? 0) + 1);
-    }
-
     const finish = (result?: Record<string, unknown>) => {
       if (closed) return;
       closed = true;
-      if (watchedSession) {
-        const left = (sessionStreams.get(watchedSession) ?? 1) - 1;
-        if (left > 0) sessionStreams.set(watchedSession, left);
-        else sessionStreams.delete(watchedSession);
-      }
       clearTimeout(heartbeat);
       clearTimeout(lifetime);
       clearTimeout(lingerCheck);
@@ -744,8 +677,8 @@ async function streamAskEvents(
     /**
      * A watch on one ask or one session ends once nothing is left to wait for:
      * the ask closed, or the session has no open asks, and every close was sent.
-     * `terminated` (not a plain close, which OpenCode reconnects) is what makes
-     * OpenCode stop the watch and release the stream; its message says why.
+     * `terminated` (not a plain close, which MCP Events clients reconnect) tells
+     * the client to stop watching and release the stream; its message says why.
      */
     const endIfNothingLeft = async () => {
       if (closed) return;
@@ -818,11 +751,9 @@ async function streamAskEvents(
     // (pump catches its own failures.)
     /**
      * Shutdown (every deploy): one last heartbeat, then the response ends with
-     * no result. OpenCode reopens a stream that ended with a result only 3
-     * times, 1 s apart, then pauses the watch for good, so a restart longer
-     * than ~3 s would pause every watch. A stream that ends without a result
-     * is reopened when OpenCode's 60-s idle timer (from this heartbeat) runs
-     * out, by when the next process serves it; the cursor replays the gap.
+     * no result so reconnecting MCP Events clients wait on their idle timer
+     * (after the next process is serving) instead of burning fast retry limits
+     * during a deploy restart; the cursor replays any gap.
      */
     const endForRestart = async () => {
       if (closed) return;

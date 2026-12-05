@@ -147,7 +147,7 @@ canceled, or expired, or the timeout passes (default `60s`).
 
 An ask is a richer prompt that never blocks: choices with a recommendation, yes/no or approval with
 your own button labels, or a typed reply, plus a Markdown body, files, links and where the agent is
-working (OpenCode session, repo, branch, machine). It returns at once with the ask's ID
+working (repo, branch, machine, directory, plus optional session metadata). It returns at once with the ask's ID
 (`int_…`); the answer is read later. The person can also dismiss an ask or ask for more context.
 
 ```bash
@@ -164,7 +164,7 @@ harkctl ask wait int_… --timeout 10m
   `--kind choice|yes_no|approval|reply` (default: `choice` with `--option`, else `reply`);
   repeatable `--option <label>` (2 to 8) and `--recommend <label>`; `--multiple` lets them pick
   several; `--primary-label`/`--secondary-label` rename Yes/No or Approve/Deny; `--priority now`
-  (time-sensitive alert), `soon` (default) or `later` (quiet); repeatable `--attach <path>` with
+  (time-sensitive alert), `soon` (default) or `later` (quiet); `--project <name>` (defaults to `context.repo`); repeatable `--attach <path>` with
   an optional `--caption` for the nth file; repeatable `--link <title>=<url>`;
   `--replaces <ask_id>` asks again in place of an earlier ask; `--expires-in` (default `1d`,
   at most `7d`); `--idempotency-key`. `--stdin` takes any ask field as JSON (option details,
@@ -197,11 +197,11 @@ The token is read only from the environment, never from arguments, and is never 
 appear in the command line of the shell that runs the command, which is acceptable for a
 15-minute, upload-only credential.
 
-**Context.** Uploads and asks carry the OpenCode session (`OPENCODE_SESSION_ID`, plus its title
-and model from the local OpenCode service when it answers), the git repository and branch of the
-current directory, the machine name and the directory (home written `~`). Each is best effort
-and left out when it can't be read within 1.5 seconds. The phone shows it with an Open in
-OpenCode button. `--no-context` or `HARK_ASK_CONTEXT=0` sends none.
+**Context.** Uploads and asks carry the git repository and branch of the current directory, the
+machine name and the directory (home written `~`). Any agent can pass additional fields
+(`sessionId`, `sessionTitle`, `client`, `model`) inside `context` via `--stdin`. Each auto-detected
+field is best effort and left out when it can't be read within 1.5 seconds. `--no-context` or
+`HARK_ASK_CONTEXT=0` sends none.
 
 Exit codes for asks (`ask get`, `ask wait`, `ask create --wait`): only the answer the ask asked
 for exits `0`, so `harkctl ask create … --kind approval --wait && ./deploy.sh` runs the deploy only
