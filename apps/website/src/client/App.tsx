@@ -13,6 +13,7 @@ import {
   NotificationsTab,
 } from "./pages/Dashboard";
 import { Docs } from "./pages/Docs";
+import { AsksPage } from "./pages/dashboard/Asks";
 import { DashboardHome } from "./pages/dashboard/Overview";
 import { Setup } from "./pages/dashboard/Setup";
 import { AgentRecipe } from "./pages/dashboard/setup/Agent";
@@ -48,6 +49,7 @@ export function App() {
         <Route path="/" element={<Landing />} />
         <Route path="/dashboard" element={<DashboardLayout />}>
           <Route index element={<DashboardHome />} />
+          <Route path="asks" element={<AsksPage />} />
           <Route path="notifications" element={<NotificationsTab />} />
           <Route path="agents" element={<AgentsTab />} />
           <Route path="apps" element={<AppsTab />} />

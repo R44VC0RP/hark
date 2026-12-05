@@ -142,6 +142,7 @@ export function DashboardLayout() {
   const [teamsError, setTeamsError] = useState<string | null>(null);
   const [oncall, setOncall] = useState<OncallMeResponse | null>(null);
   const [mcpClients, setMcpClients] = useState<OAuthClientGrantDto[] | null>(null);
+  const [openAskCount, setOpenAskCount] = useState<number | null>(null);
   const [teamOpenPages, setTeamOpenPages] = useState<Record<string, OpenPageCount>>({});
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<ServiceDto | null>(null);
@@ -232,6 +233,20 @@ export function DashboardLayout() {
     }
   }, [refreshOncall]);
 
+  const refreshAsks = useCallback(async () => {
+    try {
+      const response = await api.listAsks({ status: "pending", limit: 1 });
+      const total = response.projects.reduce((sum, item) => sum + item.openCount, 0);
+      setOpenAskCount((current) => (current === total ? current : total));
+    } catch {
+      // Keep the last known count; older servers may not serve /api/asks.
+    }
+  }, []);
+
+  const reportOpenAskCount = useCallback((count: number) => {
+    setOpenAskCount((current) => (current === count ? current : count));
+  }, []);
+
   const reportTeamOpenPages = useCallback((teamId: string, count: OpenPageCount) => {
     setTeamOpenPages((current) => {
       const known = current[teamId];
@@ -262,18 +277,20 @@ export function DashboardLayout() {
     if (session) {
       void refresh();
       void refreshTeams();
+      void refreshAsks();
     }
-  }, [session, isPending, navigate, refresh, refreshTeams]);
+  }, [session, isPending, navigate, refresh, refreshTeams, refreshAsks]);
 
   const inTeams = Array.isArray(teams) && teams.length > 0;
   useEffect(() => {
     if (!session) return;
     const interval = window.setInterval(() => {
       void refreshActivity();
+      if (document.visibilityState !== "hidden") void refreshAsks();
       if (inTeams) void refreshOncall();
     }, 10_000);
     return () => window.clearInterval(interval);
-  }, [session, refreshActivity, refreshOncall, inTeams]);
+  }, [session, refreshActivity, refreshAsks, refreshOncall, inTeams]);
 
   const user = session?.user;
   const context = useMemo<DashboardData | null>(
@@ -291,6 +308,8 @@ export function DashboardLayout() {
             teamsError,
             oncall,
             mcpClients,
+            openAskCount,
+            reportOpenAskCount,
             teamOpenPages,
             reportTeamOpenPages,
             refresh,
@@ -300,6 +319,7 @@ export function DashboardLayout() {
             refreshDevices,
             refreshApps,
             refreshAgents,
+            refreshAsks,
             setApps,
             setTeams,
             setApiTokens,
@@ -324,6 +344,8 @@ export function DashboardLayout() {
       teamsError,
       oncall,
       mcpClients,
+      openAskCount,
+      reportOpenAskCount,
       teamOpenPages,
       reportTeamOpenPages,
       refresh,
@@ -333,6 +355,7 @@ export function DashboardLayout() {
       refreshDevices,
       refreshApps,
       refreshAgents,
+      refreshAsks,
     ],
   );
 

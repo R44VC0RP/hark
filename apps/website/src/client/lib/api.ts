@@ -8,10 +8,14 @@ import type {
   AppPreviewDto,
   AppShareInput,
   AppSharingInput,
+  AskSessionListDto,
   DeviceAuthorizationRequestDto,
   DeviceDto,
   EventDto,
   InboxActivityPageDto,
+  InboxInteractionDto,
+  InteractionDto,
+  InteractionResponseInput,
   LiveActivityDto,
   OncallGroupCreateInput,
   OncallGroupDto,
@@ -249,4 +253,27 @@ export const api = {
   getPage: (pageId: string) => request<{ page: OncallPageDto }>(`/api/pages/${id(pageId)}`),
   updatePage: (pageId: string, action: "acknowledge" | "escalate" | "resolve") =>
     send<{ page: OncallPageDto }>(`/api/pages/${id(pageId)}/${action}`, "POST", {}),
+
+  // Asks
+  listAsks: (
+    options: { status?: "pending" | "closed" | "all"; project?: string; limit?: number } = {},
+  ) => {
+    const query = new URLSearchParams();
+    if (options.status) query.set("status", options.status);
+    if (options.project) query.set("project", options.project);
+    if (options.limit !== undefined) query.set("limit", String(options.limit));
+    const qs = query.toString();
+    return request<AskSessionListDto>(qs ? `/api/asks?${qs}` : "/api/asks");
+  },
+  getAsk: (askId: string) => request<{ ask: InboxInteractionDto }>(`/api/asks/${id(askId)}`),
+  respondToInteraction: (
+    interactionId: string,
+    input: InteractionResponseInput,
+    options?: { keepalive?: boolean },
+  ) =>
+    request<{ interaction: InteractionDto }>(`/api/interactions/${id(interactionId)}/respond`, {
+      method: "POST",
+      body: JSON.stringify(input),
+      ...(options?.keepalive ? { keepalive: true } : {}),
+    }),
 };

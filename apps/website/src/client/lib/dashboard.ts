@@ -36,6 +36,9 @@ export interface DashboardData {
   /** `null` until loaded, or when the viewer is in no team. */
   oncall: OncallMeResponse | null;
   mcpClients: OAuthClientGrantDto[] | null;
+  /** Open asks waiting across all projects (`null` until loaded or unavailable). */
+  openAskCount: number | null;
+  reportOpenAskCount: (count: number) => void;
   /**
    * Open pages per team as the team's own screens last saw them (every page,
    * not only the ones that paged the viewer). Teams that haven't been opened
@@ -52,6 +55,7 @@ export interface DashboardData {
   refreshApps: () => Promise<void>;
   /** Agent tokens and MCP clients: polled while a setup step waits for an agent to connect. */
   refreshAgents: () => Promise<void>;
+  refreshAsks: () => Promise<void>;
   setApps: React.Dispatch<React.SetStateAction<AppDto[] | null>>;
   setTeams: React.Dispatch<React.SetStateAction<TeamDto[] | "unsupported" | null>>;
   setApiTokens: React.Dispatch<React.SetStateAction<ApiTokenDto[] | null>>;

@@ -52,6 +52,26 @@ import {
   SourcesIcon,
 } from "./icons";
 
+/** Stacked review cards glyph matching the 16px sidebar icon set. */
+function AsksIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      className="hi size-4 shrink-0"
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth="1.4"
+      viewBox="0 0 16 16"
+    >
+      <path d="M4.2 2.6h7.6a1.4 1.4 0 0 1 1.4 1.4v.6H2.8V4a1.4 1.4 0 0 1 1.4-1.4Z" />
+      <rect height="8.5" rx="1.6" width="12" x="2" y="5" />
+      <path d="M5.5 9.2h5" />
+    </svg>
+  );
+}
+
 /** Every dashboard screen now renders inside Hark UI's AppFrame. */
 export function usesAppFrame(pathname: string): boolean {
   return pathname === "/dashboard" || pathname.startsWith("/dashboard/");
@@ -141,6 +161,7 @@ function personalBreadcrumbs(pathname: string): ReactNode[] {
     return [root, "Set up"];
   }
   const labels: Record<string, string> = {
+    asks: "Asks",
     notifications: "Notifications",
     agents: "Agents",
     apps: "Apps",
@@ -164,6 +185,7 @@ export function AppFrame({ data, children }: { data: DashboardData | null; child
   const teamName = teamId ? (team?.name ?? knownTeamName(teamId)) : null;
   const base = teamId ? `/dashboard/teams/${encodeURIComponent(teamId)}` : "/dashboard";
   const count = data && teamId ? teamOpenCount(data, teamId) : { open: 0, triggered: 0 };
+  const openAsks = data?.openAskCount ?? 0;
   const noPhone = data?.devices != null && !data.devices.some((device) => device.active);
   const path = pathname.replace(/\/+$/, "");
 
@@ -221,6 +243,17 @@ export function AppFrame({ data, children }: { data: DashboardData | null; child
       ) : (
         <SidebarNav label="Personal screens">
           {item("/dashboard", "Home", <HomeIcon />, undefined, true)}
+          {item(
+            "/dashboard/asks",
+            "Asks",
+            <AsksIcon />,
+            openAsks > 0 ? (
+              <span className="flex items-center gap-2">
+                <Count value={openAsks} />
+                <span className="sr-only">{`${openAsks} open`}</span>
+              </span>
+            ) : undefined,
+          )}
           {item("/dashboard/notifications", "Notifications", <NotificationsIcon />)}
           {item("/dashboard/agents", "Agents", <AgentsIcon />)}
           <SidebarDivider />
