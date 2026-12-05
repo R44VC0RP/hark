@@ -188,6 +188,15 @@ export default function RootLayout() {
         */}
         <Stack.Screen name="asks/[id]" options={{ ...sheetOptions, presentation: "pageSheet" }} />
         <Stack.Screen
+          name="asks/deck"
+          options={{
+            presentation: "fullScreenModal",
+            headerShown: false,
+            animation: "slide_from_bottom",
+            contentStyle: { backgroundColor: palette.groupedBackground },
+          }}
+        />
+        <Stack.Screen
           name="asks/viewer"
           options={{
             ...stackScreenOptions,

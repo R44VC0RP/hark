@@ -1,8 +1,17 @@
 import type { InboxNotificationSummaryDto } from "@hark/contracts";
 import * as Device from "expo-device";
-import { Redirect, Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { Redirect, Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { SymbolView } from "expo-symbols";
 import { useCallback, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, View } from "react-native";
+import {
+  ActivityIndicator,
+  FlatList,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  View,
+} from "react-native";
+import { matchesAskProject } from "../../../../src/components/asks/project-filter-bar";
 import {
   NOTIFICATION_DOT_COLUMN,
   NOTIFICATION_DOT_GAP,
@@ -10,6 +19,7 @@ import {
 } from "../../../../src/components/notification-row";
 import { api } from "../../../../src/lib/api";
 import { changeUnreadCount } from "../../../../src/lib/app-directory";
+import { previewAsks } from "../../../../src/lib/asks";
 import { useSession } from "../../../../src/lib/auth";
 import { alertFailure } from "../../../../src/lib/haptics";
 import { openTopLevelDestination } from "../../../../src/lib/inbox-body";
@@ -29,11 +39,13 @@ import {
   LoadingState,
 } from "../../../../src/ui/empty-state";
 import {
+  Chevron,
   FilterLine,
   PlainSeparator,
   useHorizontalSafeArea,
   useScreenMargin,
 } from "../../../../src/ui/list";
+import { Text } from "../../../../src/ui/text";
 import { colors, space } from "../../../../src/ui/tokens";
 
 const PAGE_SIZE = 30;
@@ -48,6 +60,7 @@ type LoadFailure = "network" | "other";
  * chips and the unlabelled icon.
  */
 export default function ProjectScreen() {
+  const router = useRouter();
   const { data: session, isPending: sessionPending } = useSession();
   const params = useLocalSearchParams<{ project: string; name?: string }>();
   const projectParam = typeof params.project === "string" ? params.project : "unfiled";
@@ -61,6 +74,7 @@ export default function ProjectScreen() {
   // Authoritative unread count from the project summary API. It also covers
   // unread rows beyond the loaded page, so mark-all stays available for them.
   const [summaryUnread, setSummaryUnread] = useState<number | null>(null);
+  const [openAskCount, setOpenAskCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -88,20 +102,36 @@ export default function ProjectScreen() {
         setReadThrough("preview");
         setNextCursor(null);
         setSummaryUnread(projectSummaryUnread(previewProjects.projects, projectParam));
+        setOpenAskCount(
+          previewAsks.filter((ask) =>
+            matchesAskProject(
+              {
+                projectId: ask.projectId ?? null,
+                name: ask.projectName ?? ask.ask.context?.repo ?? "Other",
+              },
+              projectParam,
+            ),
+          ).length,
+        );
         setLoadFailure(null);
         return;
       }
       try {
-        const [page, projects] = await Promise.all([
+        const [page, projects, asks] = await Promise.all([
           api.listInboxNotifications({ project: projectParam, unread, limit: PAGE_SIZE }),
-          // The summary is an enhancement; its failure never blocks the list.
+          // The summaries are enhancements; their failure never blocks the list.
           api.listInboxProjects().catch(() => null),
+          api.listAsks({ status: "pending", project: projectParam, limit: 1 }).catch(() => null),
         ]);
         if (token !== loadToken.current) return;
         setItems(page.items);
         setReadThrough(normalizeReadThroughToken(page.readThroughToken));
         setNextCursor(page.nextCursor);
         if (projects) setSummaryUnread(projectSummaryUnread(projects.projects, projectParam));
+        if (asks) {
+          const matched = asks.projects.find((entry) => matchesAskProject(entry, projectParam));
+          setOpenAskCount(matched ? matched.openCount : asks.asks.length);
+        }
         setLoadFailure(null);
       } catch (error) {
         if (token !== loadToken.current) return;
@@ -281,8 +311,48 @@ export default function ProjectScreen() {
       <FlatList
         ItemSeparatorComponent={Separator}
         ListHeaderComponent={
-          unreadOnly ? (
-            <FilterLine label="Unread" margin={margin} onShowAll={() => setUnreadOnly(false)} />
+          openAskCount > 0 || unreadOnly ? (
+            <View>
+              {openAskCount > 0 ? (
+                <Pressable
+                  accessibilityHint="Opens the review deck filtered to this project"
+                  accessibilityLabel={
+                    openAskCount === 1 ? "Review 1 Ask" : `Review ${openAskCount} Asks`
+                  }
+                  accessibilityRole="button"
+                  onPress={() =>
+                    router.push({ pathname: "/asks/deck", params: { project: projectParam } })
+                  }
+                  style={({ pressed }) => [
+                    styles.reviewBanner,
+                    { marginHorizontal: margin },
+                    pressed && styles.reviewBannerPressed,
+                  ]}
+                  testID="project-review-asks"
+                >
+                  <View style={styles.reviewIcon}>
+                    <SymbolView
+                      name="rectangle.stack.fill"
+                      size={18}
+                      tintColor={colors.accent}
+                      weight="semibold"
+                    />
+                  </View>
+                  <View style={styles.reviewCopy}>
+                    <Text variant="headline" weight="600">
+                      {openAskCount === 1 ? "Review 1 Ask" : `Review ${openAskCount} Asks`}
+                    </Text>
+                    <Text color="secondaryLabel" numberOfLines={1} variant="footnote">
+                      Swipe through open agent questions
+                    </Text>
+                  </View>
+                  <Chevron />
+                </Pressable>
+              ) : null}
+              {unreadOnly ? (
+                <FilterLine label="Unread" margin={margin} onShowAll={() => setUnreadOnly(false)} />
+              ) : null}
+            </View>
           ) : null
         }
         ListEmptyComponent={
@@ -339,6 +409,38 @@ const styles = StyleSheet.create({
   list: {
     flex: 1,
     backgroundColor: colors.background,
+  },
+  reviewBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.s,
+    marginTop: space.xs,
+    marginBottom: space.s,
+    paddingHorizontal: space.m,
+    paddingVertical: space.s,
+    minHeight: 58,
+    borderRadius: 16,
+    borderCurve: "continuous",
+    backgroundColor: colors.cell,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.separator,
+  },
+  reviewBannerPressed: {
+    backgroundColor: colors.fill,
+  },
+  reviewIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    borderCurve: "continuous",
+    backgroundColor: colors.accentSoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  reviewCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
   },
   footer: {
     alignItems: "center",

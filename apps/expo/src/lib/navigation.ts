@@ -82,6 +82,7 @@ export const SHEET_ROUTES: ReadonlySet<string> = new Set([
   "reply/[id]",
   "settings",
   "asks/[id]",
+  "asks/deck",
   "asks/viewer",
 ]);
 

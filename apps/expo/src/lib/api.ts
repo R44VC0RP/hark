@@ -4,6 +4,7 @@ import type {
   AppPassResponse,
   AppShareInput,
   AppSharingInput,
+  AskSessionListDto,
   DeviceAlertSettingsInput,
   DeviceDto,
   DeviceRegisterInput,
@@ -98,6 +99,18 @@ export const api = {
   listEvents: (limit = 20) => request<{ events: EventDto[] }>(`/api/events?limit=${limit}`),
   listPendingInteractions: () =>
     request<{ interactions: InboxInteractionDto[] }>("/api/interactions"),
+  listAsks: (
+    params: { status?: "pending" | "closed" | "all"; project?: string; limit?: number } = {},
+  ) => {
+    const query = new URLSearchParams();
+    if (params.status) query.set("status", params.status);
+    if (params.project) query.set("project", params.project);
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    const qs = query.toString();
+    return request<AskSessionListDto>(qs ? `/api/asks?${qs}` : "/api/asks");
+  },
+  getAsk: (id: string) =>
+    request<{ ask: InboxInteractionDto }>(`/api/asks/${encodeURIComponent(id)}`),
   /**
    * One of your requests in any status (SPEC 2.2): the ask sheet, push taps
    * and what closed a request the Inbox showed. 404 when it isn't yours or

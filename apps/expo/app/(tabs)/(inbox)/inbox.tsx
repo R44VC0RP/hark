@@ -618,6 +618,34 @@ export default function InboxScreen() {
   // `later` asks, with the same rows (SPEC 6.1). Each keeps the pinned order.
   const needsYou = requests.filter((request) => !isLater(request.item));
   const later = requests.filter((request) => isLater(request.item));
+  const { openAskCount, openAskProjectCount } = useMemo(() => {
+    const keys = new Set<string>();
+    let count = 0;
+    for (const request of requests) {
+      if (request.outcome !== null || !isAsk(request.item)) continue;
+      count += 1;
+      keys.add(request.item.projectId ?? "__unfiled__");
+    }
+    return { openAskCount: count, openAskProjectCount: keys.size };
+  }, [requests]);
+  const reviewAsksRow =
+    openAskCount > 0 ? (
+      <Row
+        accessibilityHint="Opens the card-by-card review deck for open asks"
+        chevron
+        onPress={() => router.push("/asks/deck")}
+        subtitle={
+          openAskProjectCount > 1
+            ? `Swipe through questions across ${openAskProjectCount} projects`
+            : "Swipe through open agent questions"
+        }
+        symbol="rectangle.stack.fill"
+        symbolColor="accent"
+        testID="inbox-review-asks"
+        title={openAskCount === 1 ? "Review 1 Ask" : `Review ${openAskCount} Asks`}
+        titleVariant="headline"
+      />
+    ) : null;
   const empty = requests.length === 0 && active.length === 0 && projects.length === 0;
   const row = ({ item, outcome }: RequestEntry) =>
     isAsk(item) ? (
@@ -668,11 +696,13 @@ export default function InboxScreen() {
             <NotificationsOffRow />
             {needsYou.length > 0 ? (
               <Section detail={waitingDetail(needsYou)} prominent title="Needs You">
+                {reviewAsksRow}
                 {needsYou.map(row)}
               </Section>
             ) : null}
             {later.length > 0 ? (
               <Section detail={waitingDetail(later)} prominent title="Later">
+                {needsYou.length === 0 ? reviewAsksRow : null}
                 {later.map(row)}
               </Section>
             ) : null}
