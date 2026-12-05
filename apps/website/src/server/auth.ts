@@ -181,8 +181,11 @@ export const auth = betterAuth({
   session: {
     // Stay signed in until the user explicitly signs out: 1 year (under the
     // 400-day browser cookie cap), slid forward once a day by /get-session.
+    // freshAge: 0 so account deletion (App Store 5.1.1(v)) still works on a
+    // long-lived OAuth session without failing with SESSION_EXPIRED after 24h.
     expiresIn: 60 * 60 * 24 * 365,
     updateAge: 60 * 60 * 24,
+    freshAge: 0,
   },
   account: {
     encryptOAuthTokens: true,
