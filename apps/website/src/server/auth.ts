@@ -178,6 +178,12 @@ export const auth = betterAuth({
     provider: "sqlite",
     schema,
   }),
+  session: {
+    // Stay signed in until the user explicitly signs out: 1 year (under the
+    // 400-day browser cookie cap), slid forward once a day by /get-session.
+    expiresIn: 60 * 60 * 24 * 365,
+    updateAge: 60 * 60 * 24,
+  },
   account: {
     encryptOAuthTokens: true,
   },

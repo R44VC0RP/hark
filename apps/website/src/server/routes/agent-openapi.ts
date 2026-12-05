@@ -1027,6 +1027,7 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
         { name: "status", in: "query", schema: { enum: ["open", "all"] } },
         { name: "cursor", in: "query", schema: str },
         { name: "limit", in: "query", schema: { ...int, minimum: 1, maximum: 50 } },
+        { name: "q", in: "query", schema: { ...str, maxLength: 200 } },
       ],
       response: object({ pages: arrayOf(ref("OncallPage")), nextCursor: nullableStr }),
     },
