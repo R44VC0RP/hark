@@ -1,11 +1,9 @@
 import { API_TOKEN_SCOPE_DESCRIPTIONS, type OAuthClientGrantDto } from "@hark/contracts";
 import { useCallback, useEffect, useState } from "react";
 import { oauthApi } from "../lib/oauth-api";
+import { Avatar, Button, FormError } from "../ui";
 import { useConfirm } from "./ConfirmDialog";
-import { EmptyState } from "./DashboardKit";
-import { rowDangerButton } from "./ui";
-
-const LIST_PANEL = "hark-glass divide-y divide-line rounded-3xl px-4 sm:px-5";
+import { EmptyState, LIST_PANEL, SectionTitle } from "./DashboardKit";
 
 /**
  * Dashboard section listing MCP/OAuth clients connected to the account
@@ -62,22 +60,17 @@ export function McpClientsSection({
   };
 
   return (
-    <section className="mt-10 border-t border-line pt-8" aria-labelledby="mcp-clients-heading">
-      <div className="mb-5">
-        <h2
-          id="mcp-clients-heading"
-          className="text-[22px] leading-[1.2] font-medium tracking-[-0.01em] text-white"
-        >
-          Connected MCP clients
-        </h2>
-        <p className="mt-1.5 text-ink-muted">
-          Clients you've approved through the MCP server, and what each one can do.
-        </p>
-      </div>
-      {clients === null ? <p className="py-4 text-ink-faint">Loading clients…</p> : null}
+    <section aria-labelledby="mcp-clients-heading" className="mt-9">
+      <SectionTitle
+        hint="Clients you've approved through the MCP server, and what each one can do."
+        id="mcp-clients-heading"
+        title="MCP clients"
+      />
+      {clients === null ? <p className="py-4 text-small text-fg-muted">Loading clients…</p> : null}
       {clients?.length === 0 && !error ? (
         <EmptyState title="No MCP clients connected">
-          Clients you approve show up here, with what they can do.
+          Add the MCP server URL above to your agent and approve it. It shows up here with what it
+          can do.
         </EmptyState>
       ) : null}
       {clients && clients.length > 0 ? (
@@ -87,20 +80,14 @@ export function McpClientsSection({
               className="flex flex-wrap items-center gap-x-3 gap-y-2.5 py-3.5"
               key={client.clientId}
             >
-              {client.iconUrl?.startsWith("https:") ? (
-                <img
-                  alt=""
-                  className="size-9 shrink-0 rounded-full bg-white object-cover ring-1 ring-white/15"
-                  src={client.iconUrl}
-                />
-              ) : (
-                <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-white text-sm font-medium text-green">
-                  {client.name.slice(0, 1).toUpperCase()}
-                </div>
-              )}
+              <Avatar
+                image={client.iconUrl?.startsWith("https:") ? client.iconUrl : undefined}
+                name={client.name}
+                size="md"
+              />
               <div className="min-w-0 flex-1">
-                <p className="truncate font-medium text-white">{client.name}</p>
-                <p className="truncate text-[13px] text-ink-faint">
+                <p className="truncate text-table font-medium text-fg">{client.name}</p>
+                <p className="truncate text-small text-fg-muted tabular-nums">
                   {client.lastUsedAt
                     ? `Last used ${new Date(client.lastUsedAt).toLocaleString()}`
                     : "Not used yet"}{" "}
@@ -108,7 +95,7 @@ export function McpClientsSection({
                   {client.redirectHosts.length > 0 ? ` · ${client.redirectHosts.join(", ")}` : ""}
                 </p>
                 <p
-                  className="mt-0.5 truncate text-[13px] text-ink-faint"
+                  className="mt-0.5 truncate text-small text-fg-muted"
                   title={client.scopes.join(" ")}
                 >
                   {client.scopes.length === 0
@@ -118,23 +105,20 @@ export function McpClientsSection({
                         .join(" · ")}
                 </p>
               </div>
-              <button
-                className={rowDangerButton}
-                disabled={busyId === client.clientId}
+              <Button
+                className="shrink-0"
+                loading={busyId === client.clientId}
                 onClick={() => void disconnect(client)}
-                type="button"
+                size="sm"
+                variant="danger"
               >
                 Disconnect
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
       ) : null}
-      {error ? (
-        <p className="mt-3 text-sm text-danger" role="alert">
-          {error}
-        </p>
-      ) : null}
+      <FormError className="mt-3" message={error} />
       {dialog}
     </section>
   );

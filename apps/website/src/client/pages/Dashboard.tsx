@@ -1,7 +1,6 @@
 import type {
   ApiTokenDto,
   AppDto,
-  BillingDto,
   DeviceDto,
   EventDto,
   LiveActivityDto,
@@ -10,69 +9,50 @@ import type {
   ServiceDto,
   TeamDto,
 } from "@hark/contracts";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, Outlet, useNavigate } from "react-router";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { AppsSection } from "../components/AppsSection";
 import { useConfirm } from "../components/ConfirmDialog";
-import { CopyField } from "../components/CopyField";
 import {
   Badge,
-  DashboardHeader,
   EmptyState,
   InlineCode,
   LIST_PANEL,
+  PageHeader,
   relativeTime,
-  SECTION,
-  SectionHeading,
-  TeamMark,
+  SectionTitle,
 } from "../components/DashboardKit";
-import {
-  ActivityItem,
-  CopyLine,
-  curlExample,
-  numberFormat,
-  UsageMeter,
-} from "../components/DashboardParts";
-import { DASHBOARD_COLUMN, DashboardTabs } from "../components/DashboardTabs";
+import { ActivityItem, CopyLine, curlExample, phoneSince } from "../components/DashboardParts";
+import { AppFrame } from "../components/dashboard/AppFrame";
+import { PhoneStrip } from "../components/dashboard/GetTheApp";
+import { UseAsSourceModal } from "../components/dashboard/UseAsSource";
 import { McpClientsSection } from "../components/McpClientsSection";
-import { SiteFooter } from "../components/SiteChrome";
-import { TeamsSection } from "../components/TeamsSection";
-import {
-  closeButton,
-  primaryButtonSmall,
-  rowButton,
-  rowDangerButton,
-  secondaryButton,
-} from "../components/ui";
 import { api, isMissingRoute, type OncallMeResponse } from "../lib/api";
 import { useSession } from "../lib/auth";
 import {
   DashboardContext,
   type DashboardData,
-  notificationUsage,
-  openPages,
+  type OpenPageCount,
   useDashboard,
 } from "../lib/dashboard";
 import { oauthApi } from "../lib/oauth-api";
-import { TEAM_SEAT_PRICE_MONTHLY, teamSummary } from "../lib/teams";
+import {
+  Avatar,
+  Button,
+  buttonStyles,
+  Card,
+  CardTitle,
+  CheckIcon,
+  CopyField,
+  Dialog,
+  DialogFooter,
+  Field,
+  FormError,
+  Input,
+} from "../ui";
+import { TeamPagesPlaceholder } from "./dashboard/TeamPages";
 
-/**
- * Tab bodies drop the top rule of their first section and set its heading at
- * page-title size; each tab also carries a visually hidden h1.
- */
-const TAB_BODY =
-  "[&>section:first-of-type]:mt-0 [&>section:first-of-type]:border-t-0 [&>section:first-of-type]:pt-0 [&>section:first-of-type_h2:first-of-type]:text-[28px] [&>section:first-of-type_h2:first-of-type]:leading-[1.15] [&>section:first-of-type_h2:first-of-type]:tracking-[-0.015em]";
-
-export function TabPage({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className={TAB_BODY}>
-      <h1 className="sr-only">{title}</h1>
-      {children}
-    </div>
-  );
-}
-
-function agentPrompt(webhookUrl: string, devices: DeviceDto[], deviceRouting: boolean): string {
+function agentPrompt(webhookUrl: string, devices: DeviceDto[]): string {
   const schema = {
     $schema: "https://json-schema.org/draft/2020-12/schema",
     type: "object",
@@ -104,24 +84,17 @@ function agentPrompt(webhookUrl: string, devices: DeviceDto[], deviceRouting: bo
         maxLength: 2048,
         description: "Optional destination opened when the notification is tapped.",
       },
-      // Only accounts with device routing (legacy Hark Pro) may send deviceIds;
-      // everyone else gets a 402, so the schema leaves it out for them.
-      ...(deviceRouting
-        ? {
-            deviceIds: {
-              type: "array",
-              minItems: 1,
-              maxItems: 50,
-              uniqueItems: true,
-              items: {
-                type: "string",
-                ...(devices.length > 0 ? { enum: devices.map((device) => device.id) } : {}),
-              },
-              description:
-                "Optional routing targets. Omit to notify every active registered device.",
-            },
-          }
-        : {}),
+      deviceIds: {
+        type: "array",
+        minItems: 1,
+        maxItems: 50,
+        uniqueItems: true,
+        items: {
+          type: "string",
+          ...(devices.length > 0 ? { enum: devices.map((device) => device.id) } : {}),
+        },
+        description: "Optional routing targets. Omit to notify every active registered device.",
+      },
     },
   };
 
@@ -139,12 +112,8 @@ function agentPrompt(webhookUrl: string, devices: DeviceDto[], deviceRouting: bo
     curlExample(webhookUrl),
     "",
     "Use body for the notification message. title, imageUrl, and url are optional per-request overrides of the service defaults.",
-    ...(deviceRouting
-      ? [
-          "Omit deviceIds to deliver to all devices. Include one or more IDs to route only to those devices.",
-        ]
-      : ["Every request is delivered to the account's active iPhone."]),
-    ...(deviceRouting && devices.length > 0
+    "Omit deviceIds to deliver to every active device. Include one or more IDs to reach only those devices.",
+    ...(devices.length > 0
       ? [
           "",
           "Registered devices:",
@@ -155,12 +124,13 @@ function agentPrompt(webhookUrl: string, devices: DeviceDto[], deviceRouting: bo
 }
 
 /**
- * `/dashboard/*`: the site header, a sticky tab bar and the current tab. Loads
- * the account's data once and shares it with every tab through context.
+ * `/dashboard/*`: the app shell and the current screen. Loads the account's
+ * data once and shares it with every screen through context.
  */
 export function DashboardLayout() {
   const { data: session, isPending } = useSession();
   const navigate = useNavigate();
+  const isPagesRoute = /^\/dashboard\/teams\/[^/]+\/pages\/?$/.test(useLocation().pathname);
 
   const [services, setServices] = useState<ServiceDto[] | null>(null);
   const [events, setEvents] = useState<EventDto[] | null>(null);
@@ -170,35 +140,39 @@ export function DashboardLayout() {
   const [apps, setApps] = useState<AppDto[] | null>(null);
   const [teams, setTeams] = useState<TeamDto[] | "unsupported" | null>(null);
   const [teamsError, setTeamsError] = useState<string | null>(null);
-  const [billing, setBilling] = useState<BillingDto | null>(null);
   const [oncall, setOncall] = useState<OncallMeResponse | null>(null);
   const [mcpClients, setMcpClients] = useState<OAuthClientGrantDto[] | null>(null);
+  const [teamOpenPages, setTeamOpenPages] = useState<Record<string, OpenPageCount>>({});
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<ServiceDto | null>(null);
+  /** A personal webhook being turned into a team's source. */
+  const [sourcing, setSourcing] = useState<ServiceDto | null>(null);
   const [reveal, setReveal] = useState<
     (ServiceCreatedResponse & { kind: "created" | "rotated" }) | null
   >(null);
   const [error, setError] = useState<string | null>(null);
+  // Teams whose on-call group a personal webhook could page instead of notifying only its owner.
+  const sourceTeams = useMemo(
+    () => (Array.isArray(teams) ? teams.filter((team) => team.oncallGroupCount > 0) : []),
+    [teams],
+  );
 
   const refresh = useCallback(async () => {
     try {
-      const [svc, dev, tokenState, activity, liveActivityState, billingState, appState] =
-        await Promise.all([
-          api.listServices(),
-          api.listDevices(),
-          api.listApiTokens(),
-          api.listEvents(),
-          api.listLiveActivities(),
-          api.getBilling(),
-          api.listApps(),
-        ]);
+      const [svc, dev, tokenState, activity, liveActivityState, appState] = await Promise.all([
+        api.listServices(),
+        api.listDevices(),
+        api.listApiTokens(),
+        api.listEvents(),
+        api.listLiveActivities(),
+        api.listApps(),
+      ]);
       setServices(svc.services);
       setApps(appState.apps);
       setDevices(dev.devices);
       setApiTokens(tokenState.tokens);
       setEvents(activity.events);
       setLiveActivities(liveActivityState.activities);
-      setBilling(billingState);
     } catch {
       setError("Could not load your dashboard data. Please refresh and try again.");
     }
@@ -206,6 +180,35 @@ export function DashboardLayout() {
       setMcpClients((await oauthApi.listClients()).clients);
     } catch {
       setMcpClients((current) => current ?? []);
+    }
+  }, []);
+
+  const refreshDevices = useCallback(async () => {
+    try {
+      setDevices((await api.listDevices()).devices);
+    } catch {
+      // Keep the last list; the next full refresh reports a real failure.
+    }
+  }, []);
+
+  const refreshApps = useCallback(async () => {
+    try {
+      setApps((await api.listApps()).apps);
+    } catch {
+      // Keep the last list.
+    }
+  }, []);
+
+  const refreshAgents = useCallback(async () => {
+    try {
+      const [tokenState, clientState] = await Promise.all([
+        api.listApiTokens(),
+        oauthApi.listClients(),
+      ]);
+      setApiTokens(tokenState.tokens);
+      setMcpClients(clientState.clients);
+    } catch {
+      // Keep the last lists.
     }
   }, []);
 
@@ -229,6 +232,15 @@ export function DashboardLayout() {
     }
   }, [refreshOncall]);
 
+  const reportTeamOpenPages = useCallback((teamId: string, count: OpenPageCount) => {
+    setTeamOpenPages((current) => {
+      const known = current[teamId];
+      return known && known.open === count.open && known.triggered === count.triggered
+        ? current
+        : { ...current, [teamId]: count };
+    });
+  }, []);
+
   const refreshActivity = useCallback(async () => {
     try {
       const [activity, liveActivityState] = await Promise.all([
@@ -241,16 +253,6 @@ export function DashboardLayout() {
       // Keep the last successful activity snapshot visible.
     }
   }, []);
-
-  // Team checkout returns here with `?team=<id>&billing=success`; the team page
-  // shows the activation.
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const teamId = params.get("team");
-    if (teamId && params.get("billing") === "success") {
-      navigate(`/dashboard/teams/${encodeURIComponent(teamId)}?billing=success`, { replace: true });
-    }
-  }, [navigate]);
 
   useEffect(() => {
     if (!isPending && !session) {
@@ -287,12 +289,17 @@ export function DashboardLayout() {
             apps,
             teams,
             teamsError,
-            billing,
             oncall,
             mcpClients,
+            teamOpenPages,
+            reportTeamOpenPages,
             refresh,
             refreshActivity,
             refreshOncall,
+            refreshTeams,
+            refreshDevices,
+            refreshApps,
+            refreshAgents,
             setApps,
             setTeams,
             setApiTokens,
@@ -315,178 +322,231 @@ export function DashboardLayout() {
       apps,
       teams,
       teamsError,
-      billing,
       oncall,
       mcpClients,
+      teamOpenPages,
+      reportTeamOpenPages,
       refresh,
       refreshActivity,
       refreshOncall,
+      refreshTeams,
+      refreshDevices,
+      refreshApps,
+      refreshAgents,
     ],
   );
 
-  if (isPending || !context) {
-    return (
-      <div className="flex min-h-dvh flex-col">
-        <DashboardHeader />
-        <DashboardTabs />
-        <main className={`${DASHBOARD_COLUMN} flex-1 pt-10`}>
-          <p className="text-ink-faint" role="status">
-            Loading your dashboard…
-          </p>
-        </main>
-      </div>
-    );
-  }
-
-  const pageCount = openPages(oncall).filter((page) => page.status === "triggered").length;
-  const setup = setupProgress(context);
-
   return (
     <DashboardContext.Provider value={context}>
-      <div className="flex min-h-dvh flex-col">
-        <DashboardHeader />
-        <DashboardTabs
-          badges={{
-            ...(setup && setup.done < setup.total
-              ? { overview: { label: `${setup.done}/${setup.total}`, tone: "quiet" as const } }
-              : {}),
-            ...(pageCount > 0
-              ? { teams: { label: String(pageCount), tone: "danger" as const } }
-              : {}),
-          }}
-          hidden={teams === "unsupported" ? ["teams"] : []}
-        />
+      <AppFrame data={context}>
+        {error ? (
+          <p className="mb-4 text-small text-critical-fg" role="alert">
+            {error}
+          </p>
+        ) : null}
 
-        <main className={`${DASHBOARD_COLUMN} flex-1 pt-9 pb-20 sm:pt-12`}>
-          {error ? (
-            <div
-              className="mb-6 rounded-2xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-danger"
-              role="alert"
-            >
-              {error}
+        {reveal ? (
+          <WebhookReveal
+            devices={devices?.filter((device) => device.active) ?? []}
+            onDismiss={() => setReveal(null)}
+            reveal={reveal}
+          />
+        ) : null}
+
+        {isPending || !context ? (
+          isPagesRoute ? (
+            <TeamPagesPlaceholder />
+          ) : (
+            <div className="space-y-4 pt-2" role="status">
+              <div className="h-7 w-40 rounded-inner bg-track shimmer" />
+              <div className="h-4 w-72 rounded-inner bg-track shimmer" />
+              <div className="mt-6 h-48 w-full rounded-card border border-edge bg-band/40 shimmer" />
             </div>
-          ) : null}
-
-          {reveal ? (
-            <WebhookReveal
-              deviceRouting={billing?.features.deviceRouting ?? false}
-              devices={devices?.filter((device) => device.active) ?? []}
-              reveal={reveal}
-              onDismiss={() => setReveal(null)}
-            />
-          ) : null}
-
+          )
+        ) : (
           <Outlet />
-        </main>
+        )}
+      </AppFrame>
 
-        <SiteFooter className={DASHBOARD_COLUMN} />
+      {creating ? (
+        <ServiceModal
+          onCancel={() => setCreating(false)}
+          onCreated={(response) => {
+            setCreating(false);
+            setReveal({ ...response, kind: "created" });
+            void refresh();
+          }}
+        />
+      ) : null}
 
-        {creating ? (
-          <ServiceModal
-            onCancel={() => setCreating(false)}
-            onCreated={(response) => {
-              setCreating(false);
-              setReveal({ ...response, kind: "created" });
-              void refresh();
-            }}
-          />
-        ) : null}
+      {editing ? (
+        <ServiceModal
+          service={editing}
+          onCancel={() => setEditing(null)}
+          onUpdated={() => {
+            setEditing(null);
+            void refresh();
+          }}
+          onUseAsSource={
+            sourceTeams.length > 0
+              ? () => {
+                  setSourcing(editing);
+                  setEditing(null);
+                }
+              : undefined
+          }
+        />
+      ) : null}
 
-        {editing ? (
-          <ServiceModal
-            service={editing}
-            onCancel={() => setEditing(null)}
-            onUpdated={() => {
-              setEditing(null);
-              void refresh();
-            }}
-          />
-        ) : null}
-      </div>
+      {sourcing ? (
+        <UseAsSourceModal
+          onClose={() => setSourcing(null)}
+          onSaved={(teamId) => {
+            const id = sourcing.id;
+            setSourcing(null);
+            void refresh();
+            navigate(`/dashboard/teams/${encodeURIComponent(teamId)}/sources/${id}`);
+          }}
+          service={sourcing}
+          teams={sourceTeams}
+        />
+      ) : null}
     </DashboardContext.Provider>
   );
 }
 
-/** Setup checklist progress, or `null` while the data it needs is loading. */
-export function setupProgress(data: DashboardData) {
-  const { devices, services, apiTokens, mcpClients, events } = data;
-  if (devices === null || services === null || apiTokens === null || events === null) return null;
-  const hasDevice = devices.length > 0;
-  const steps = {
-    app: hasDevice,
-    signIn: hasDevice,
-    agent:
-      services.length > 0 ||
-      apiTokens.some((token) => token.revokedAt === null) ||
-      (mcpClients?.length ?? 0) > 0,
-    test: events.length > 0,
-  };
-  const done = Object.values(steps).filter(Boolean).length;
-  return { steps, done, total: 4 };
+/** An address under `/dashboard` that matches no screen, shown inside the shell. */
+export function DashboardNotFound() {
+  return (
+    <div>
+      <PageHeader
+        description="The link may be old, or the address has a typo."
+        title="This screen doesn't exist"
+      />
+      <Link className={buttonStyles({ variant: "primary" })} to="/dashboard">
+        Back to your dashboard
+      </Link>
+    </div>
+  );
+}
+
+/** Label pair in a single grid cell so toggling to "Copied" never shifts row widths. */
+function StableCopyLabel({
+  copied,
+  label,
+  copiedLabel = "Copied",
+}: {
+  copied: boolean;
+  label: string;
+  copiedLabel?: string;
+}) {
+  return (
+    <span className="grid">
+      <span
+        aria-hidden="true"
+        className="invisible col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5"
+      >
+        <CheckIcon className="shrink-0" />
+        {copiedLabel}
+      </span>
+      <span
+        aria-hidden="true"
+        className="invisible col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5"
+      >
+        {label}
+      </span>
+      <span className="col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5">
+        {copied ? (
+          <>
+            <CheckIcon className="shrink-0" />
+            {copiedLabel}
+          </>
+        ) : (
+          label
+        )}
+      </span>
+    </span>
+  );
 }
 
 // ---------------------------------------------------------------------------
-// Tabs
+// Personal screens
 // ---------------------------------------------------------------------------
 
 export function NotificationsTab() {
-  const { services, devices, billing, liveActivities, events, refreshActivity, createService } =
+  const { services, devices, liveActivities, events, refreshActivity, createService } =
     useDashboard();
-  const activeDeviceCount = devices?.filter((device) => device.active).length ?? null;
-  const deliveryDeviceCount =
-    activeDeviceCount === null || billing?.limits.devices === null
-      ? activeDeviceCount
-      : Math.min(activeDeviceCount, billing?.limits.devices ?? activeDeviceCount);
+  const deliveryDeviceCount = devices?.filter((device) => device.active).length ?? null;
 
   return (
-    <TabPage title="Notifications">
-      <section aria-labelledby="services-heading" className={SECTION}>
-        <SectionHeading
-          id="services-heading"
-          title="Services"
-          description={
-            deliveryDeviceCount === null
-              ? "Each service gets a secret webhook URL."
-              : deliveryDeviceCount === 0
-                ? "No iPhone registered yet — sign in inside the Hark app to receive notifications."
-                : `Each service gets a secret webhook URL. Delivering to ${deliveryDeviceCount} registered ${deliveryDeviceCount === 1 ? "iPhone" : "iPhones"}.`
-          }
-          action={
-            <button type="button" onClick={createService} className={primaryButtonSmall}>
-              New service
-            </button>
-          }
-        />
+    <div className="max-w-[56rem]">
+      <PageHeader
+        actions={
+          <Button onClick={createService} variant="primary">
+            New webhook
+          </Button>
+        }
+        description={
+          deliveryDeviceCount === null
+            ? "Each webhook is a secret URL. POST to it and your iPhone gets a notification."
+            : deliveryDeviceCount === 0
+              ? "Each webhook is a secret URL. No iPhone is signed in yet, so requests arrive but have nowhere to go."
+              : `Each webhook is a secret URL. POST to it and ${deliveryDeviceCount === 1 ? "your iPhone gets" : `your ${deliveryDeviceCount} devices get`} a notification.`
+        }
+        title="Notifications"
+      />
+      <section aria-label="Webhooks">
         <ServiceList services={services} />
+        <p className="mt-3 text-small text-fg-muted">
+          The API and <InlineCode>harkctl</InlineCode> call a webhook a service.
+        </p>
       </section>
 
       <LiveActivities activities={liveActivities} />
 
       <ActivityLog events={events} onRefresh={refreshActivity} />
-    </TabPage>
+    </div>
   );
 }
 
 export function AgentsTab() {
   const { apiTokens, setApiTokens, setMcpClients } = useDashboard();
   return (
-    <TabPage title="Agents">
+    <div className="max-w-[56rem]">
+      <PageHeader
+        actions={
+          <Link className={buttonStyles({ variant: "primary" })} to="/dashboard/setup/agent">
+            Connect an agent
+          </Link>
+        }
+        description="Claude Code, OpenCode, Cursor or any agent can send you notifications, ask for approvals and run Live Activities."
+        title="Agents"
+      />
       <ConnectAgentSection />
       <McpClientsSection onChange={setMcpClients} />
       <AgentTokens
-        tokens={apiTokens}
         onRevoked={(id) =>
           setApiTokens((current) => current?.filter((token) => token.id !== id) ?? current)
         }
+        tokens={apiTokens}
       />
-    </TabPage>
+    </div>
   );
 }
 
 export function AppsTab() {
   const { apps, setApps, teams, user } = useDashboard();
   return (
-    <TabPage title="Apps">
+    <div className="max-w-[56rem]">
+      <PageHeader
+        actions={
+          <Link className={buttonStyles({ variant: "primary" })} to="/dashboard/setup/app?new=1">
+            Add an app
+          </Link>
+        }
+        description="Web apps that open in Hark, already signed in. Each gets a private Hark ID, plus only what you choose to share."
+        title="Apps"
+      />
       <AppsSection
         apps={apps}
         onChanged={(next) =>
@@ -496,45 +556,25 @@ export function AppsTab() {
         teams={Array.isArray(teams) ? teams : null}
         viewerName={user.name}
       />
-    </TabPage>
-  );
-}
-
-export function TeamsTab() {
-  const { teams, teamsError, setTeams } = useDashboard();
-  return (
-    <TabPage title="Teams">
-      {teams === "unsupported" ? (
-        <EmptyState title="Teams aren't available on this server." />
-      ) : (
-        <TeamsSection
-          error={teamsError}
-          onCreated={(team) =>
-            setTeams((current) => [...(Array.isArray(current) ? current : []), team])
-          }
-          teams={teams}
-        />
-      )}
-    </TabPage>
+    </div>
   );
 }
 
 export function DevicesTab() {
-  const { devices, billing, refresh } = useDashboard();
+  const { devices, refresh } = useDashboard();
   return (
-    <TabPage title="Devices">
-      <Devices devices={devices} billing={billing} onRemoved={() => void refresh()} />
-    </TabPage>
-  );
-}
-
-export function BillingTab() {
-  const { billing, teams } = useDashboard();
-  return (
-    <TabPage title="Billing">
-      <PlanSection billing={billing} />
-      {Array.isArray(teams) ? <TeamBillingSection teams={teams} /> : null}
-    </TabPage>
+    <div className="max-w-[56rem]">
+      <PageHeader
+        description={
+          <>
+            Notifications, pages and Live Activities go to every active device. To reach only one,
+            pass its ID in <InlineCode>deviceIds</InlineCode>.
+          </>
+        }
+        title="Devices"
+      />
+      <Devices devices={devices} onRemoved={() => void refresh()} />
+    </div>
   );
 }
 
@@ -545,30 +585,25 @@ export function BillingTab() {
 function ConnectAgentSection() {
   const mcpUrl = `${window.location.origin}/mcp`;
   return (
-    <section aria-labelledby="connect-heading" className={SECTION}>
-      <SectionHeading
-        id="connect-heading"
-        title="Agents"
-        description="Let Claude Code, OpenCode, Cursor or any agent send you notifications, ask for approvals and run Live Activities."
-      />
+    <section aria-label="Ways to connect">
       <div className="grid gap-4 sm:grid-cols-2">
-        <div className="hark-glass flex flex-col rounded-3xl p-5">
-          <h3 className="font-medium text-white">MCP server</h3>
-          <p className="mt-1 mb-4 flex-1 text-sm text-ink-muted">
+        <Card className="flex flex-col p-5">
+          <CardTitle>MCP server</CardTitle>
+          <p className="mt-1 mb-4 flex-1 text-small text-fg-muted">
             Add this URL as a remote MCP server. Hark asks for your approval here first.
           </p>
           <CopyLine label="MCP server URL" value={mcpUrl} />
-        </div>
-        <div className="hark-glass flex flex-col rounded-3xl p-5">
-          <h3 className="font-medium text-white">Command line</h3>
-          <p className="mt-1 mb-4 flex-1 text-sm text-ink-muted">
+        </Card>
+        <Card className="flex flex-col p-5">
+          <CardTitle>Command line</CardTitle>
+          <p className="mt-1 mb-4 flex-1 text-small text-fg-muted">
             Install <InlineCode>harkctl</InlineCode>, then sign in once from your terminal.
           </p>
-          <div className="space-y-2">
-            <CopyLine label="install command" value="npm install -g harkctl" />
-            <CopyLine label="sign-in command" value="harkctl auth login" />
+          <div className="space-y-2.5">
+            <CopyLine label="Install command" value="npm install -g harkctl" />
+            <CopyLine label="Sign-in command" value="harkctl auth login" />
           </div>
-        </div>
+        </Card>
       </div>
     </section>
   );
@@ -607,33 +642,43 @@ function AgentTokens({
   };
 
   return (
-    <section aria-labelledby="tokens-heading" className={SECTION}>
-      <SectionHeading
-        id="tokens-heading"
-        title="Agent tokens"
-        description={
+    <section aria-labelledby="tokens-heading" className="mt-9">
+      <SectionTitle
+        hint={
           <>
             Created by <InlineCode>harkctl auth login</InlineCode>. Revoke one to sign that agent
             out.
           </>
         }
+        id="tokens-heading"
+        title="Command-line agents"
       />
-      {tokens === null ? <p className="py-4 text-ink-faint">Loading tokens…</p> : null}
+      {tokens === null ? <p className="py-4 text-small text-fg-muted">Loading tokens…</p> : null}
       {tokens !== null && activeTokens.length === 0 ? (
-        <EmptyState title="No agent tokens">
-          Run <InlineCode>harkctl auth login</InlineCode> and approve it to add one.
+        <EmptyState title="No command-line agents yet">
+          Run <InlineCode>harkctl auth login</InlineCode> and approve it here, or follow{" "}
+          <Link className="link" to="/dashboard/setup/agent">
+            the steps
+          </Link>
+          .
         </EmptyState>
       ) : null}
       {activeTokens.length > 0 ? (
         <ul className={LIST_PANEL}>
           {activeTokens.map((token) => (
-            <li key={token.id} className="flex items-center gap-3 py-3.5">
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-panel font-mono text-xs text-mint ring-1 ring-white/15">
+            <li className="flex items-center gap-3 py-3.5" key={token.id}>
+              <div
+                aria-hidden="true"
+                className="flex size-9 shrink-0 items-center justify-center rounded-control border border-edge-strong bg-control font-mono text-micro text-ok-fg select-none"
+              >
                 ❯_
               </div>
               <div className="min-w-0 flex-1">
-                <p className="truncate font-medium text-white">{token.name}</p>
-                <p className="truncate text-[13px] text-ink-faint" title={token.scopes.join(", ")}>
+                <p className="truncate text-table font-medium text-fg">{token.name}</p>
+                <p
+                  className="truncate text-small text-fg-muted tabular-nums"
+                  title={token.scopes.join(", ")}
+                >
                   {token.prefix}… · {token.scopes.length}{" "}
                   {token.scopes.length === 1 ? "scope" : "scopes"} · last used{" "}
                   {token.lastUsedAt ? relativeTime(token.lastUsedAt) : "never"}
@@ -642,195 +687,30 @@ function AgentTokens({
                     : ""}
                 </p>
               </div>
-              <button
-                type="button"
-                disabled={busyId === token.id}
+              <Button
+                className="shrink-0"
+                loading={busyId === token.id}
                 onClick={() => void revoke(token)}
-                className={`${rowDangerButton} shrink-0`}
+                size="sm"
+                variant="danger"
               >
                 Revoke
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
       ) : null}
-      {error ? (
-        <p className="mt-3 text-sm text-danger" role="alert">
-          {error}
-        </p>
-      ) : null}
+      <FormError className="mt-3" message={error} />
       {dialog}
     </section>
   );
 }
 
-// ---------------------------------------------------------------------------
-// Billing
-// ---------------------------------------------------------------------------
-
-function PlanSection({ billing }: { billing: BillingDto | null }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const usage = notificationUsage(billing);
-
-  const openPortal = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      window.location.assign((await api.openBillingPortal()).url);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not open billing");
-      setBusy(false);
-    }
-  };
-
-  if (!billing) {
-    return (
-      <section aria-labelledby="plan-heading" className={SECTION}>
-        <SectionHeading id="plan-heading" title="Plan" />
-        <p className="py-4 text-ink-faint">Loading plan…</p>
-      </section>
-    );
-  }
-
-  const { limits } = billing;
-  const pro = billing.plan === "pro";
-  const rows = [
-    limits.devices === null
-      ? "Unlimited active iPhones"
-      : `${limits.devices} active iPhone${limits.devices === 1 ? "" : "s"}`,
-    ...(billing.features.deviceRouting ? ["Route notifications to specific devices"] : []),
-    `${numberFormat.format(limits.notificationsPerMonth)} notifications per month`,
-    `${numberFormat.format(limits.servicePerMinute)} requests per minute per service`,
-    `${numberFormat.format(limits.accountPerMinute)} requests per minute per account`,
-  ];
-
-  return (
-    <section aria-labelledby="plan-heading" className={SECTION}>
-      <SectionHeading
-        id="plan-heading"
-        title="Billing"
-        description="Your personal plan. Teams are billed separately, per team."
-      />
-      <div className="hark-glass rounded-3xl p-5 sm:p-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0">
-            <p className="text-sm text-ink-faint">Current plan</p>
-            <p className="mt-0.5 flex items-center gap-2 text-[22px] leading-tight font-medium text-white">
-              {pro ? "Hark Pro" : "Free"}
-              {pro ? <Badge tone="outline">Legacy</Badge> : <Badge tone="ok">Personal use</Badge>}
-            </p>
-            <p className="mt-1 text-[15px] text-ink-muted">
-              {pro
-                ? "Hark Pro is no longer sold. Your plan keeps working as long as you stay subscribed."
-                : "Free for personal use, no card needed."}
-            </p>
-          </div>
-          {pro ? (
-            <button
-              type="button"
-              disabled={busy || !billing.configured}
-              onClick={() => void openPortal()}
-              className={primaryButtonSmall}
-            >
-              {busy ? "Opening…" : billing.configured ? "Manage billing" : "Billing unavailable"}
-            </button>
-          ) : (
-            <Link className={secondaryButton} to="/pricing">
-              Compare plans
-            </Link>
-          )}
-        </div>
-
-        {usage ? (
-          <div className="mt-6 border-t border-line pt-5">
-            <p className="mb-2 text-sm text-ink-faint">Notifications this month</p>
-            <UsageMeter {...usage} />
-          </div>
-        ) : null}
-
-        <ul className="mt-6 grid gap-x-6 gap-y-2.5 border-t border-line pt-5 sm:grid-cols-2">
-          {rows.map((row) => (
-            <li className="flex gap-2 text-sm leading-snug text-ink" key={row}>
-              <span
-                className="mt-[7px] size-1.5 shrink-0 rounded-full bg-mint"
-                aria-hidden="true"
-              />
-              <span>{row}</span>
-            </li>
-          ))}
-        </ul>
-        {error ? (
-          <p className="mt-3 text-sm text-danger" role="alert">
-            {error}
-          </p>
-        ) : null}
-      </div>
-    </section>
-  );
-}
-
-function TeamBillingSection({ teams }: { teams: TeamDto[] }) {
-  return (
-    <section aria-labelledby="team-billing-heading" className={SECTION}>
-      <SectionHeading
-        id="team-billing-heading"
-        title="Team billing"
-        description={`The Team plan is $${TEAM_SEAT_PRICE_MONTHLY} per seat per month, every member including the owner. Manage it from each team's page.`}
-      />
-      {teams.length === 0 ? (
-        <EmptyState title="You're not in any teams">
-          <Link className="hark-link" to="/dashboard/teams">
-            Create a team
-          </Link>{" "}
-          to share apps and page whoever's on call.
-        </EmptyState>
-      ) : (
-        <ul className={LIST_PANEL}>
-          {teams.map((team) => (
-            <li key={team.id}>
-              <Link
-                className="group -mx-4 flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-white/4 sm:-mx-5 sm:px-5"
-                to={`/dashboard/teams/${team.id}`}
-              >
-                <TeamMark name={team.name} />
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-2">
-                    <span className="truncate font-medium text-white">{team.name}</span>
-                    {team.plan === "team" ? (
-                      <Badge tone="ok">Team plan</Badge>
-                    ) : (
-                      <Badge tone="outline">No plan</Badge>
-                    )}
-                  </span>
-                  <span className="block truncate text-[13px] text-ink-faint">
-                    {team.plan === "team"
-                      ? `${team.seats.billable} billable ${team.seats.billable === 1 ? "seat" : "seats"} · $${numberFormat.format(team.seats.billable * TEAM_SEAT_PRICE_MONTHLY)}/month`
-                      : teamSummary(team)}
-                  </span>
-                </span>
-                <span
-                  aria-hidden="true"
-                  className="shrink-0 text-ink-muted transition-transform group-hover:translate-x-0.5"
-                >
-                  →
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
 function WebhookReveal({
-  deviceRouting,
   devices,
   reveal,
   onDismiss,
 }: {
-  deviceRouting: boolean;
   devices: DeviceDto[];
   reveal: ServiceCreatedResponse & { kind: "created" | "rotated" };
   onDismiss: () => void;
@@ -845,7 +725,7 @@ function WebhookReveal({
 
   const copyAgentPrompt = async () => {
     try {
-      await navigator.clipboard.writeText(agentPrompt(reveal.webhookUrl, devices, deviceRouting));
+      await navigator.clipboard.writeText(agentPrompt(reveal.webhookUrl, devices));
       setAgentPromptCopied(true);
     } catch {
       // Clipboard access can be unavailable outside a secure context.
@@ -853,37 +733,35 @@ function WebhookReveal({
   };
 
   return (
-    <section className="hark-glass mb-8 rounded-3xl p-5">
+    <Card className="mb-8 max-w-[56rem] p-5">
       <div className="mb-1 flex items-center justify-between gap-4">
-        <h2 className="text-lg font-medium text-white">
+        <h2 className="min-w-0 truncate text-body font-medium text-fg">
           {reveal.kind === "created"
             ? `“${reveal.service.title}” is ready`
             : `New webhook URL for “${reveal.service.title}”`}
         </h2>
-        <button
-          type="button"
-          onClick={onDismiss}
-          className="text-[15px] text-ink-muted transition-colors hover:text-white"
-        >
+        <Button onClick={onDismiss} size="sm" variant="ghost">
           Done
-        </button>
+        </Button>
       </div>
-      <p className="mb-4 text-sm text-ink-muted">
-        This URL is encrypted at rest and remains available from your service's copy button.
+      <p className="mb-4 text-small text-fg-muted">
+        This URL is encrypted at rest and remains available from the webhook's copy button.
       </p>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0 flex-1 rounded-2xl bg-panel py-1 pr-1 pl-4">
-          <CopyField value={reveal.webhookUrl} />
-        </div>
-        <button
-          type="button"
-          onClick={copyAgentPrompt}
-          className={`${primaryButtonSmall} shrink-0 self-start sm:self-auto`}
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+        <CopyField className="min-w-0 flex-1" value={reveal.webhookUrl} />
+        <Button
+          className="shrink-0 self-start sm:self-auto"
+          onClick={() => void copyAgentPrompt()}
+          variant="primary"
         >
-          {agentPromptCopied ? "Agent prompt copied" : "Copy agent prompt"}
-        </button>
+          <StableCopyLabel
+            copied={agentPromptCopied}
+            copiedLabel="Agent prompt copied"
+            label="Copy agent prompt"
+          />
+        </Button>
       </div>
-    </section>
+    </Card>
   );
 }
 
@@ -892,43 +770,24 @@ function ServiceModal({
   onCancel,
   onCreated,
   onUpdated,
+  onUseAsSource,
 }: {
   service?: ServiceDto;
   onCancel: () => void;
   onCreated?: (response: ServiceCreatedResponse) => void;
   onUpdated?: (service: ServiceDto) => void;
+  /** Offered on a personal webhook when one of the viewer's teams has an on-call group. */
+  onUseAsSource?: () => void;
 }) {
+  const formId = useId();
+  const titleId = useId();
+  const imageUrlId = useId();
+  const urlId = useId();
   const [title, setTitle] = useState(service?.title ?? "");
   const [imageUrl, setImageUrl] = useState(service?.imageUrl ?? "");
   const [url, setUrl] = useState(service?.url ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [closing, setClosing] = useState(false);
-  const titleInputRef = useRef<HTMLInputElement>(null);
-
-  const close = useCallback(
-    (afterClose: () => void = onCancel) => {
-      if (closing) return;
-      setClosing(true);
-      window.setTimeout(afterClose, 120);
-    },
-    [closing, onCancel],
-  );
-
-  useEffect(() => {
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const focusFrame = window.requestAnimationFrame(() => titleInputRef.current?.focus());
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) close();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.cancelAnimationFrame(focusFrame);
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [busy, close]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -942,139 +801,128 @@ function ServiceModal({
       };
       if (service) {
         const response = await api.updateService(service.id, input);
-        close(() => onUpdated?.(response.service));
+        onUpdated?.(response.service);
       } else {
         const response = await api.createService(input);
-        close(() => onCreated?.(response));
+        onCreated?.(response);
       }
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : `Could not ${service ? "update" : "create"} service`,
+        err instanceof Error
+          ? err.message
+          : `Could not ${service ? "update" : "create"} the webhook`,
       );
-    } finally {
       setBusy(false);
     }
   };
 
-  const inputClass = "hark-field px-3 py-2.5 text-base sm:text-[15px]";
-
   return (
-    <div className={`hark-modal-backdrop ${closing ? "is-closing" : ""}`}>
-      <button
-        aria-label={`Close ${service ? "edit" : "new"} service dialog`}
-        className="hark-modal-dismiss"
-        disabled={busy}
-        onClick={() => close()}
-        type="button"
-      />
-      <form
-        aria-labelledby="service-form-title"
-        aria-modal="true"
-        className="hark-modal-panel hark-glass hark-glass-strong"
-        onSubmit={submit}
-        role="dialog"
-      >
-        <div className="mb-6 flex items-start justify-between gap-6">
-          <div>
-            <h2 id="service-form-title" className="text-xl font-medium text-white">
-              {service ? "Edit service" : "New service"}
-            </h2>
-            <p className="mt-1 text-[15px] text-ink-muted">
-              {service ? "Update this webhook's defaults." : "Set the defaults for this webhook."}
-            </p>
-          </div>
-          <button
-            aria-label="Close"
-            className={closeButton}
-            disabled={busy}
-            onClick={() => close()}
-            type="button"
+    <Dialog
+      busy={busy}
+      description={
+        service ? "Update this webhook's defaults." : "Set the defaults for this webhook."
+      }
+      footer={
+        <DialogFooter>
+          <Button disabled={busy} onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button
+            disabled={title.trim().length === 0}
+            form={formId}
+            loading={busy}
+            type="submit"
+            variant="primary"
           >
-            ×
-          </button>
-        </div>
-        <div className="space-y-4">
-          <label className="block">
-            <span className="mb-1.5 block text-sm text-ink-muted">Title (sender name)</span>
-            <input
-              className={inputClass}
-              ref={titleInputRef}
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Acme CRM"
-              maxLength={80}
-              required
-            />
-          </label>
-          <label className="block">
-            <span className="mb-1.5 block text-sm text-ink-muted">
-              Avatar image URL <span className="font-normal">(optional)</span>
-            </span>
-            <input
-              className={inputClass}
-              type="url"
-              value={imageUrl}
-              onChange={(e) => setImageUrl(e.target.value)}
-              placeholder="https://example.com/logo.png"
-            />
-          </label>
-          <label className="block">
-            <span className="mb-1.5 block text-sm text-ink-muted">
-              Destination URL <span className="font-normal">(optional, opened on tap)</span>
-            </span>
-            <input
-              className={inputClass}
-              type="url"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://example.com/dashboard"
-            />
-            <span className="mt-1.5 block text-[13px] text-ink-faint">
-              Supports web URLs, app deep links, and shortcuts://run-shortcut URLs.
-            </span>
-          </label>
-        </div>
-        {error ? (
-          <p className="mt-3 text-sm text-danger" role="alert">
-            {error}
+            {service ? "Save changes" : "Create webhook"}
+          </Button>
+        </DialogFooter>
+      }
+      onClose={onCancel}
+      open
+      title={service ? "Edit webhook" : "New webhook"}
+    >
+      <form className="space-y-4" id={formId} onSubmit={submit}>
+        <Field htmlFor={titleId} label="Title (sender name)">
+          <Input
+            data-autofocus
+            id={titleId}
+            maxLength={80}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Acme CRM"
+            required
+            value={title}
+          />
+        </Field>
+        <Field htmlFor={imageUrlId} label="Avatar image URL" optional>
+          <Input
+            id={imageUrlId}
+            mono
+            onChange={(e) => setImageUrl(e.target.value)}
+            placeholder="https://example.com/logo.png"
+            type="url"
+            value={imageUrl}
+          />
+        </Field>
+        <Field
+          hint="Opened on tap. Supports web URLs, app deep links, and shortcuts://run-shortcut URLs."
+          htmlFor={urlId}
+          label="Destination URL"
+          optional
+        >
+          <Input
+            id={urlId}
+            mono
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://example.com/dashboard"
+            type="url"
+            value={url}
+          />
+        </Field>
+        {service && !service.oncallGroup && onUseAsSource ? (
+          <p className="rounded-control border border-edge bg-band/60 px-3.5 py-2.5 text-small text-pretty text-fg-muted">
+            This webhook notifies only you. To have it page whoever is on call in a team instead,{" "}
+            <button
+              className="link disabled:cursor-default disabled:text-fg-disabled"
+              disabled={busy}
+              onClick={onUseAsSource}
+              type="button"
+            >
+              use it as a source
+            </button>
+            .
           </p>
         ) : null}
-        <div className="mt-6 flex justify-end gap-2">
-          <button type="button" disabled={busy} onClick={() => close()} className={secondaryButton}>
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={busy || title.trim().length === 0}
-            className={primaryButtonSmall}
-          >
-            {busy
-              ? service
-                ? "Saving…"
-                : "Creating…"
-              : service
-                ? "Save changes"
-                : "Create service"}
-          </button>
-        </div>
+        {service?.oncallGroup ? (
+          <p className="rounded-control border border-edge bg-band/60 px-3.5 py-2.5 text-small text-pretty text-fg-muted">
+            This is a source: what arrives pages {service.oncallGroup.name} in{" "}
+            {service.oncallGroup.teamName}.
+          </p>
+        ) : null}
+        <FormError message={error} />
       </form>
-    </div>
+    </Dialog>
   );
 }
 
-function Devices({
-  devices,
-  billing,
-  onRemoved,
-}: {
-  devices: DeviceDto[] | null;
-  billing: BillingDto | null;
-  onRemoved: () => void;
-}) {
-  const activeDevices = devices?.filter((device) => device.active) ?? [];
+function Devices({ devices, onRemoved }: { devices: DeviceDto[] | null; onRemoved: () => void }) {
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { confirm, dialog } = useConfirm();
+
+  const copyId = async (deviceId: string) => {
+    try {
+      await navigator.clipboard.writeText(deviceId);
+      setCopiedId(deviceId);
+      window.setTimeout(
+        () => setCopiedId((current) => (current === deviceId ? null : current)),
+        1600,
+      );
+    } catch {
+      // Clipboard access can be unavailable outside a secure context.
+    }
+  };
 
   const remove = async (device: DeviceDto) => {
     const confirmed = await confirm({
@@ -1097,26 +945,12 @@ function Devices({
   };
 
   return (
-    <section className={SECTION} aria-labelledby="devices-heading">
-      <SectionHeading
-        id="devices-heading"
-        title="Devices"
-        description={
-          billing?.features.deviceRouting ? (
-            <>
-              Omit <InlineCode>deviceIds</InlineCode> to notify all active devices, or pass IDs to
-              route a webhook to specific ones.
-            </>
-          ) : (
-            "Webhooks, prompts and Live Activities go to your active iPhone."
-          )
-        }
-      />
-      {devices === null ? <p className="py-4 text-ink-faint">Loading devices…</p> : null}
-      {devices?.length === 0 ? (
-        <EmptyState title="No iPhones registered yet">
-          Install Hark from the App Store and sign in with this account.
-        </EmptyState>
+    <section aria-label="Your devices">
+      {devices === null ? <p className="py-4 text-small text-fg-muted">Loading devices…</p> : null}
+      {devices !== null && !devices.some((device) => device.active) ? (
+        <div className={devices.length > 0 ? "mb-5" : ""}>
+          <PhoneStrip />
+        </div>
       ) : null}
       {devices && devices.length > 0 ? (
         <ul className={LIST_PANEL}>
@@ -1126,7 +960,7 @@ function Devices({
               key={device.id}
             >
               <div className="min-w-0 flex-1">
-                <p className="flex items-center gap-2 font-medium text-white">
+                <p className="flex items-center gap-2 text-table font-medium text-fg">
                   <span className="truncate">{device.deviceName ?? "iPhone"}</span>
                   {device.active ? (
                     <Badge tone="ok">Active</Badge>
@@ -1134,8 +968,8 @@ function Devices({
                     <Badge tone="outline">Inactive</Badge>
                   )}
                 </p>
-                <p className="truncate font-mono text-xs text-ink-faint">{device.id}</p>
-                <p className="mt-0.5 text-[13px] text-ink-faint">
+                <p className="truncate font-mono text-micro text-fg-muted">{device.id}</p>
+                <p className="mt-0.5 text-small text-fg-muted tabular-nums">
                   {device.liveActivitiesCapable
                     ? `Live Activities ready · ${device.liveActivityTokenEnvironment} · refreshed ${new Date(
                         device.liveActivityTokenUpdatedAt ?? device.lastSeenAt,
@@ -1144,37 +978,23 @@ function Devices({
                 </p>
               </div>
               <div className="flex shrink-0 gap-2">
-                <button
-                  type="button"
-                  onClick={() => void navigator.clipboard.writeText(device.id)}
-                  className={rowButton}
-                >
-                  Copy ID
-                </button>
-                <button
-                  type="button"
-                  disabled={busyId === device.id}
+                <Button onClick={() => void copyId(device.id)} size="sm">
+                  <StableCopyLabel copied={copiedId === device.id} label="Copy ID" />
+                </Button>
+                <Button
+                  loading={busyId === device.id}
                   onClick={() => void remove(device)}
-                  className={rowDangerButton}
+                  size="sm"
+                  variant="danger"
                 >
                   Remove
-                </button>
+                </Button>
               </div>
             </li>
           ))}
         </ul>
       ) : null}
-      {billing?.plan === "free" && activeDevices.length >= 1 ? (
-        <p className="mt-3 text-sm text-ink-faint">
-          Free includes one active iPhone. Remove this one before signing in on another. Joining a
-          team doesn't change this limit.
-        </p>
-      ) : null}
-      {error ? (
-        <p className="mt-3 text-sm text-danger" role="alert">
-          {error}
-        </p>
-      ) : null}
+      <FormError className="mt-3" message={error} />
       {dialog}
     </section>
   );
@@ -1183,16 +1003,16 @@ function Devices({
 function LiveActivities({ activities }: { activities: LiveActivityDto[] | null }) {
   if (activities === null || activities.length === 0) return null;
   return (
-    <section className={SECTION} aria-labelledby="live-activities-heading">
-      <SectionHeading id="live-activities-heading" title="Live Activities" />
+    <section aria-labelledby="live-activities-heading" className="mt-9">
+      <SectionTitle id="live-activities-heading" title="Live Activities" />
       <ul className={LIST_PANEL}>
         {activities.map((activity) => (
           <li className="flex items-center justify-between gap-4 py-3.5" key={activity.id}>
             <div className="min-w-0">
-              <p className="truncate font-medium text-white">{activity.props.title}</p>
-              <p className="truncate text-sm text-ink-muted">{activity.props.status}</p>
+              <p className="truncate text-table font-medium text-fg">{activity.props.title}</p>
+              <p className="truncate text-small text-fg-muted">{activity.props.status}</p>
             </div>
-            <p className="shrink-0 font-mono text-xs text-ink-faint">
+            <p className="shrink-0 font-mono text-micro text-fg-muted tabular-nums">
               seq {activity.sequence} · {activity.status}
             </p>
           </li>
@@ -1209,28 +1029,35 @@ function ActivityLog({
   events: EventDto[] | null;
   onRefresh: () => Promise<void>;
 }) {
+  const since = phoneSince(useDashboard().devices);
   return (
-    <section className={SECTION} aria-labelledby="activity-heading">
-      <SectionHeading
-        id="activity-heading"
-        title="Activity"
-        description="Latest webhook delivery attempts."
+    <section aria-labelledby="activity-heading" className="mt-9">
+      <SectionTitle
         action={
-          <button type="button" onClick={() => void onRefresh()} className={rowButton}>
+          <Button onClick={() => void onRefresh()} size="sm">
             Refresh
-          </button>
+          </Button>
         }
+        hint="The latest requests to your webhooks, and whether an iPhone got them."
+        id="activity-heading"
+        title="Deliveries"
       />
-      {events === null ? <p className="py-4 text-ink-faint">Loading activity…</p> : null}
+      {events === null ? (
+        <p className="py-4 text-small text-fg-muted">Loading deliveries…</p>
+      ) : null}
       {events?.length === 0 ? (
-        <EmptyState title="No webhook activity yet">
-          Deliveries show up here as soon as a service receives its first request.
+        <EmptyState title="No requests yet">
+          A request shows up here the moment a webhook receives it.{" "}
+          <Link className="link" to="/dashboard/setup/webhook">
+            Send the first one
+          </Link>
+          .
         </EmptyState>
       ) : null}
       {events && events.length > 0 ? (
         <ol className={LIST_PANEL}>
           {events.map((activityEvent) => (
-            <ActivityItem activityEvent={activityEvent} key={activityEvent.id} />
+            <ActivityItem activityEvent={activityEvent} key={activityEvent.id} since={since} />
           ))}
         </ol>
       ) : null}
@@ -1240,18 +1067,21 @@ function ActivityLog({
 
 function ServiceList({ services }: { services: ServiceDto[] | null }) {
   const { editService, revealRotated, refresh } = useDashboard();
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busy, setBusy] = useState<{ id: string; kind: "rotate" | "remove" } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const { confirm, dialog } = useConfirm();
 
   if (services === null) {
-    return <p className="py-4 text-ink-faint">Loading services…</p>;
+    return <p className="py-4 text-small text-fg-muted">Loading webhooks…</p>;
   }
   if (services.length === 0) {
     return (
-      <EmptyState title="No services yet">
-        Create your first service to get a secret webhook URL you can POST to from CI, cron jobs, or
-        anything else.
+      <EmptyState title="No webhooks yet">
+        A webhook is a secret URL you can POST to from CI, a cron job or anything else.{" "}
+        <Link className="link" to="/dashboard/setup/webhook">
+          Create your first one
+        </Link>{" "}
+        and send it a request.
       </EmptyState>
     );
   }
@@ -1263,28 +1093,28 @@ function ServiceList({ services }: { services: ServiceDto[] | null }) {
       confirmLabel: "Rotate token",
     });
     if (!confirmed) return;
-    setBusyId(svc.id);
+    setBusy({ id: svc.id, kind: "rotate" });
     try {
       revealRotated(await api.rotateServiceToken(svc.id));
     } finally {
-      setBusyId(null);
+      setBusy(null);
     }
   };
 
   const remove = async (svc: ServiceDto) => {
     const confirmed = await confirm({
-      title: "Delete service",
+      title: "Delete webhook",
       message: `Delete “${svc.title}”? Its webhook URL stops working immediately and its activity history is removed.`,
       confirmLabel: "Delete",
       destructive: true,
     });
     if (!confirmed) return;
-    setBusyId(svc.id);
+    setBusy({ id: svc.id, kind: "remove" });
     try {
       await api.deleteService(svc.id);
       void refresh();
     } finally {
-      setBusyId(null);
+      setBusy(null);
     }
   };
 
@@ -1306,63 +1136,60 @@ function ServiceList({ services }: { services: ServiceDto[] | null }) {
     <>
       <ul className={LIST_PANEL}>
         {services.map((svc) => (
-          <li key={svc.id} className="flex flex-wrap items-center gap-x-3 gap-y-2.5 py-3.5">
-            {svc.imageUrl ? (
-              <img
-                src={svc.imageUrl}
-                alt=""
-                className="size-9 shrink-0 rounded-full object-cover ring-1 ring-white/15"
-              />
-            ) : (
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-white text-sm font-medium text-green">
-                {svc.title.slice(0, 1).toUpperCase()}
-              </div>
-            )}
+          <li className="flex flex-wrap items-center gap-x-3 gap-y-2.5 py-3.5" key={svc.id}>
+            <Avatar image={svc.imageUrl} name={svc.title} size="md" />
             <div className="min-w-0 flex-1">
-              <p className="truncate font-medium text-white">{svc.title}</p>
-              <p className="truncate text-[13px] text-ink-faint">
-                {svc.url ?? "No destination URL"} · created{" "}
-                {new Date(svc.createdAt).toLocaleDateString()}
-              </p>
+              <p className="truncate text-table font-medium text-fg">{svc.title}</p>
+              {svc.oncallGroup ? (
+                <p className="truncate text-small text-fg-muted">
+                  A source: pages {svc.oncallGroup.name} in {svc.oncallGroup.teamName} ·{" "}
+                  <Link
+                    className="link"
+                    to={`/dashboard/teams/${encodeURIComponent(svc.oncallGroup.teamId)}/sources/${svc.id}`}
+                  >
+                    open the source
+                  </Link>
+                </p>
+              ) : (
+                <p className="truncate text-small text-fg-muted tabular-nums">
+                  {svc.url ?? "No destination URL"} · created{" "}
+                  {new Date(svc.createdAt).toLocaleDateString()}
+                </p>
+              )}
             </div>
             <div className="flex w-full flex-wrap gap-2 pl-12 sm:w-auto sm:shrink-0 sm:justify-end sm:pl-0">
-              <button
-                type="button"
+              <Button
                 disabled={!svc.webhookUrl}
+                onClick={() => void copy(svc)}
+                size="sm"
                 title={
                   svc.webhookUrl
                     ? "Copy webhook URL"
                     : "Rotate this legacy token once to make its URL copyable"
                 }
-                onClick={() => void copy(svc)}
-                className={rowButton}
               >
-                {copiedId === svc.id ? "Copied" : "Copy webhook"}
-              </button>
-              <button
-                type="button"
-                disabled={busyId === svc.id}
-                onClick={() => editService(svc)}
-                className={rowButton}
-              >
+                <StableCopyLabel copied={copiedId === svc.id} label="Copy webhook" />
+              </Button>
+              <Button disabled={busy?.id === svc.id} onClick={() => editService(svc)} size="sm">
                 Edit
-              </button>
-              <button
-                type="button"
-                disabled={busyId === svc.id}
+              </Button>
+              <Button
+                disabled={busy?.id === svc.id}
+                loading={busy?.id === svc.id && busy.kind === "rotate"}
                 onClick={() => void rotate(svc)}
-                className={rowButton}
+                size="sm"
               >
                 Rotate token
-              </button>
-              <button
-                type="button"
-                disabled={busyId === svc.id}
+              </Button>
+              <Button
+                disabled={busy?.id === svc.id}
+                loading={busy?.id === svc.id && busy.kind === "remove"}
                 onClick={() => void remove(svc)}
-                className={rowDangerButton}
+                size="sm"
+                variant="danger"
               >
                 Delete
-              </button>
+              </Button>
             </div>
           </li>
         ))}

@@ -3,14 +3,15 @@ import type {
   ApiTokenCreatedResponse,
   ApiTokenCreateInput,
   ApiTokenDto,
+  AppCreateResponse,
   AppDto,
+  AppPreviewDto,
   AppShareInput,
   AppSharingInput,
-  BillingDto,
-  BillingRedirectResponse,
   DeviceAuthorizationRequestDto,
   DeviceDto,
   EventDto,
+  InboxActivityPageDto,
   LiveActivityDto,
   OncallGroupCreateInput,
   OncallGroupDto,
@@ -22,10 +23,11 @@ import type {
   OncallSettingsDto,
   OncallSettingsUpdateInput,
   OncallShiftDto,
-  PricingPlansDto,
+  PendingTeamInviteDto,
   ServiceCreatedResponse,
   ServiceCreateInput,
   ServiceDto,
+  ServiceReceivedDto,
   ServiceUpdateInput,
   TeamCreateInput,
   TeamDto,
@@ -137,15 +139,27 @@ export const api = {
       body: JSON.stringify(input),
     }),
   deleteService: (id: string) => request<{ ok: true }>(`/api/services/${id}`, { method: "DELETE" }),
+  /** The newest requests a service received, and what Hark did with each. Owner and team admins only. */
+  listServiceReceived: (serviceId: string, limit = 20) =>
+    request<{ received: ServiceReceivedDto[] }>(
+      `/api/services/${id(serviceId)}/received?limit=${limit}`,
+    ),
+  /** A team's sources: the services that page one of its on-call groups. */
+  listTeamServices: (teamId: string) =>
+    request<{ services: ServiceDto[] }>(`/api/teams/${id(teamId)}/services`),
   listDevices: () => request<{ devices: DeviceDto[] }>("/api/devices"),
   removeDevice: (id: string) => request<{ ok: true }>(`/api/devices/${id}`, { method: "DELETE" }),
-  getBilling: () => request<BillingDto>("/api/billing"),
-  getPricingPlans: () => request<PricingPlansDto>("/api/billing/plans"),
-  openBillingPortal: () =>
-    request<BillingRedirectResponse>("/api/billing/portal", { method: "POST" }),
   listEvents: (limit = 50) => request<{ events: EventDto[] }>(`/api/events?limit=${limit}`),
   listLiveActivities: () => request<{ activities: LiveActivityDto[] }>("/api/activities"),
+  /** Everything delivered to the viewer, newest first; `notification:` ids came from an agent. */
+  listActivityFeed: (filter: "all" | "notification" | "live_activity" | "response" = "all") =>
+    request<InboxActivityPageDto>(`/api/activity-feed?filter=${filter}`),
   listApps: () => request<{ apps: AppDto[] }>("/api/apps"),
+  /** The name and icon a site gives itself, to prefill a new app. */
+  previewApp: (url: string) => send<AppPreviewDto>("/api/apps/preview", "POST", { url }),
+  /** Adds an app to the caller's own apps; the same address again updates its name and icon. */
+  createApp: (input: { name: string; url: string; iconUrl?: string }) =>
+    send<AppCreateResponse>("/api/apps", "POST", input),
   updateAppSharing: (id: string, input: AppSharingInput) =>
     request<{ app: AppDto }>(`/api/apps/${id}`, {
       method: "PATCH",
@@ -185,13 +199,15 @@ export const api = {
       "POST",
     ),
   getTeamInvite: (code: string) => request<TeamInvitePreviewDto>(`/api/team-invites/${id(code)}`),
+  /** Open invites addressed to the signed-in person's email, for teams they aren't on. */
+  listPendingInvites: () =>
+    request<{ invites: PendingTeamInviteDto[] }>("/api/team-invites/pending"),
+  /** Joins by invite ID, for an invite addressed to the signed-in person; no link needed. */
+  acceptPendingInvite: (inviteId: string) =>
+    send<TeamJoinResponse>(`/api/team-invites/pending/${id(inviteId)}/accept`, "POST"),
   acceptTeamInvite: (code: string) =>
     send<TeamJoinResponse>(`/api/team-invites/${id(code)}/accept`, "POST"),
   listTeamApps: (teamId: string) => request<{ apps: AppDto[] }>(`/api/teams/${id(teamId)}/apps`),
-  startTeamCheckout: (teamId: string) =>
-    send<BillingRedirectResponse>(`/api/teams/${id(teamId)}/billing/checkout`, "POST"),
-  openTeamBillingPortal: (teamId: string) =>
-    send<BillingRedirectResponse>(`/api/teams/${id(teamId)}/billing/portal`, "POST"),
 
   // On-call
   listOncallGroups: (teamId: string) =>
@@ -204,6 +220,9 @@ export const api = {
     send<{ group: OncallGroupDto }>(`/api/oncall/${id(groupId)}`, "PATCH", input),
   deleteOncallGroup: (groupId: string) => send<unknown>(`/api/oncall/${id(groupId)}`, "DELETE"),
   getMyOncall: () => request<OncallMeResponse>("/api/oncall/me"),
+  /** Rings only the caller's own devices, to prove Hark reaches them. It never pages anyone else. */
+  ringMe: (groupId: string) =>
+    send<OncallPageCreateResponse>("/api/oncall/test-page", "POST", { groupId }),
   /** The signed-in person's paging preferences; they apply in every group. */
   getOncallSettings: () => request<{ settings: OncallSettingsDto }>("/api/oncall/settings"),
   updateOncallSettings: (input: OncallSettingsUpdateInput) =>
@@ -217,9 +236,14 @@ export const api = {
     ),
   createOncallPage: (groupId: string, input: OncallPageCreateInput) =>
     send<OncallPageCreateResponse>(`/api/oncall/${id(groupId)}/pages`, "POST", input),
-  listTeamPages: (teamId: string, options: { status?: "open" | "all"; cursor?: string } = {}) => {
+  listTeamPages: (
+    teamId: string,
+    options: { status?: "open" | "all"; cursor?: string; limit?: number; q?: string } = {},
+  ) => {
     const query = new URLSearchParams({ status: options.status ?? "open" });
     if (options.cursor) query.set("cursor", options.cursor);
+    if (options.limit) query.set("limit", String(options.limit));
+    if (options.q?.trim()) query.set("q", options.q.trim());
     return request<OncallPageListResponse>(`/api/teams/${id(teamId)}/pages?${query}`);
   },
   getPage: (pageId: string) => request<{ page: OncallPageDto }>(`/api/pages/${id(pageId)}`),

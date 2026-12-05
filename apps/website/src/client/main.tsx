@@ -4,6 +4,11 @@ import { BrowserRouter } from "react-router";
 import "./index.css";
 import { App } from "./App";
 
+// Development only: keeps a record of layout shifts (window.__harkShifts).
+if (import.meta.env.DEV) {
+  void import("./dev/layout-shift").then((probe) => probe.watchLayoutShifts());
+}
+
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing #root element");
 

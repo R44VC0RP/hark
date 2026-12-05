@@ -1,7 +1,6 @@
 import type {
   ApiTokenDto,
   AppDto,
-  BillingDto,
   DeviceDto,
   EventDto,
   LiveActivityDto,
@@ -10,12 +9,18 @@ import type {
   ServiceDto,
   TeamDto,
 } from "@hark/contracts";
-import { createContext, useContext } from "react";
+import { createContext, useContext, useEffect, useRef } from "react";
 import type { OncallMeResponse } from "./api";
 
+/** Open pages in one team: every open one, and how many nobody has acknowledged. */
+export interface OpenPageCount {
+  open: number;
+  triggered: number;
+}
+
 /**
- * Everything the dashboard tabs share. The layout loads it once and keeps it
- * fresh, so switching tabs never refetches or flashes "Loading…".
+ * Everything the dashboard screens share. The layout loads it once and keeps
+ * it fresh, so moving between screens never refetches or flashes "Loading…".
  */
 export interface DashboardData {
   user: { id: string; name: string; email: string; image?: string | null };
@@ -25,25 +30,45 @@ export interface DashboardData {
   devices: DeviceDto[] | null;
   apiTokens: ApiTokenDto[] | null;
   apps: AppDto[] | null;
-  /** `"unsupported"` when the server predates teams; the tab stays hidden. */
+  /** `"unsupported"` when the server predates teams; team navigation stays hidden. */
   teams: TeamDto[] | "unsupported" | null;
   teamsError: string | null;
-  billing: BillingDto | null;
   /** `null` until loaded, or when the viewer is in no team. */
   oncall: OncallMeResponse | null;
   mcpClients: OAuthClientGrantDto[] | null;
+  /**
+   * Open pages per team as the team's own screens last saw them (every page,
+   * not only the ones that paged the viewer). Teams that haven't been opened
+   * in this visit fall back to `oncall.pages`.
+   */
+  teamOpenPages: Record<string, OpenPageCount>;
+  reportTeamOpenPages: (teamId: string, count: OpenPageCount) => void;
   refresh: () => Promise<void>;
   refreshActivity: () => Promise<void>;
   refreshOncall: () => Promise<void>;
+  refreshTeams: () => Promise<void>;
+  /** Devices only: cheap enough to poll while a setup step waits for the iPhone. */
+  refreshDevices: () => Promise<void>;
+  refreshApps: () => Promise<void>;
+  /** Agent tokens and MCP clients: polled while a setup step waits for an agent to connect. */
+  refreshAgents: () => Promise<void>;
   setApps: React.Dispatch<React.SetStateAction<AppDto[] | null>>;
   setTeams: React.Dispatch<React.SetStateAction<TeamDto[] | "unsupported" | null>>;
   setApiTokens: React.Dispatch<React.SetStateAction<ApiTokenDto[] | null>>;
   setMcpClients: (clients: OAuthClientGrantDto[]) => void;
-  /** Opens the new-service dialog; the created webhook is revealed above the tab. */
+  /** Opens the new-service dialog; the created webhook is revealed above the screen. */
   createService: () => void;
   editService: (service: ServiceDto) => void;
-  /** Shows a rotated webhook URL above the tab. */
+  /** Shows a rotated webhook URL above the screen. */
   revealRotated: (response: ServiceCreatedResponse) => void;
+}
+
+/**
+ * The viewer's own webhooks: services that notify them. A service that pages
+ * a team's on-call group is that team's source and is listed there instead.
+ */
+export function personalWebhooks(services: ServiceDto[] | null): ServiceDto[] {
+  return (services ?? []).filter((service) => !service.oncallGroup);
 }
 
 export const DashboardContext = createContext<DashboardData | null>(null);
@@ -52,19 +77,6 @@ export function useDashboard(): DashboardData {
   const value = useContext(DashboardContext);
   if (!value) throw new Error("useDashboard must be used inside the dashboard layout");
   return value;
-}
-
-/** Notifications used this month, from the billing limits and what's left. */
-export function notificationUsage(billing: BillingDto | null): {
-  used: number;
-  limit: number;
-  unlimited: boolean;
-} | null {
-  if (!billing) return null;
-  const limit = billing.limits.notificationsPerMonth;
-  const remaining = billing.usage.notificationsRemaining;
-  if (remaining === null) return { used: 0, limit, unlimited: true };
-  return { used: Math.max(0, limit - remaining), limit, unlimited: false };
 }
 
 /** Open pages for the viewer, unacknowledged first. */
@@ -79,4 +91,66 @@ export function openPages(oncall: OncallMeResponse | null) {
           ? -1
           : 1,
     );
+}
+
+/** Open pages in a team: the team screens' own count when known, else the viewer's pages. */
+export function teamOpenCount(
+  data: Pick<DashboardData, "teamOpenPages" | "oncall">,
+  teamId: string,
+): OpenPageCount {
+  const reported = data.teamOpenPages[teamId];
+  if (reported) return reported;
+  const mine = openPages(data.oncall).filter((page) => page.teamId === teamId);
+  return {
+    open: mine.length,
+    triggered: mine.filter((page) => page.status === "triggered").length,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Workspace: Personal, or one team. `/dashboard` opens the one used last.
+// ---------------------------------------------------------------------------
+
+const WORKSPACE_KEY = "hark.dashboard.workspace";
+export const PERSONAL_WORKSPACE = "personal";
+
+/** The team in a dashboard path, or `null` on personal screens. */
+export function teamIdFromPath(pathname: string): string | null {
+  const match = /^\/dashboard\/teams\/([^/]+)/.exec(pathname);
+  const id = match?.[1];
+  return id && id !== "new" ? decodeURIComponent(id) : null;
+}
+
+/** `"personal"`, a team id, or `null` when nothing was chosen yet. */
+export function readWorkspace(): string | null {
+  try {
+    return window.localStorage.getItem(WORKSPACE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function writeWorkspace(value: string): void {
+  try {
+    window.localStorage.setItem(WORKSPACE_KEY, value);
+  } catch {
+    // Private windows can refuse storage; the dashboard then opens the first team.
+  }
+}
+
+/**
+ * Calls `callback` every `intervalMs` while `active`, skipping hidden tabs.
+ * Setup steps use it to watch for the real thing (a device, a request, a
+ * join) more often than the dashboard's own 10 second refresh.
+ */
+export function usePoll(callback: () => unknown, active: boolean, intervalMs = 3000): void {
+  const latest = useRef(callback);
+  latest.current = callback;
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") void latest.current();
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [active, intervalMs]);
 }

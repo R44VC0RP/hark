@@ -1,0 +1,339 @@
+/* ==========================================================================
+   Hark UI: tokens and the few shared recipes built from them.
+
+   Everything a dashboard screen looks like comes from here and from the
+   components in this folder. Tokens are named by role, never by colour.
+   Dark is the only set of values so far; a light theme is a second set under
+   `[data-ui][data-theme="light"]`, and nothing else has to change.
+
+   The folder imports nothing from the app, so it can become a package.
+   ========================================================================== */
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/inter-variable.woff2") format("woff2");
+}
+
+/* Arial resized to Inter's metrics: text set before the font arrives takes the
+   same space, so the swap moves nothing. */
+@font-face {
+  font-family: "Inter Fallback";
+  src: local("Arial");
+  ascent-override: 90.49%;
+  descent-override: 22.56%;
+  line-gap-override: 0%;
+  size-adjust: 107.06%;
+}
+
+[data-ui] {
+  color-scheme: dark;
+
+  /* Surfaces, from the outside in. The shell is the app; the well is pressed
+     into it and holds the page; controls are raised from either. */
+  --ui-shell: #181818;
+  --ui-well: #0d0d0d;
+  --ui-pit: #0b0b0b;
+  --ui-track: #1a1a1a;
+  --ui-band: #181818;
+  --ui-control: #262626;
+  --ui-control-hover: #2d2d2d;
+  --ui-control-press: #1c1c1c;
+  --ui-overlay: #1f1f1f;
+  --ui-fill: #242424;
+  --ui-hover: #131313;
+
+  /* Lines: a divider, and the border of anything with an edge. */
+  --ui-edge: #2a2a2a;
+  --ui-edge-strong: #383838;
+  --ui-edge-focus: #525252;
+  /* The two edge lights of the deboss: one pixel, low alpha, nothing more. */
+  --ui-edge-light: rgb(255 255 255 / 0.055);
+  --ui-edge-dark: rgb(0 0 0 / 0.55);
+
+  /* Text: one family of neutrals. */
+  --ui-fg: #f4f4f4;
+  --ui-fg-muted: #a3a3a3;
+  --ui-fg-disabled: #6e6e6e;
+
+  /* The primary action is neutral: light, with dark text. */
+  --ui-primary: #ededed;
+  --ui-primary-hover: #ffffff;
+  --ui-primary-press: #cfcfcf;
+  --ui-primary-fg: #111111;
+
+  /* Colour only where it carries meaning. */
+  --ui-tint: #1769d8;
+  --ui-tint-fg: #7fb0ff;
+  --ui-critical: #e54939;
+  --ui-critical-fg: #f58577;
+  --ui-warning: #e8cc56;
+  --ui-notice: #9c50e3;
+  --ui-calm: #0d9586;
+  --ui-ok: #17b366;
+  --ui-ok-fg: #4fd18d;
+  --ui-ok-wash: #042014;
+  --ui-brand: #5ed8b7;
+
+  /* Floating layers only. */
+  --ui-float: 0 8px 24px rgb(0 0 0 / 0.42), 0 1px 2px rgb(0 0 0 / 0.5);
+  --ui-scrim: rgb(0 0 0 / 0.56);
+
+  /* Motion: four durations and two curves. Exits take about two thirds. */
+  --ui-dur-press: 100ms;
+  --ui-dur-quick: 150ms;
+  --ui-dur-move: 200ms;
+  --ui-dur-page: 280ms;
+  --ui-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ui-ease-in-out: cubic-bezier(0.45, 0, 0.25, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-ui] {
+    --ui-dur-press: 0.01ms;
+    --ui-dur-quick: 80ms;
+    --ui-dur-move: 0.01ms;
+    --ui-dur-page: 80ms;
+  }
+}
+
+@theme inline {
+  --font-ui: "Inter", "Inter Fallback", ui-sans-serif, system-ui, sans-serif;
+
+  --color-shell: var(--ui-shell);
+  --color-well: var(--ui-well);
+  --color-pit: var(--ui-pit);
+  --color-track: var(--ui-track);
+  --color-band: var(--ui-band);
+  --color-control: var(--ui-control);
+  --color-control-hover: var(--ui-control-hover);
+  --color-control-press: var(--ui-control-press);
+  --color-overlay: var(--ui-overlay);
+  --color-fill: var(--ui-fill);
+  --color-hover: var(--ui-hover);
+  --color-edge: var(--ui-edge);
+  --color-edge-strong: var(--ui-edge-strong);
+  --color-edge-focus: var(--ui-edge-focus);
+  --color-fg: var(--ui-fg);
+  --color-fg-muted: var(--ui-fg-muted);
+  --color-fg-disabled: var(--ui-fg-disabled);
+  --color-primary: var(--ui-primary);
+  --color-primary-hover: var(--ui-primary-hover);
+  --color-primary-press: var(--ui-primary-press);
+  --color-primary-fg: var(--ui-primary-fg);
+  --color-tint: var(--ui-tint);
+  --color-tint-fg: var(--ui-tint-fg);
+  --color-critical: var(--ui-critical);
+  --color-critical-fg: var(--ui-critical-fg);
+  --color-warning: var(--ui-warning);
+  --color-notice: var(--ui-notice);
+  --color-calm: var(--ui-calm);
+  --color-ok: var(--ui-ok);
+  --color-ok-fg: var(--ui-ok-fg);
+  --color-ok-wash: var(--ui-ok-wash);
+  --color-brand: var(--ui-brand);
+  --color-scrim: var(--ui-scrim);
+
+  --radius-inner: 5px;
+  --radius-badge: 6px;
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-well: 16px;
+
+  --shadow-float: var(--ui-float);
+
+  /* Type: five sizes, each with its line height. */
+  --text-title: 1.375rem;
+  --text-title--line-height: 1.75rem;
+  --text-body: 0.9375rem;
+  --text-body--line-height: 1.375rem;
+  --text-table: 0.875rem;
+  --text-table--line-height: 1.25rem;
+  --text-small: 0.8125rem;
+  --text-small--line-height: 1.125rem;
+  --text-micro: 0.75rem;
+  --text-micro--line-height: 1rem;
+}
+
+/* The deboss. Raised: anything you press or type in. One border, one pixel of
+   light along the inside top, one pixel of dark underneath. */
+@utility raised {
+  border: 1px solid var(--ui-edge-strong);
+  background-color: var(--ui-control);
+  box-shadow:
+    inset 0 1px 0 var(--ui-edge-light),
+    0 1px 0 var(--ui-edge-dark);
+  &:is([aria-invalid="true"]) {
+    border-color: var(--ui-critical);
+  }
+  &:is(input, textarea):focus,
+  &:has(> input[type="search"]:focus),
+  &[data-state="open"] {
+    border-color: var(--ui-edge-focus);
+  }
+  &:is(input, textarea)[aria-invalid="true"]:focus {
+    border-color: var(--ui-critical);
+  }
+}
+
+/* Pressed: it goes in. The fill darkens toward the well and the top shades. */
+@utility pressed {
+  background-color: var(--ui-control-press);
+  box-shadow: inset 0 1px 2px var(--ui-edge-dark);
+}
+
+/* The light primary button's edges, at the same strength. */
+@utility raised-primary {
+  border: 1px solid var(--ui-primary);
+  background-color: var(--ui-primary);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.6),
+    0 1px 0 var(--ui-edge-dark);
+}
+
+/* Sunk: wells, tracks, unchecked boxes, the selected segment. Darker than its
+   parent (the fill is set beside it), one border, a pixel of shade inside the
+   top and a faint lighter line along the outside bottom. */
+@utility sunk {
+  border: 1px solid var(--ui-edge-strong);
+  box-shadow:
+    inset 0 1px 0 rgb(0 0 0 / 0.5),
+    0 1px 0 var(--ui-edge-light);
+}
+
+/* Motion, by what moves. */
+@utility t-press {
+  transition-property: background-color, box-shadow, transform;
+  transition-duration: var(--ui-dur-press);
+  transition-timing-function: var(--ui-ease-out);
+}
+@utility t-quick {
+  transition-property: color, background-color, border-color, box-shadow, opacity;
+  transition-duration: var(--ui-dur-quick);
+  transition-timing-function: var(--ui-ease-out);
+}
+@utility t-move {
+  transition-property: transform, translate, scale, width, height, opacity, stroke-dashoffset;
+  transition-duration: var(--ui-dur-move);
+  transition-timing-function: var(--ui-ease-in-out);
+}
+@utility t-page {
+  transition-property: opacity, transform, translate, scale;
+  transition-duration: var(--ui-dur-page);
+  transition-timing-function: var(--ui-ease-out);
+}
+
+/* The document, when a screen built with this system is on it. Set from the
+   first frame by /ui-boot.js, so the shell colour is what paints first. */
+html[data-ui] {
+  overflow: hidden;
+  scrollbar-gutter: auto;
+  background-color: var(--ui-shell);
+}
+
+html[data-ui] body {
+  background: var(--ui-shell);
+  color: var(--ui-fg);
+  font-family: var(--font-ui);
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
+  font-feature-settings: "cv11", "calt";
+}
+
+html[data-ui] .hark-dither {
+  display: none;
+}
+
+/* No blue focus rings or flashing outlines anywhere; focused inputs use a
+   quiet neutral edge shift on the component itself. */
+[data-ui] :focus,
+[data-ui] :focus-visible {
+  outline: none;
+}
+
+/* A link in running text. */
+@utility link {
+  cursor: pointer;
+  color: var(--ui-tint-fg);
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 3px;
+  transition: text-decoration-color var(--ui-dur-quick) var(--ui-ease-out);
+  &:hover {
+    text-decoration-color: currentcolor;
+  }
+}
+
+/* No ring of its own: a field whose wrapper shows it instead (a search field with an icon
+   inside it), and a container that takes focus only so the keyboard starts inside it. */
+[data-ui] [data-focus="wrapped"]:focus-visible,
+[data-ui] [data-focus="container"]:focus-visible {
+  outline: none;
+}
+
+[data-ui] ::selection {
+  background: var(--ui-tint);
+  color: #ffffff;
+}
+
+/* Arrivals. Content that replaces a placeholder fades in where it stands; a
+   floating layer fades and rises four pixels from its trigger; the sidebar
+   sheet eases in from the edge it belongs to. */
+@utility fade-in {
+  transition: opacity var(--ui-dur-page) var(--ui-ease-out);
+  @starting-style {
+    opacity: 0;
+  }
+}
+@utility pop-in {
+  transition:
+    opacity var(--ui-dur-move) var(--ui-ease-out),
+    translate var(--ui-dur-move) var(--ui-ease-out);
+  @starting-style {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+}
+@utility sheet-in {
+  transition:
+    opacity var(--ui-dur-page) var(--ui-ease-out),
+    translate var(--ui-dur-page) var(--ui-ease-out);
+  @starting-style {
+    opacity: 0;
+    translate: -12px 0;
+  }
+}
+
+/* A region that scrolls keeps its gutter, so content never moves sideways
+   when the scrollbar comes or goes. */
+@utility scroll-area {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ui-edge-strong) transparent;
+}
+
+/* The only two things that loop: a spinner, and a placeholder's breath. */
+@utility spin {
+  animation: ui-spin 0.7s linear infinite;
+}
+@utility shimmer {
+  animation: ui-shimmer 1.6s var(--ui-ease-in-out) infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+@keyframes ui-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+
+@keyframes ui-shimmer {
+  50% {
+    opacity: 0.55;
+  }
+}

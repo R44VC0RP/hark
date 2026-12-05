@@ -1,5 +1,5 @@
-import type { EventDto } from "@hark/contracts";
-import { CopyField } from "./CopyField";
+import type { DeviceDto, EventDto } from "@hark/contracts";
+import { CopyField, type Tone, StatusDot as UiStatusDot } from "../ui";
 
 /** Pieces shared by the dashboard's Overview and its other tabs. */
 
@@ -10,108 +10,21 @@ export function curlExample(webhookUrl: string): string {
     `curl -X POST ${webhookUrl} \\`,
     `  -H 'Content-Type: application/json' \\`,
     `  -H 'Idempotency-Key: unique-event-id' \\`,
-    `  -d '{ "body": "Deploy finished ✅" }'`,
+    `  -d '{ "body": "Deploy finished" }'`,
   ].join("\n");
 }
 
-/** A one-line command or URL on a dark code panel with a copy button. */
+/** A one-line command or URL in a sunk field with a copy button. */
 export function CopyLine({ value, label }: { value: string; label: string }) {
-  return (
-    <div className="rounded-2xl bg-code py-0.5 pr-0.5 pl-4 shadow-[inset_0_0_0_1px_rgb(255_255_255/0.08)]">
-      <CopyField label={label} value={value} />
-    </div>
-  );
+  return <CopyField copyLabel="Copy" label={label} value={value} />;
 }
 
-/** Notifications used vs the monthly allowance, as a bar. */
-export function UsageMeter({
-  used,
-  limit,
-  unlimited,
-}: {
-  used: number;
-  limit: number;
-  unlimited: boolean;
-}) {
-  const ratio = unlimited || limit <= 0 ? 0 : Math.min(1, used / limit);
-  const fill = ratio >= 1 ? "bg-danger-strong" : ratio >= 0.8 ? "bg-warn" : "bg-mint";
-  return (
-    <div>
-      <p className="flex items-baseline gap-1.5">
-        <span className="text-[26px] leading-none font-medium tracking-[-0.015em] text-white tabular-nums">
-          {numberFormat.format(used)}
-        </span>
-        <span className="text-[15px] text-ink-muted">
-          {unlimited ? "sent · unlimited" : `of ${numberFormat.format(limit)}`}
-        </span>
-      </p>
-      {unlimited ? null : (
-        <div aria-hidden="true" className="mt-3 h-2 overflow-hidden rounded-full bg-white/12">
-          <div
-            className={`h-full rounded-full ${fill} transition-[width] duration-500 ease-out motion-reduce:transition-none`}
-            style={{ width: `${Math.max(ratio * 100, used > 0 ? 1.5 : 0)}%` }}
-          />
-        </div>
-      )}
-      {unlimited ? null : (
-        <p className="mt-2 text-[13px] text-ink-faint tabular-nums">
-          {numberFormat.format(Math.max(0, limit - used))} left this month
-        </p>
-      )}
-    </div>
-  );
-}
-
-/** Circular progress for the setup checklist. */
-export function ProgressRing({ done, total }: { done: number; total: number }) {
-  const radius = 24;
-  const circumference = 2 * Math.PI * radius;
-  const progress = total === 0 ? 0 : done / total;
-  return (
-    <span className="relative grid size-16 shrink-0 place-items-center">
-      <svg aria-hidden="true" className="absolute inset-0 -rotate-90" viewBox="0 0 64 64">
-        <circle
-          cx="32"
-          cy="32"
-          fill="none"
-          r={radius}
-          stroke="rgb(255 255 255 / 0.14)"
-          strokeWidth="5"
-        />
-        <circle
-          className="transition-[stroke-dashoffset] duration-700 ease-out motion-reduce:transition-none"
-          cx="32"
-          cy="32"
-          fill="none"
-          r={radius}
-          stroke="var(--color-mint)"
-          strokeDasharray={circumference}
-          strokeDashoffset={circumference * (1 - progress)}
-          strokeLinecap="round"
-          strokeWidth="5"
-        />
-      </svg>
-      <span className="text-[15px] font-medium text-white tabular-nums">
-        {done}/{total}
-      </span>
-    </span>
-  );
-}
-
-function StatusDot({ status }: { status: string }) {
-  const color =
-    status === "accepted" || status === "delivered"
-      ? "bg-mint"
-      : status === "withdrawn"
-        ? "bg-info"
-        : status === "failed"
-          ? "bg-danger-strong"
-          : status === "partial" || status === "withdraw_partial"
-            ? "bg-warn"
-            : status === "processing"
-              ? "bg-info"
-              : "bg-idle";
-  return <span className={`${color} size-2 rounded-full`} aria-hidden="true" />;
+function deliveryTone(status: string): Tone {
+  if (status === "accepted" || status === "delivered") return "ok";
+  if (status === "withdrawn" || status === "processing") return "info";
+  if (status === "failed") return "critical";
+  if (status === "partial" || status === "withdraw_partial") return "warning";
+  return "neutral";
 }
 
 function ActivityAvatar({ activityEvent }: { activityEvent: EventDto }) {
@@ -120,26 +33,47 @@ function ActivityAvatar({ activityEvent }: { activityEvent: EventDto }) {
       {activityEvent.imageUrl ? (
         <img
           alt=""
-          className="size-9 rounded-full object-cover ring-1 ring-white/15"
+          className="size-9 rounded-full border border-edge-strong object-cover"
+          height={36}
           src={activityEvent.imageUrl}
+          width={36}
         />
       ) : (
-        <span className="grid size-9 place-items-center rounded-full bg-white/12 text-sm font-medium text-white">
+        <span className="grid size-9 place-items-center rounded-full border border-edge-strong bg-control text-small font-medium text-fg-muted">
           {activityEvent.serviceTitle.slice(0, 1).toUpperCase()}
         </span>
       )}
-      <span className="absolute -right-0.5 -bottom-0.5 grid size-3.5 place-items-center rounded-full bg-paper">
-        <StatusDot status={activityEvent.status} />
+      <span className="absolute -right-0.5 -bottom-0.5 grid size-3.5 place-items-center rounded-full bg-well">
+        <UiStatusDot tone={deliveryTone(activityEvent.status)} />
       </span>
     </span>
   );
 }
 
-export function isFailedEvent(activityEvent: EventDto): boolean {
-  return activityEvent.status === "failed" || activityEvent.status === "no_devices";
+/** When the account's first active iPhone signed in (epoch ms), or `null` with none. */
+export function phoneSince(devices: DeviceDto[] | null): number | null {
+  const times = (devices ?? [])
+    .filter((device) => device.active)
+    .map((device) => new Date(device.createdAt).getTime());
+  return times.length > 0 ? Math.min(...times) : null;
 }
 
-export function activityLabel(activityEvent: EventDto): string {
+export type DeliveryIssue = "failed" | "no_phone" | "before_phone" | null;
+
+export function deliveryIssue(activityEvent: EventDto, since: number | null): DeliveryIssue {
+  if (activityEvent.status === "failed") return "failed";
+  if (activityEvent.status !== "no_devices") return null;
+  return since !== null && new Date(activityEvent.createdAt).getTime() < since
+    ? "before_phone"
+    : "no_phone";
+}
+
+export function isFailedEvent(activityEvent: EventDto, since: number | null): boolean {
+  const issue = deliveryIssue(activityEvent, since);
+  return issue === "failed" || issue === "no_phone";
+}
+
+export function activityLabel(activityEvent: EventDto, since: number | null = null): string {
   if (activityEvent.status === "accepted" || activityEvent.status === "delivered") {
     return `Accepted for ${activityEvent.deliveredCount} ${activityEvent.deliveredCount === 1 ? "device" : "devices"}`;
   }
@@ -148,23 +82,34 @@ export function activityLabel(activityEvent: EventDto): string {
   if (activityEvent.status === "partial") {
     return `Partially accepted for ${activityEvent.deliveredCount} devices`;
   }
-  if (activityEvent.status === "no_devices") return "No active devices";
+  if (activityEvent.status === "no_devices") {
+    return deliveryIssue(activityEvent, since) === "before_phone"
+      ? "Arrived before your iPhone signed in"
+      : "No iPhone was signed in";
+  }
   if (activityEvent.status === "processing") return "Processing";
   return "Failed";
 }
 
 /** One webhook delivery attempt in an activity list. */
-export function ActivityItem({ activityEvent }: { activityEvent: EventDto }) {
+export function ActivityItem({
+  activityEvent,
+  since,
+}: {
+  activityEvent: EventDto;
+  since: number | null;
+}) {
+  const issue = deliveryIssue(activityEvent, since);
   return (
     <li className="flex gap-3 py-3.5">
       <ActivityAvatar activityEvent={activityEvent} />
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-4">
-          <p className="truncate leading-5 font-medium text-white">
+          <p className="truncate text-table font-medium text-fg">
             {activityEvent.serviceTitle} · {activityEvent.title}
           </p>
           <time
-            className="shrink-0 text-[13px] text-ink-faint"
+            className="shrink-0 text-small text-fg-muted tabular-nums"
             dateTime={activityEvent.createdAt}
             title={new Date(activityEvent.createdAt).toLocaleString()}
           >
@@ -174,11 +119,17 @@ export function ActivityItem({ activityEvent }: { activityEvent: EventDto }) {
             })}
           </time>
         </div>
-        <p className="mt-0.5 truncate text-sm leading-5 text-ink-muted">{activityEvent.body}</p>
+        <p className="mt-0.5 truncate text-small text-fg-muted">{activityEvent.body}</p>
         <p
-          className={`mt-0.5 text-[13px] leading-5 ${isFailedEvent(activityEvent) ? "text-danger" : "text-ink-faint"}`}
+          className={`mt-0.5 text-micro ${
+            issue === "failed"
+              ? "text-critical-fg"
+              : issue === "no_phone"
+                ? "text-warning"
+                : "text-fg-muted"
+          }`}
         >
-          {activityLabel(activityEvent)}
+          {activityLabel(activityEvent, since)}
           {activityEvent.error ? ` · ${activityEvent.error}` : ""}
         </p>
       </div>
