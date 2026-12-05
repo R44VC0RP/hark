@@ -712,7 +712,10 @@ export function DeckCard({
                         muted={muted}
                         onExpand={() => onOpenAttachment(item, att)}
                         onToggleMute={() => setMuted((prev) => !prev)}
-                        prewarm={stackPosition === 1 && index === 0}
+                        prewarm={
+                          (isTopCard && index === mediaIndex + 1) ||
+                          (stackPosition === 1 && index === 0)
+                        }
                         showTestIds={isTopCard && index === mediaIndex}
                         width={mediaWidth}
                       />
@@ -1247,11 +1250,11 @@ function MediaSlide({
   const downloadState = useAttachmentDownload(isPreview ? null : attachment);
   const [retryCount, setRetryCount] = useState(0);
 
-  // Download active media and pre-warm the next card's first image.
+  // Download active media, the next carousel slide, and the next card's first item (videos up to 15 MiB).
   const shouldDownload =
     !isPreview &&
     Boolean(attachment.path) &&
-    (active || (!isVideo && prewarm)) &&
+    (active || (prewarm && (!isVideo || attachment.size <= 15 * 1024 * 1024))) &&
     downloadState.status === "idle";
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: retryCount explicitly re-triggers download.

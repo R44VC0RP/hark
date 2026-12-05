@@ -127,18 +127,20 @@ async function writeWithAccessibility(key: string, value: string): Promise<void>
     return;
   }
 
-  SecureStore.setItem(key, value, KEYCHAIN_OPTIONS);
+  await SecureStore.setItemAsync(key, value, KEYCHAIN_OPTIONS);
   await SecureStore.deleteItemAsync(backupKey, KEYCHAIN_OPTIONS).catch(() => {});
 }
 
 const authStorage = {
   getItem(key: string): string | null {
+    // Fast path: once read or written in this process, avoid blocking the JS
+    // thread with synchronous iOS Keychain IPC on every API call and render.
+    if (memoryCache.has(key)) {
+      const cached = memoryCache.get(key) ?? null;
+      return key === COOKIE_KEY && cached ? keepSessionCookieReadable(cached) : cached;
+    }
     const result = readKeychainRaw(key);
     if (!result.ok) {
-      if (memoryCache.has(key)) {
-        const cached = memoryCache.get(key) ?? null;
-        return key === COOKIE_KEY && cached ? keepSessionCookieReadable(cached) : cached;
-      }
       if (key === COOKIE_KEY) lastCookieReadLocked = true;
       return null;
     }
