@@ -1,6 +1,8 @@
+import type { TeamInvitePreviewDto } from "@hark/contracts";
 import * as AppleAuthentication from "expo-apple-authentication";
 import * as Device from "expo-device";
-import { Redirect } from "expo-router";
+import { Redirect, useLocalSearchParams } from "expo-router";
+import * as SecureStore from "expo-secure-store";
 import { useEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
@@ -13,8 +15,12 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { isDeviceSetUp, registerThisDevice } from "../src/lib/account";
 import { trackAppEvent } from "../src/lib/analytics";
+import { api } from "../src/lib/api";
 import { signInWithApple } from "../src/lib/apple-auth";
 import { authClient, useSession } from "../src/lib/auth";
+import { deviceNoun } from "../src/lib/layout";
+import { continuedWithoutNotifications } from "../src/lib/setup";
+import { PENDING_JOIN_CODE_KEY } from "../src/lib/teams";
 import { Text } from "../src/ui/text";
 import { colors, radius, space } from "../src/ui/tokens";
 
@@ -71,13 +77,40 @@ function useSignedInRoute(signedIn: boolean): "/inbox" | "/home" | undefined {
       .then((setUp) => {
         if (!current) return;
         if (setUp) void registerThisDevice().catch(() => {});
-        setRoute(setUp ? "/inbox" : "/home");
+        setRoute(setUp || continuedWithoutNotifications() ? "/inbox" : "/home");
       });
     return () => {
       current = false;
     };
   }, [signedIn]);
   return signedIn ? route : undefined;
+}
+
+/**
+ * The invite waiting for this sign-in: the code a join link passed along, or
+ * the one saved when a join link opened signed out (it reopens after sign-in,
+ * app/_layout.tsx). `undefined` while it is being read, `null` without one
+ * (or when its preview can't load: the join sheet explains after sign-in).
+ */
+function usePendingInvite(signedOut: boolean): TeamInvitePreviewDto | null | undefined {
+  const { invite: passed } = useLocalSearchParams<{ invite?: string }>();
+  const [invite, setInvite] = useState<TeamInvitePreviewDto | null>();
+  useEffect(() => {
+    if (!signedOut || simulatorPreview) {
+      setInvite(null);
+      return;
+    }
+    let current = true;
+    void (async () => {
+      const code = passed || (await SecureStore.getItemAsync(PENDING_JOIN_CODE_KEY));
+      const preview = code ? await api.previewTeamInvite(code).catch(() => null) : null;
+      if (current) setInvite(preview);
+    })();
+    return () => {
+      current = false;
+    };
+  }, [signedOut, passed]);
+  return invite;
 }
 
 /**
@@ -109,6 +142,7 @@ export default function SignInScreen() {
   }, [error]);
 
   const signedInRoute = useSignedInRoute(Boolean(session));
+  const invite = usePendingInvite(!isPending && !session);
 
   // Keep the sign-in screen mounted until the native authorization code is
   // exchanged and its revocation token is safely stored server-side.
@@ -186,9 +220,14 @@ export default function SignInScreen() {
           </Text>
         </View>
 
-        <View style={styles.hero}>
+        {/*
+          With an invite waiting, the hero says whose team this sign-in joins.
+          It stays empty for the moment the invite is read, so the general
+          message never flashes first.
+        */}
+        <View style={[styles.hero, invite === undefined && styles.heroReading]}>
           <Text style={styles.headline} variant="brandHero">
-            Let the important things find you.
+            {invite ? `Join ${invite.teamName} on Hark.` : "Let the important things find you."}
           </Text>
           <Text
             color="secondaryLabel"
@@ -196,7 +235,11 @@ export default function SignInScreen() {
             style={styles.message}
             variant="body"
           >
-            Sign in to receive source-branded notifications from every service you connect.
+            {invite
+              ? invite.emailHint
+                ? `${invite.invitedBy} invited ${invite.emailHint}. Sign in with that address to join the team on this ${deviceNoun}.`
+                : `${invite.invitedBy} invited you. Sign in to join the team on this ${deviceNoun}.`
+              : "Sign in to receive source-branded notifications from every service you connect."}
           </Text>
         </View>
       </ScrollView>
@@ -321,6 +364,9 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "center",
     paddingVertical: space.xxxl,
+  },
+  heroReading: {
+    opacity: 0,
   },
   headline: {
     maxWidth: 340,

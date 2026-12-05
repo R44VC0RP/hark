@@ -23,10 +23,14 @@ import type {
   LiveActivityPushToStartTokenInput,
   LiveActivityUpdateTokenInput,
   OncallGroupDto,
+  OncallPageCreateResponse,
   OncallPageDto,
   OncallSettingsDto,
   OncallSettingsUpdateInput,
   OncallShiftDto,
+  PendingTeamInviteDto,
+  ServiceCreatedResponse,
+  ServiceDto,
   TeamDto,
   TeamInviteCreateResponse,
   TeamInviteDto,
@@ -84,6 +88,12 @@ export const api = {
     request<{ activityId: string; deviceId: string }>("/api/devices/live-activity/update-token", {
       method: "POST",
       body: JSON.stringify(input),
+    }),
+  listServices: () => request<{ services: ServiceDto[] }>("/api/services"),
+  createService: (title: string) =>
+    request<ServiceCreatedResponse>("/api/services", {
+      method: "POST",
+      body: JSON.stringify({ title }),
     }),
   listEvents: (limit = 20) => request<{ events: EventDto[] }>(`/api/events?limit=${limit}`),
   listPendingInteractions: () =>
@@ -213,6 +223,15 @@ export const api = {
   /** Public: works signed out. */
   previewTeamInvite: (code: string) =>
     request<TeamInvitePreviewDto>(`/api/team-invites/${encodeURIComponent(code)}`),
+  /** Open invites bound to the signed-in person's verified address, for teams they're not on. */
+  listPendingInvites: () =>
+    request<{ invites: PendingTeamInviteDto[] }>("/api/team-invites/pending"),
+  /** 404 when it was used, revoked or expired since. */
+  acceptPendingInvite: (inviteId: string) =>
+    request<TeamJoinResponse>(`/api/team-invites/pending/${encodeURIComponent(inviteId)}/accept`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
   acceptTeamInvite: (code: string) =>
     request<TeamJoinResponse>(`/api/team-invites/${encodeURIComponent(code)}/accept`, {
       method: "POST",
@@ -238,6 +257,15 @@ export const api = {
       `/api/teams/${encodeURIComponent(teamId)}/pages?${query.toString()}`,
     );
   },
+  /**
+   * Rings the caller's own devices with a test page on one of their groups.
+   * 200 with `deduplicated` and the same page when asked again within 10 s.
+   */
+  sendTestPage: (groupId: string) =>
+    request<OncallPageCreateResponse>("/api/oncall/test-page", {
+      method: "POST",
+      body: JSON.stringify({ groupId }),
+    }),
   getPage: (id: string) => request<{ page: OncallPageDto }>(`/api/pages/${encodeURIComponent(id)}`),
   /** 409 when someone else acknowledged first. */
   acknowledgePage: (id: string) =>

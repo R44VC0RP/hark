@@ -39,6 +39,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     for context in connectionOptions.urlContexts {
       route(context, through: appDelegate)
     }
+
+    // A universal link that launched the app (an invite's https://hark.fyi/join/… link).
+    for activity in connectionOptions.userActivities {
+      continueActivity(activity, through: appDelegate)
+    }
   }
 
   func sceneDidBecomeActive(_ scene: UIScene) {
@@ -64,6 +69,13 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
   }
 
+  /// Universal links while the app runs. With scenes, iOS hands them to the
+  /// scene instead of the app delegate, so without this they were dropped.
+  func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+    guard let appDelegate = UIApplication.shared.delegate as? AppDelegate else { return }
+    continueActivity(userActivity, through: appDelegate)
+  }
+
   private func forward(_ response: UNNotificationResponse, attempt: Int = 0) {
     let center = UNUserNotificationCenter.current()
     if let delegate = center.delegate {
@@ -74,6 +86,12 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
       self?.forward(response, attempt: attempt + 1)
     }
+  }
+
+  /// Expo's app delegate passes it to React Native's linking and to
+  /// expo-linking, which keeps it as the launch URL on a cold start.
+  private func continueActivity(_ activity: NSUserActivity, through appDelegate: AppDelegate) {
+    _ = appDelegate.application(UIApplication.shared, continue: activity, restorationHandler: { _ in })
   }
 
   private func route(_ context: UIOpenURLContext, through appDelegate: AppDelegate) {

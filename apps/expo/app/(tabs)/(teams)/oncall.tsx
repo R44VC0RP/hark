@@ -30,6 +30,8 @@ import {
   previewTeams,
   previewViewer,
 } from "../../../src/lib/inbox-preview";
+import { isPad } from "../../../src/lib/layout";
+import { pagingSetupRemaining, pagingTeams, useDeviceReadiness } from "../../../src/lib/setup";
 import { escalationPolicySummary, isUnsupportedRoute, onPageClaimed } from "../../../src/lib/teams";
 import { spoken } from "../../../src/ui/a11y";
 import { Avatar } from "../../../src/ui/avatar";
@@ -87,7 +89,7 @@ export default function OncallScreen() {
   const { data: session } = useSession();
   const router = useRouter();
   const directory = useDirectory();
-  const params = useLocalSearchParams<{ team?: string; name?: string }>();
+  const params = useLocalSearchParams<{ team?: string; name?: string; setup?: string }>();
   const teamId = typeof params.team === "string" && params.team ? params.team : null;
   const viewerId = simulatorPreview ? previewViewer.userId : session?.user.id;
   const [me, setMe] = useState<OncallMeDto | null>(null);
@@ -155,6 +157,18 @@ export default function OncallScreen() {
 
   // Someone else claimed a page.
   useEffect(() => onPageClaimed(() => void reload()), [reload]);
+
+  // The rotation notice (`hark://oncall?setup=1`) opens On Call with its
+  // paging steps on top when something is left to set up on this device
+  // (plain On Call otherwise); once, so Back from them stays on On Call.
+  const [readiness] = useDeviceReadiness();
+  useEffect(() => {
+    if (params.setup !== "1" || !readiness || !directory) return;
+    router.setParams({ setup: undefined });
+    if (pagingSetupRemaining(pagingTeams(directory.teams), readiness)) {
+      router.push("/paging-setup");
+    }
+  }, [params.setup, readiness, directory, router]);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), TICK_MS);
@@ -285,7 +299,11 @@ export default function OncallScreen() {
 
             {!teamId && settings ? (
               <Section
-                footer="Pages break through Focus with an alarm sound. Critical Alerts also ring through silent mode."
+                footer={
+                  isPad
+                    ? "Pages break through Focus with an alarm sound. Critical Alerts also ring when muted."
+                    : "Pages break through Focus with an alarm sound. Critical Alerts also ring through silent mode."
+                }
                 prominent
                 title="Paging"
               >

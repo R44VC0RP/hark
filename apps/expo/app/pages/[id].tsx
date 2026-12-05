@@ -426,7 +426,8 @@ export default function PageSheet() {
   useEffect(() => {
     if (params.intent !== "escalate" || intentHandled.current || !page) return;
     intentHandled.current = true;
-    if (page.status === "triggered") escalate(page);
+    // A test page never escalates (the server refuses), so its Escalate does nothing.
+    if (page.status === "triggered" && !page.test) escalate(page);
   }, [escalate, page, params.intent]);
 
   const resolve = () => {
@@ -475,7 +476,8 @@ export default function PageSheet() {
   // The primary action is always on the bar itself: when the three items
   // don't fit, Resolve and Escalate fold into More Actions; once
   // acknowledged, the dimmed "Acknowledged" gives way before Resolve would.
-  const foldToolbar = triggered && !toolbar.fits(OPEN_TOOLBAR);
+  // A test page has no Escalate: Resolve and Acknowledge always fit.
+  const foldToolbar = triggered && !page?.test && !toolbar.fits(OPEN_TOOLBAR);
   // Folded, the menu says what it is ("More") whenever that fits beside
   // Acknowledge; a bare "⋯" read as decoration (R3V-01).
   const labelFold = foldToolbar && toolbar.fits(FOLDED_TOOLBAR);
@@ -541,6 +543,11 @@ export default function PageSheet() {
               {page.body ? (
                 <Text selectable variant="body">
                   {page.body}
+                </Text>
+              ) : null}
+              {page.test ? (
+                <Text color="secondaryLabel" variant="footnote">
+                  A test page. It rings only you and never escalates.
                 </Text>
               ) : null}
             </View>
@@ -623,7 +630,10 @@ export default function PageSheet() {
               <Section
                 footer={
                   ringing.length > 0
-                    ? `Ringing ${ringing.map((ring) => ring.person.name).join(", ")} until someone acknowledges.`
+                    ? page.test
+                      ? // A test rings only its owner, and nobody else can acknowledge it.
+                        "Ringing you until you acknowledge."
+                      : `Ringing ${ringing.map((ring) => ring.person.name).join(", ")} until someone acknowledges.`
                     : undefined
                 }
                 title="Timeline"
@@ -698,9 +708,11 @@ export default function PageSheet() {
                 <Stack.Toolbar.MenuAction disabled={busy !== null} onPress={resolve}>
                   Resolve…
                 </Stack.Toolbar.MenuAction>
-                <Stack.Toolbar.MenuAction disabled={busy !== null} onPress={() => escalate(page)}>
-                  Escalate
-                </Stack.Toolbar.MenuAction>
+                {page.test ? null : (
+                  <Stack.Toolbar.MenuAction disabled={busy !== null} onPress={() => escalate(page)}>
+                    Escalate
+                  </Stack.Toolbar.MenuAction>
+                )}
               </Stack.Toolbar.Menu>
             ) : (
               <Stack.Toolbar.Button
@@ -716,7 +728,7 @@ export default function PageSheet() {
             <Stack.Toolbar.Button
               accessibilityHint="Notifies the next responder now"
               disabled={busy !== null}
-              hidden={!triggered || foldToolbar}
+              hidden={!triggered || foldToolbar || page.test === true}
               onPress={() => escalate(page)}
             >
               Escalate

@@ -41,9 +41,12 @@ export function LeadingDot({
   );
 }
 
-/** "Needs a responder" while open, "Acknowledged by Ana" once someone is on it. */
+/**
+ * "Needs a responder" while open ("Test · rings only you" for a person's
+ * own test page), "Acknowledged by Ana" once someone is on it.
+ */
 export function pageStateText(page: OncallPageDto): string {
-  if (page.status === "triggered") return "Needs a responder";
+  if (page.status === "triggered") return page.test ? "Test · rings only you" : "Needs a responder";
   if (page.status === "acknowledged" && page.acknowledgedBy) {
     return `Acknowledged by ${page.acknowledgedBy.name}`;
   }

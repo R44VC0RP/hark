@@ -198,6 +198,8 @@ export default function RootLayout() {
         />
         <Stack.Screen name="join/[code]" options={sheetOptions} />
         <Stack.Screen name="critical-alerts" options={sheetOptions} />
+        <Stack.Screen name="paging-setup" options={sheetOptions} />
+        <Stack.Screen name="connect" options={sheetOptions} />
         <Stack.Screen
           name="reply/[id]"
           options={{
@@ -253,14 +255,20 @@ function LaunchNotificationResponse() {
   const pending = useRef<Notifications.NotificationResponse | null | undefined>(undefined);
   if (pending.current === undefined) {
     pending.current = Notifications.getLastNotificationResponse() ?? null;
-    if (pending.current) void Notifications.clearLastNotificationResponseAsync();
   }
+  const isActionButton =
+    pending.current !== null &&
+    pending.current.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER;
   const signedOut = !isPending && !session;
-  const ready = signedOut || (pathname !== "/" && pathname !== "/home" && rootReady(stack));
+  const ready =
+    signedOut ||
+    (pathname === "/home" && isActionButton) ||
+    (pathname !== "/" && pathname !== "/home" && rootReady(stack));
   useEffect(() => {
     const response = pending.current;
     if (!ready || !response) return;
     pending.current = null;
+    void Notifications.clearLastNotificationResponseAsync();
     void handleNotificationResponse(response);
   }, [ready]);
   return null;

@@ -17,14 +17,15 @@ import {
   useRouter,
 } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AccessibilityInfo, AppState, Linking } from "react-native";
+import { AccessibilityInfo, AppState } from "react-native";
 import { AskRow } from "../../../src/components/inbox/ask-row";
 import { ANSWER_LABELS, projectNameFor } from "../../../src/components/inbox/format";
 import { LiveActivityRow } from "../../../src/components/inbox/live-activity-row";
 import { ProjectRow } from "../../../src/components/inbox/project-row";
 import { type RequestAction, RequestRow } from "../../../src/components/inbox/request-row";
+import { NotificationsOffRow } from "../../../src/components/setup/notifications-off-row";
 import { ApiError, api } from "../../../src/lib/api";
-import { publishInboxCounts, waitingCount } from "../../../src/lib/app-directory";
+import { publishInboxCounts, useDirectory, waitingCount } from "../../../src/lib/app-directory";
 import {
   type AskInteraction,
   answerText,
@@ -57,6 +58,8 @@ import {
 import { previewActive, previewPending, previewProjects } from "../../../src/lib/inbox-preview";
 import { createFocusRefreshPolicy, createRefreshSequence } from "../../../src/lib/inbox-refresh";
 import type { InteractionAnswer } from "../../../src/lib/interactions";
+import { goTo } from "../../../src/lib/navigation";
+import { noPagesMessage, pagingTeams } from "../../../src/lib/setup";
 import { TabRootToolbar } from "../../../src/ui/account-button";
 import { EmptyState, ErrorState, isNetworkError, LoadingState } from "../../../src/ui/empty-state";
 import { List, Row, Section } from "../../../src/ui/list";
@@ -68,7 +71,6 @@ const POLL_MS = 15_000;
 /** Relative times ("4 min ago", "13 min left") move on once a minute. */
 const TICK_MS = 60_000;
 /** Where a first-run Inbox points: how to send the first webhook or request. */
-const DOCS_URL = "https://hark.fyi/docs";
 /**
  * A request that arrives while the Inbox is on screen ignores taps on its
  * answers until it has faded in (300 ms) and been on screen long enough to
@@ -180,6 +182,8 @@ export default function InboxScreen() {
   // every other request stays answerable (R4: one hung answer disabled all).
   const [sendingIds, setSendingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [now, setNow] = useState(() => Date.now());
+  const directory = useDirectory();
+  const teamsThatPage = pagingTeams(directory?.teams);
   const handled = useHandledInteractionIds();
   const settled = useSettledRequests();
   // While the Inbox is in sight, Needs You keeps every row where it is
@@ -661,6 +665,7 @@ export default function InboxScreen() {
           )
         ) : (
           <>
+            <NotificationsOffRow />
             {needsYou.length > 0 ? (
               <Section detail={waitingDetail(needsYou)} prominent title="Needs You">
                 {needsYou.map(row)}
@@ -685,14 +690,28 @@ export default function InboxScreen() {
                 ))}
               </Section>
             ) : null}
+            {/*
+              Someone a team can page learns when a page will reach them; a
+              developer gets the webhook URL in the app (no trip to Safari).
+            */}
             {empty ? (
-              <EmptyState
-                actionTitle="How to Connect a Service"
-                message="Requests, progress and notifications from your agents and scripts show up here."
-                onAction={() => void Linking.openURL(DOCS_URL).catch(() => {})}
-                symbol="tray"
-                title="Your Inbox Is Empty"
-              />
+              teamsThatPage.length > 0 ? (
+                <EmptyState
+                  actionTitle="See On Call"
+                  message={noPagesMessage(teamsThatPage, directory?.oncall, now)}
+                  onAction={() => goTo("/oncall")}
+                  symbol="bell.badge"
+                  title="No Pages Right Now"
+                />
+              ) : (
+                <EmptyState
+                  actionTitle="Connect a Service"
+                  message="Requests, progress and notifications from your agents and scripts show up here."
+                  onAction={() => router.push("/connect")}
+                  symbol="tray"
+                  title="Your Inbox Is Empty"
+                />
+              )
             ) : null}
             <Section>
               <Row

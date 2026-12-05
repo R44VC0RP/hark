@@ -186,16 +186,18 @@ export default function AppsScreen() {
     );
   }
 
-  // After joining a team (`/apps?team=`), bring its section under the header.
+  // After joining a team (`/apps?team=`), only scroll when the team section
+  // actually sits below the header: calling scrollTo({ y: 0 }) on an automatic
+  // inset scroll view scrolls past its negative resting offset and tucks the
+  // top sections under the navigation bar and stacked search field.
   useEffect(() => {
     if (!highlightReady || !highlightTeam) return;
     const timer = setTimeout(() => {
       const y = sectionOffsets.current.get(highlightTeam);
       if (y === undefined) return;
-      scrollView.current?.scrollTo({
-        y: Math.max(0, y - headerHeightRef.current),
-        animated: true,
-      });
+      const target = y - headerHeightRef.current;
+      if (target <= 120) return;
+      scrollView.current?.scrollTo({ y: target, animated: true });
     }, 250);
     return () => clearTimeout(timer);
   }, [highlightReady, highlightTeam]);

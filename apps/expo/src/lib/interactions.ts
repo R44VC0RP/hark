@@ -107,6 +107,7 @@ async function writeQueue(queue: QueuedResponse[]): Promise<void> {
   await SecureStore.setItemAsync(
     RETRY_QUEUE_KEY,
     JSON.stringify(queue.slice(-MAX_QUEUED_RESPONSES)),
+    { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY },
   );
 }
 
@@ -226,7 +227,7 @@ export async function flushInteractionResponses(): Promise<void> {
   const task = (async () => {
     while (true) {
       flushRequested = false;
-      const deviceId = await SecureStore.getItemAsync(DEVICE_ID_KEY);
+      const deviceId = await SecureStore.getItemAsync(DEVICE_ID_KEY).catch(() => null);
       if (!deviceId) return;
       const queue = await withQueueLock(() => {
         removedSinceRead = new Set();
@@ -357,6 +358,7 @@ async function writePageAckQueue(queue: QueuedPageAck[]): Promise<void> {
   await SecureStore.setItemAsync(
     PAGE_ACK_QUEUE_KEY,
     JSON.stringify(queue.slice(-MAX_QUEUED_RESPONSES)),
+    { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY },
   );
 }
 

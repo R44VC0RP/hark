@@ -9,6 +9,16 @@ import type { ConfigContext, ExpoConfig } from "expo/config";
  */
 const criticalAlerts = process.env.HARK_CRITICAL_ALERTS === "1";
 
+/**
+ * Universal links for invites: `https://hark.fyi/join/<code>` opens the app
+ * instead of Safari. Needs the Associated Domains capability on the
+ * `ceo.ryan.hark` App ID and the site's apple-app-site-association file, so
+ * it is off until `HARK_ASSOCIATED_DOMAINS=1` is set in eas.json. The app
+ * accepts those links in every build (the invite page's Smart App Banner
+ * hands them over too); this flag only adds the entitlement.
+ */
+const associatedDomains = process.env.HARK_ASSOCIATED_DOMAINS === "1";
+
 export default ({ config: _config }: ConfigContext): ExpoConfig => ({
   name: "Hark",
   slug: "hark",
@@ -24,6 +34,9 @@ export default ({ config: _config }: ConfigContext): ExpoConfig => ({
     // controls. The widget extension reads this value too (it links pods).
     deploymentTarget: "26.0",
     usesAppleSignIn: true,
+    ...(associatedDomains
+      ? { associatedDomains: ["applinks:hark.fyi", "applinks:hark.ryan.ceo"] }
+      : {}),
     icon: "./assets/icon.png",
     supportsTablet: true,
     // Communication Notifications + SiriKit. `aps-environment` is managed by

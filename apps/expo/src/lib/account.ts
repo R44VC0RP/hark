@@ -17,6 +17,8 @@ import {
 import { deviceNoun, isPad } from "./layout";
 import { refreshLiveActivityTokenSync } from "./live-activities";
 import { leaveAppTo } from "./navigation";
+import { clearSetupChoices } from "./setup";
+import { PENDING_JOIN_CODE_KEY } from "./teams";
 import { clearAllWebsiteData } from "./website-data";
 
 /**
@@ -71,10 +73,11 @@ export async function registerThisDevice(): Promise<void> {
       ...(criticalAlerts ? { criticalAlerts } : {}),
     });
 
-    await SecureStore.setItemAsync(EXPO_TOKEN_KEY, expoToken);
-    await SecureStore.setItemAsync(DEVICE_ID_KEY, registered.device.id);
+    const kc = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY };
+    await SecureStore.setItemAsync(EXPO_TOKEN_KEY, expoToken, kc);
+    await SecureStore.setItemAsync(DEVICE_ID_KEY, registered.device.id, kc);
     if (apns) {
-      await SecureStore.setItemAsync(APNS_TOKEN_KEY, apns);
+      await SecureStore.setItemAsync(APNS_TOKEN_KEY, apns, kc);
     } else {
       await SecureStore.deleteItemAsync(APNS_TOKEN_KEY);
     }
@@ -110,8 +113,13 @@ async function unregisterPushToken(): Promise<void> {
   if (expoPushToken) await api.unregisterDevice({ expoPushToken });
 }
 
-/** Forgets the device registration, queued responses, badge and web-app sessions. */
+/**
+ * Forgets the device registration, queued responses, badge, web-app sessions
+ * and the choices made in Set Up (Skip for Now, Continue Without
+ * Notifications), so the next account starts Set Up afresh.
+ */
 async function clearDevice(): Promise<void> {
+  clearSetupChoices();
   await Promise.all([
     SecureStore.deleteItemAsync(EXPO_TOKEN_KEY),
     SecureStore.deleteItemAsync(APNS_TOKEN_KEY),
@@ -135,7 +143,8 @@ async function signOut(): Promise<void> {
 
 async function deleteAccount(): Promise<void> {
   try {
-    await unregisterPushToken();
+    // Device rows cascade on user deletion; never unregister first or a failed
+    // deletion silently leaves the account active with broken notifications.
     const result = await authClient.deleteUser();
     if (result.error) {
       throw new Error(result.error.message ?? "Account deletion was not completed.");
@@ -153,7 +162,7 @@ async function deleteAccount(): Promise<void> {
  * unregistered (a moment on a good network).
  */
 export function confirmSignOut(onSigningOut?: () => void): void {
-  Alert.alert("Sign Out?", "This device will stop receiving notifications.", [
+  Alert.alert("Sign Out?", `This ${deviceNoun} will stop receiving notifications.`, [
     { text: "Cancel", style: "cancel" },
     {
       text: "Sign Out",
@@ -164,6 +173,27 @@ export function confirmSignOut(onSigningOut?: () => void): void {
       },
     },
   ]);
+}
+
+/**
+ * "Switch Account…" on an invite: asks, then signs this device out and keeps
+ * the invite, so Sign In shows it and it opens again after the next sign-in.
+ */
+export function confirmSwitchAccount(code: string, email: string): void {
+  Alert.alert(
+    "Switch Account?",
+    `You’ll sign out of ${email} on this ${deviceNoun}. The invite stays open, so you can join with another account.`,
+    [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Sign Out",
+        style: "destructive",
+        onPress: () => {
+          void SecureStore.setItemAsync(PENDING_JOIN_CODE_KEY, code).then(() => signOut());
+        },
+      },
+    ],
+  );
 }
 
 /** Asks "Delete Account?" and permanently deletes the account. */

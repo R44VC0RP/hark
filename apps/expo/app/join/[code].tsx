@@ -4,26 +4,29 @@ import { Redirect, Stack, useLocalSearchParams, useRouter } from "expo-router";
 import * as SecureStore from "expo-secure-store";
 import { useCallback, useEffect, useState } from "react";
 import { StyleSheet, useWindowDimensions, View } from "react-native";
+import { confirmSwitchAccount } from "../../src/lib/account";
 import { ApiError, api } from "../../src/lib/api";
 import { refreshDirectory } from "../../src/lib/app-directory";
 import { useSession } from "../../src/lib/auth";
 import { haptic } from "../../src/lib/haptics";
 import { PREVIEW_TEAM_ID, previewInvite } from "../../src/lib/inbox-preview";
-import { backOr } from "../../src/lib/navigation";
+import { isPad } from "../../src/lib/layout";
+import { backOr, leaveSheetThenPush } from "../../src/lib/navigation";
 import { memberCountLabel, PENDING_JOIN_CODE_KEY, roleLabel } from "../../src/lib/teams";
 import { Avatar } from "../../src/ui/avatar";
 import { EmptyState, ErrorState, isNetworkError, LoadingState } from "../../src/ui/empty-state";
-import { LabeledRow, List, Row, Section } from "../../src/ui/list";
+import { ActionRow, LabeledRow, List, Row, Section } from "../../src/ui/list";
 import { Text } from "../../src/ui/text";
 import { metrics, palette, space } from "../../src/ui/tokens";
 
 const simulatorPreview = __DEV__ && !Device.isDevice;
 const AVATAR = 64;
 /**
- * Short iPhones (SE, 667 pt): a smaller avatar, title and message, tighter
- * and with no space above, so the details and their footnote end above the
- * Join button at rest instead of under it (SS-05, the rule V-01 set for the
- * Page sheet).
+ * Short iPhones (SE, 667 pt) and iPad, whose form sheet is about 660 pt tall
+ * in a much taller window: a smaller avatar, title and message, tighter and
+ * with no space above, so the details (Joining As, Switch Account…) end above
+ * the Join button at rest instead of under it (SS-05, the rule V-01 set for
+ * the Page sheet).
  */
 const SHORT_SCREEN = 700;
 const SHORT_AVATAR = 40;
@@ -34,6 +37,13 @@ type LoadFailure = { kind: "unavailable" | "network" | "other"; message?: string
  * Join a team from an invite link (DESIGN.md 5.19): who invited you, to
  * what, and one prominent Join in the sheet's bottom toolbar. Signed out,
  * the code is saved and the invite reopens right after sign-in.
+ *
+ * The preview says how the invite relates to the person looking (`viewer`),
+ * so the sheet answers before anyone taps Join: already on the team (they
+ * accepted it on the web, or earlier here) says so and opens the team; an
+ * invite bound to another address says whose it is and offers Switch
+ * Account. Older servers answer without `viewer`; Join then finds out
+ * (403, or `joined: false`).
  */
 export default function JoinTeamSheet() {
   const { data: session, isPending } = useSession();
@@ -45,8 +55,11 @@ export default function JoinTeamSheet() {
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [alreadyMember, setAlreadyMember] = useState<{ id: string; name: string } | null>(null);
+  /** The invite is bound to another email: the server refused it for this account. */
+  const [wrongAccount, setWrongAccount] = useState(false);
   const signedOut = !isPending && !session && !simulatorPreview;
-  const short = useWindowDimensions().height < SHORT_SCREEN;
+  const { height } = useWindowDimensions();
+  const short = isPad || height < SHORT_SCREEN;
 
   useEffect(() => {
     // Remember the invite so it reopens right after sign-in.
@@ -86,7 +99,23 @@ export default function JoinTeamSheet() {
     if (!signedOut) load();
   }, [load, signedOut]);
 
-  if (signedOut) return <Redirect href="/" />;
+  // Sign In shows the invite while the person signs in.
+  if (signedOut) return <Redirect href={{ pathname: "/", params: { invite: code } }} />;
+  const email = session?.user.email ?? null;
+  const viewer = invite?.viewer;
+  /** Already on the team: told by the preview, or by Join's answer. */
+  const onTeam =
+    alreadyMember ??
+    (invite && viewer?.member && viewer.teamId
+      ? { id: viewer.teamId, name: invite.teamName }
+      : null);
+  const otherAccount = !onTeam && (wrongAccount || viewer?.emailMatches === false);
+
+  /** The team's page in Teams. */
+  const openTeam = (teamId: string) => {
+    void refreshDirectory().catch(() => {});
+    leaveSheetThenPush({ pathname: "/teams/[id]", params: { id: teamId } });
+  };
 
   /** Apps shows and highlights the team. */
   const showTeamApps = (teamId: string) => {
@@ -115,7 +144,10 @@ export default function JoinTeamSheet() {
       showTeamApps(result.team.id);
     } catch (cause) {
       haptic.error();
-      setJoinError(cause instanceof Error ? cause.message : "Couldn’t join this team.");
+      // 403: the invite was sent to another email address. Said as a notice
+      // with a way forward, not as an error under a Join that can't work.
+      if (cause instanceof ApiError && cause.status === 403) setWrongAccount(true);
+      else setJoinError(cause instanceof Error ? cause.message : "Couldn’t join this team.");
     } finally {
       setJoining(false);
     }
@@ -151,12 +183,29 @@ export default function JoinTeamSheet() {
             <View style={[styles.hero, short && styles.heroShort]}>
               <Avatar name={invite.teamName} size={short ? SHORT_AVATAR : AVATAR} />
               <Text accessibilityRole="header" align="center" variant={short ? "title2" : "title1"}>
-                {`Join ${invite.teamName} on Hark`}
+                {onTeam ? `You’re on ${onTeam.name}` : `Join ${invite.teamName} on Hark`}
               </Text>
               <Text align="center" color="secondaryLabel" variant={short ? "subheadline" : "body"}>
-                {`${invite.invitedBy} invited you. You’ll see ${invite.teamName}’s apps in Hark and can be added to its on-call rotations.`}
+                {onTeam
+                  ? "Nothing to join. The team’s apps and on-call are in Teams."
+                  : `${invite.invitedBy} invited you. You’ll see ${invite.teamName}’s apps in Hark and can be added to its on-call rotations.`}
               </Text>
             </View>
+            {/*
+              What happened after Join sits right under the hero, where it is
+              seen first; below Details it ended under the bottom toolbar.
+            */}
+            {otherAccount ? (
+              <Section>
+                <Row
+                  subtitle={`It was sent to ${invite.emailHint ?? "a different email address"}. You’re signed in as ${email ?? "another account"}.`}
+                  subtitleLines={3}
+                  symbol="person.crop.circle.badge.exclamationmark"
+                  symbolColor="danger"
+                  title="This Invite Is for Another Account"
+                />
+              </Section>
+            ) : null}
             <Section
               footer="Each team app still asks before signing you in, and you choose what it sees."
               title="Details"
@@ -165,17 +214,19 @@ export default function JoinTeamSheet() {
               <LabeledRow label="Invited By" value={invite.invitedBy} />
               <LabeledRow label="Role" value={roleLabel(invite.role)} />
               <LabeledRow label="Members" value={memberCountLabel(invite.memberCount)} />
-            </Section>
-            {alreadyMember ? (
-              <Section>
-                <Row
-                  subtitle="Nothing changed, and the invite still works for someone else."
-                  symbol="checkmark.circle.fill"
-                  symbolColor="accent"
-                  title={`You’re already on ${alreadyMember.name}`}
+              {/* For another account, the notice above already says who is signed in. */}
+              {email && !onTeam && !otherAccount ? (
+                <LabeledRow label="Joining As" value={email} />
+              ) : null}
+              {email && !onTeam && !otherAccount ? (
+                <ActionRow
+                  accessibilityHint="Signs out and keeps the invite for another account"
+                  onPress={() => confirmSwitchAccount(code, email)}
+                  symbol="person.crop.circle"
+                  title="Switch Account…"
                 />
-              </Section>
-            ) : null}
+              ) : null}
+            </Section>
             {joinError ? (
               <Text
                 accessibilityLiveRegion="polite"
@@ -192,14 +243,23 @@ export default function JoinTeamSheet() {
       {invite ? (
         <Stack.Toolbar placement="bottom">
           <Stack.Toolbar.Spacer />
-          {alreadyMember ? (
+          {onTeam ? (
             <Stack.Toolbar.Button
-              accessibilityHint={`Shows ${alreadyMember.name}’s apps`}
-              onPress={() => showTeamApps(alreadyMember.id)}
+              accessibilityHint={`Opens ${onTeam.name} in Teams`}
+              onPress={() => openTeam(onTeam.id)}
               tintColor={palette.accent}
               variant="prominent"
             >
-              Show Apps
+              Continue
+            </Stack.Toolbar.Button>
+          ) : otherAccount && email ? (
+            <Stack.Toolbar.Button
+              accessibilityHint="Signs out and keeps the invite for another account"
+              onPress={() => confirmSwitchAccount(code, email)}
+              tintColor={palette.accent}
+              variant="prominent"
+            >
+              Switch Account…
             </Stack.Toolbar.Button>
           ) : (
             <Stack.Toolbar.Button
