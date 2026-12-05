@@ -72,6 +72,8 @@ const envSchema = z.object({
   /** s3 only. */
   ATTACHMENTS_BUCKET: optionalSetting(z.string()),
   ATTACHMENTS_REGION: optionalSetting(z.string()),
+  /** s3 only: optional S3-compatible endpoint URL (e.g. https://s3.us-east-1.storage.sh). */
+  ATTACHMENTS_ENDPOINT: optionalSetting(z.string()),
   /** s3 only: the hark-attachments IAM user's key (SSM SecureStrings). */
   ATTACHMENTS_ACCESS_KEY_ID: optionalSetting(z.string()),
   ATTACHMENTS_SECRET_ACCESS_KEY: optionalSetting(z.string()),
@@ -126,6 +128,29 @@ function resolveAttachments(settings: z.infer<typeof envSchema>): {
     if (missing.length > 0) {
       return { driver: "off", problem: `ATTACHMENTS_DRIVER=s3 needs ${missing.join(", ")}` };
     }
+    const rawEndpoint = settings.ATTACHMENTS_ENDPOINT?.trim();
+    if (rawEndpoint) {
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(rawEndpoint);
+      } catch {
+        return {
+          driver: "off",
+          problem: "ATTACHMENTS_ENDPOINT must be a valid URL",
+        };
+      }
+      const allowed = production
+        ? parsedUrl.protocol === "https:"
+        : parsedUrl.protocol === "https:" || parsedUrl.protocol === "http:";
+      if (!allowed) {
+        return {
+          driver: "off",
+          problem: production
+            ? "ATTACHMENTS_ENDPOINT must use https in production"
+            : "ATTACHMENTS_ENDPOINT must use http or https",
+        };
+      }
+    }
   }
   return { driver: requested, problem: null };
 }
@@ -142,6 +167,7 @@ export const env = {
     parsed.data.ATTACHMENTS_DIR?.trim() || defaultAttachmentsDir(parsed.data.DATABASE_URL),
   ATTACHMENTS_BUCKET: parsed.data.ATTACHMENTS_BUCKET?.trim() || undefined,
   ATTACHMENTS_REGION: parsed.data.ATTACHMENTS_REGION?.trim() || "us-east-1",
+  ATTACHMENTS_ENDPOINT: parsed.data.ATTACHMENTS_ENDPOINT?.trim() || undefined,
   ATTACHMENTS_ACCESS_KEY_ID: parsed.data.ATTACHMENTS_ACCESS_KEY_ID?.trim() || undefined,
   ATTACHMENTS_SECRET_ACCESS_KEY: parsed.data.ATTACHMENTS_SECRET_ACCESS_KEY?.trim() || undefined,
   ATTACHMENTS_ALLOW_CHUNKED: ["1", "true", "yes"].includes(

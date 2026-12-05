@@ -1940,6 +1940,50 @@ describe("startup with attachment settings", () => {
         "s3",
         null,
       ],
+      [
+        {
+          ATTACHMENTS_DRIVER: "s3",
+          ATTACHMENTS_BUCKET: "b",
+          ATTACHMENTS_ACCESS_KEY_ID: "k",
+          ATTACHMENTS_SECRET_ACCESS_KEY: "s",
+          ATTACHMENTS_ENDPOINT: "not-a-url",
+        },
+        "off",
+        /ATTACHMENTS_ENDPOINT must be a valid URL/,
+      ],
+      [
+        {
+          ATTACHMENTS_DRIVER: "s3",
+          ATTACHMENTS_BUCKET: "b",
+          ATTACHMENTS_ACCESS_KEY_ID: "k",
+          ATTACHMENTS_SECRET_ACCESS_KEY: "s",
+          ATTACHMENTS_ENDPOINT: "http://s3.internal.example",
+        },
+        "off",
+        /must use https in production/,
+      ],
+      [
+        {
+          ATTACHMENTS_DRIVER: "s3",
+          ATTACHMENTS_BUCKET: "b",
+          ATTACHMENTS_ACCESS_KEY_ID: "k",
+          ATTACHMENTS_SECRET_ACCESS_KEY: "s",
+          ATTACHMENTS_ENDPOINT: "",
+        },
+        "s3",
+        null,
+      ],
+      [
+        {
+          ATTACHMENTS_DRIVER: "s3",
+          ATTACHMENTS_BUCKET: "b",
+          ATTACHMENTS_ACCESS_KEY_ID: "k",
+          ATTACHMENTS_SECRET_ACCESS_KEY: "s",
+          ATTACHMENTS_ENDPOINT: "https://s3.us-east-1.storage.sh",
+        },
+        "s3",
+        null,
+      ],
       [{}, "off", null],
     ];
     try {
@@ -1970,6 +2014,48 @@ describe("startup with attachment settings", () => {
       exit.mockRestore();
       errors.mockRestore();
       warnings.mockRestore();
+    }
+  });
+  it("forwards ATTACHMENTS_ENDPOINT into blobStore with path-style addressing", async () => {
+    const { createServer } = await import("node:http");
+    const seen: string[] = [];
+    const server = createServer((req, res) => {
+      seen.push(`${req.method} ${new URL(req.url ?? "/", "http://127.0.0.1").pathname}`);
+      res.writeHead(404, { "content-type": "application/xml" });
+      res.end("<Error><Code>NoSuchKey</Code></Error>");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Expected TCP address");
+    const endpoint = `http://127.0.0.1:${address.port}`;
+    const envMod = await import("../env");
+    const blobMod = await import("../lib/blob-store");
+    const saved = {
+      ATTACHMENTS_DRIVER: envMod.env.ATTACHMENTS_DRIVER,
+      ATTACHMENTS_BUCKET: envMod.env.ATTACHMENTS_BUCKET,
+      ATTACHMENTS_REGION: envMod.env.ATTACHMENTS_REGION,
+      ATTACHMENTS_ENDPOINT: envMod.env.ATTACHMENTS_ENDPOINT,
+      ATTACHMENTS_ACCESS_KEY_ID: envMod.env.ATTACHMENTS_ACCESS_KEY_ID,
+      ATTACHMENTS_SECRET_ACCESS_KEY: envMod.env.ATTACHMENTS_SECRET_ACCESS_KEY,
+    };
+    const prevStore = blobMod.blobStore();
+    try {
+      Object.assign(envMod.env, {
+        ATTACHMENTS_DRIVER: "s3" as const,
+        ATTACHMENTS_BUCKET: "hark-attachments",
+        ATTACHMENTS_REGION: "us-east-1",
+        ATTACHMENTS_ENDPOINT: endpoint,
+        ATTACHMENTS_ACCESS_KEY_ID: "test-key",
+        ATTACHMENTS_SECRET_ACCESS_KEY: "test-secret",
+      });
+      blobMod.setBlobStoreForTests(undefined);
+      const result = await blobMod.blobStore()?.get("asks/user_a/upl_test_1");
+      expect(result).toBeNull();
+      expect(seen).toEqual(["GET /hark-attachments/asks/user_a/upl_test_1"]);
+    } finally {
+      Object.assign(envMod.env, saved);
+      blobMod.setBlobStoreForTests(prevStore);
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 });

@@ -169,7 +169,7 @@ export interface S3BlobStoreOptions {
   region: string;
   accessKeyId: string;
   secretAccessKey: string;
-  /** Only for local checks against a fake S3; production uses the regional endpoint. */
+  /** Custom S3-compatible endpoint (e.g. Latitude Standard S3); omit for AWS regional. */
   endpoint?: string;
 }
 
@@ -350,6 +350,7 @@ export function blobStore(): BlobStore | null {
       region: env.ATTACHMENTS_REGION,
       accessKeyId: ATTACHMENTS_ACCESS_KEY_ID,
       secretAccessKey: ATTACHMENTS_SECRET_ACCESS_KEY,
+      ...(env.ATTACHMENTS_ENDPOINT ? { endpoint: env.ATTACHMENTS_ENDPOINT } : {}),
     });
   } else {
     configured = null;
