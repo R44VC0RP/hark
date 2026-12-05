@@ -30,6 +30,9 @@ export default ({ config: _config }: ConfigContext): ExpoConfig => ({
   platforms: ["ios"],
   ios: {
     bundleIdentifier: "ceo.ryan.hark",
+    ...(process.env.HARK_IOS_BUILD_NUMBER
+      ? { buildNumber: process.env.HARK_IOS_BUILD_NUMBER }
+      : {}),
     // iOS 26 is the minimum: the app is built on the system's Liquid Glass
     // controls. The widget extension reads this value too (it links pods).
     deploymentTarget: "26.0",
@@ -42,7 +45,8 @@ export default ({ config: _config }: ConfigContext): ExpoConfig => ({
     // Communication Notifications + SiriKit. `aps-environment` is managed by
     // EAS capability sync but included so bare prebuilds get push entitlements.
     entitlements: {
-      "aps-environment": "development",
+      "aps-environment":
+        process.env.EXPO_PUBLIC_APNS_ENVIRONMENT === "production" ? "production" : "development",
       "com.apple.developer.usernotifications.communication": true,
       // Without this, iOS delivers interruptionLevel "time-sensitive" pushes
       // (on-call pages) as ordinary alerts that Focus can silence.
