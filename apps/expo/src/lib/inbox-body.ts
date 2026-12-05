@@ -89,7 +89,8 @@ export interface OpenBodyLinkRuntime {
 
 async function confirmWithAlert(url: string): Promise<boolean> {
   return new Promise((resolve) => {
-    Alert.alert("Open in Another App?", url, [
+    // A web link opens Safari, not "another app" (AR1-17); the message is the real address.
+    Alert.alert(isHttpUrl(url) ? "Open Link?" : "Open in Another App?", url, [
       { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
       { text: "Open", onPress: () => resolve(true) },
     ]);

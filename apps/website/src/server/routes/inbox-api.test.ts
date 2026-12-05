@@ -1,13 +1,21 @@
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
 import type {
   AppDto,
   InboxNotificationDetailDto,
   InboxNotificationPageDto,
   InboxProjectsDto,
 } from "@hark/contracts";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
 process.env.NODE_ENV = "test";
 process.env.DATABASE_URL = ":memory:";
+const ATTACHMENTS_DIR = mkdtempSync(join(tmpdir(), "hark-inbox-api-"));
+process.env.ATTACHMENTS_DIR = ATTACHMENTS_DIR;
+afterAll(() => rmSync(ATTACHMENTS_DIR, { recursive: true, force: true }));
 
 const authState = vi.hoisted(() => ({ userId: "user_a" as string | null }));
 
@@ -615,5 +623,572 @@ describe("POST /api/apps", () => {
     } finally {
       authState.userId = "user_a";
     }
+  });
+});
+
+describe("ask attachments and history", () => {
+  const BYTES = Buffer.from("0123456789abcdefghij");
+  const SHA = createHash("sha256").update(BYTES).digest("hex");
+
+  async function seedAsk(
+    id: string,
+    upload: { id: string; kind: string; contentType: string; name: string; status?: string },
+    userId = "user_a",
+  ) {
+    const { blobStore } = await import("../lib/blob-store");
+    const blobKey = `asks/${userId}/${upload.id}`;
+    await blobStore()?.put(blobKey, Readable.from([BYTES]), { size: BYTES.length, sha256: SHA });
+    const now = new Date(BASE);
+    await db.insert(schema.askUpload).values({
+      id: upload.id,
+      userId,
+      tokenId: userId === "user_a" ? "tok_a" : "tok_b",
+      name: upload.name,
+      size: BYTES.length,
+      sha256: SHA,
+      contentType: upload.contentType,
+      kind: upload.kind,
+      blobKey,
+      status: upload.status ?? "ready",
+      createdAt: now,
+    });
+    await db.insert(schema.interaction).values({
+      id,
+      userId,
+      requesterTokenId: userId === "user_a" ? "tok_a" : "tok_b",
+      title: "Which one?",
+      prompt: "Pick.",
+      kind: "reply",
+      choices: ["reply"],
+      actionDigest: "d",
+      format: "ask",
+      priority: "soon",
+      expiresAt: new Date(Date.now() + 86_400_000),
+      createdAt: now,
+    });
+    const attachmentId = `att_${upload.id.slice(4)}`;
+    await db.insert(schema.askAttachment).values({
+      id: attachmentId,
+      interactionId: id,
+      uploadId: upload.id,
+      position: 0,
+      name: upload.name,
+    });
+    return `/api/asks/${id}/attachments/${attachmentId}`;
+  }
+
+  it("serves an attachment to its owner with ranges, caching and a locked-down policy", async () => {
+    const path = await seedAsk("int_blob_png", {
+      id: "upl_blob_png",
+      kind: "image",
+      contentType: "image/png",
+      name: 'shot "1"\r\n.png',
+    });
+    const full = await get(path);
+    expect(full.status).toBe(200);
+    expect(Buffer.from(await full.arrayBuffer()).toString()).toBe(BYTES.toString());
+    expect(Object.fromEntries(full.headers)).toMatchObject({
+      "content-type": "image/png",
+      "content-length": String(BYTES.length),
+      "accept-ranges": "bytes",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "cross-origin-resource-policy": "same-origin",
+      "cache-control": "private, max-age=86400",
+      etag: `"${SHA}"`,
+      "content-disposition": "inline; filename=\"shot 1.png\"; filename*=UTF-8''shot%201.png",
+    });
+
+    const ranged = await app.request(path, { headers: { range: "bytes=2-5" } });
+    expect(ranged.status).toBe(206);
+    expect(await ranged.text()).toBe("2345");
+    expect(ranged.headers.get("content-range")).toBe(`bytes 2-5/${BYTES.length}`);
+    expect(ranged.headers.get("content-length")).toBe("4");
+    const suffix = await app.request(path, { headers: { range: "bytes=-3" } });
+    expect(await suffix.text()).toBe("hij");
+    const unsatisfiable = await app.request(path, { headers: { range: "bytes=50-60" } });
+    expect(unsatisfiable.status).toBe(416);
+    expect(unsatisfiable.headers.get("content-range")).toBe(`bytes */${BYTES.length}`);
+    expect((await app.request(path, { headers: { range: "bytes=0-1,4-5" } })).status).toBe(416);
+
+    const cached = await app.request(path, { headers: { "if-none-match": `"${SHA}"` } });
+    expect(cached.status).toBe(304);
+    expect(await cached.text()).toBe("");
+
+    authState.userId = "user_b";
+    try {
+      const foreign = await get(path);
+      expect(foreign.status).toBe(404);
+      expect(await foreign.json()).toMatchObject({ code: "not_found" });
+    } finally {
+      authState.userId = "user_a";
+    }
+    authState.userId = null;
+    try {
+      expect((await get(path)).status).toBe(401);
+    } finally {
+      authState.userId = "user_a";
+    }
+  });
+
+  it("answers 404 when S3 has no object for a listed attachment, whether it says 404 or 403", async () => {
+    const path = await seedAsk("int_blob_s3", {
+      id: "upl_blob_s3",
+      kind: "image",
+      contentType: "image/png",
+      name: "s3.png",
+    });
+    const { NoSuchKey, S3ServiceException } = await import("@aws-sdk/client-s3");
+    const { createS3BlobStore, setBlobStoreForTests } = await import("../lib/blob-store");
+    const options = {
+      bucket: "b",
+      region: "us-east-1",
+      accessKeyId: "id",
+      secretAccessKey: "secret",
+    };
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      setBlobStoreForTests(
+        createS3BlobStore(options, {
+          send: (async () => {
+            throw new NoSuchKey({ message: "missing", $metadata: { httpStatusCode: 404 } });
+          }) as never,
+        }),
+      );
+      const missing = await get(path);
+      expect(missing.status).toBe(404);
+      expect(await missing.json()).toMatchObject({ code: "not_found" });
+
+      // Without s3:ListBucket, S3 answers 403 for a missing key.
+      setBlobStoreForTests(
+        createS3BlobStore(options, {
+          send: (async () => {
+            throw new S3ServiceException({
+              name: "AccessDenied",
+              $fault: "client",
+              $metadata: { httpStatusCode: 403 },
+              message: "Access Denied",
+            });
+          }) as never,
+        }),
+      );
+      const denied = await get(path);
+      expect(denied.status).toBe(404);
+      expect(await denied.json()).toMatchObject({ code: "not_found" });
+      expect(
+        errors.mock.calls.some((call) => /storage refused to read/.test(String(call[0]))),
+      ).toBe(true);
+    } finally {
+      setBlobStoreForTests(undefined);
+      errors.mockRestore();
+    }
+  });
+
+  it("serves unknown types as downloads and says when an attachment expired", async () => {
+    const file = await seedAsk("int_blob_file", {
+      id: "upl_blob_file",
+      kind: "file",
+      contentType: "application/octet-stream",
+      name: "page.html",
+    });
+    const download = await get(file);
+    expect(download.headers.get("content-type")).toBe("application/octet-stream");
+    expect(download.headers.get("content-disposition")).toMatch(/^attachment; /);
+    expect(download.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+
+    const gone = await seedAsk("int_blob_gone", {
+      id: "upl_blob_gone",
+      kind: "image",
+      contentType: "image/png",
+      name: "old.png",
+      status: "deleted",
+    });
+    const expired = await get(gone);
+    expect(expired.status).toBe(410);
+    expect(await expired.json()).toMatchObject({ code: "attachment_expired" });
+    const detail = (await (await get("/api/interactions/int_blob_gone")).json()) as {
+      interaction: { ask: { attachments: Array<{ path: string | null }> } };
+    };
+    expect(detail.interaction.ask.attachments[0]?.path).toBeNull();
+    expect((await get("/api/asks/int_blob_png/attachments/att_nope")).status).toBe(404);
+  });
+
+  it("meters downloads: per-account and server slots, freed after each download (security review H1)", async () => {
+    const path = await seedAsk("int_blob_slots", {
+      id: "upl_blob_slots",
+      kind: "file",
+      contentType: "application/octet-stream",
+      name: "slots.bin",
+    });
+    const { acquireDownloadSlot, DOWNLOAD_LIMITS } = await import("../lib/asks");
+    const mine = Array.from({ length: DOWNLOAD_LIMITS.concurrentPerAccount }, () =>
+      acquireDownloadSlot("user_a", null),
+    );
+    const busy = await get(path);
+    expect(busy.status).toBe(429);
+    expect(busy.headers.get("retry-after")).toBe("5");
+    expect(await busy.json()).toMatchObject({ code: "downloads_busy" });
+    for (const slot of mine) if (slot.ok) slot.release();
+
+    const server = Array.from({ length: DOWNLOAD_LIMITS.concurrentPerServer }, (_, i) =>
+      acquireDownloadSlot(`user_dl_${i}`, null),
+    );
+    expect((await get(path)).status).toBe(503);
+    for (const slot of server) if (slot.ok) slot.release();
+
+    // Every finished download gives its slot back.
+    for (let i = 0; i < DOWNLOAD_LIMITS.concurrentPerAccount + 2; i += 1) {
+      const response = await get(path);
+      expect(response.status).toBe(200);
+      await response.arrayBuffer();
+    }
+    const again = Array.from({ length: DOWNLOAD_LIMITS.concurrentPerAccount }, () =>
+      acquireDownloadSlot("user_a", null),
+    );
+    expect(again.every((slot) => slot.ok)).toBe(true);
+    for (const slot of again) if (slot.ok) slot.release();
+  });
+
+  it("keeps the download pool fair: a few accounts can't take every slot (security review N1)", async () => {
+    const { acquireDownloadSlot, DOWNLOAD_LIMITS } = await import("../lib/asks");
+    const { blobStore } = await import("../lib/blob-store");
+    // 1 MiB, so a download stays open until it is read.
+    const big = Buffer.alloc(1024 * 1024, 7);
+    const sha = createHash("sha256").update(big).digest("hex");
+    await blobStore()?.put("asks/user_a/upl_blob_fair", Readable.from([big]), {
+      size: big.length,
+      sha256: sha,
+    });
+    const now = new Date(BASE);
+    await db.insert(schema.askUpload).values({
+      id: "upl_blob_fair",
+      userId: "user_a",
+      tokenId: "tok_a",
+      name: "fair.bin",
+      size: big.length,
+      sha256: sha,
+      contentType: "application/octet-stream",
+      kind: "file",
+      blobKey: "asks/user_a/upl_blob_fair",
+      status: "ready",
+      createdAt: now,
+    });
+    await db.insert(schema.interaction).values({
+      id: "int_blob_fair",
+      userId: "user_a",
+      requesterTokenId: "tok_a",
+      title: "Ten files",
+      prompt: "P",
+      kind: "reply",
+      choices: ["reply"],
+      actionDigest: "d",
+      format: "ask",
+      expiresAt: new Date(Date.now() + 86_400_000),
+      createdAt: now,
+    });
+    await db.insert(schema.askAttachment).values({
+      id: "att_blob_fair",
+      interactionId: "int_blob_fair",
+      uploadId: "upl_blob_fair",
+      position: 0,
+      name: "fair.bin",
+    });
+    const path = "/api/asks/int_blob_fair/attachments/att_blob_fair";
+    const max = DOWNLOAD_LIMITS.concurrentPerServer;
+    const perAccount = DOWNLOAD_LIMITS.concurrentPerAccount;
+    const held: Array<() => void> = [];
+    const evicted: string[] = [];
+    const fake = (userId: string, id: string) => {
+      const slot = acquireDownloadSlot(userId, null, () => evicted.push(id));
+      expect(slot.ok).toBe(true);
+      if (slot.ok) held.push(slot.release);
+    };
+    const releaseAll = () => {
+      for (const release of held.splice(0)) release();
+    };
+    const warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => {
+      releaseAll();
+      warnings.mockRestore();
+    });
+
+    // The reviewer's attack on the real pool: accounts at 12 each hold every slot.
+    for (let n = 0; n < max; n += 1) {
+      fake(
+        `user_flood_${Math.floor(n / perAccount)}`,
+        `flood_${Math.floor(n / perAccount)}-${n % perAccount}`,
+      );
+    }
+    // An account at its own cap is told so, and ends no one else's download.
+    expect(acquireDownloadSlot("user_flood_1", null)).toMatchObject({
+      ok: false,
+      scope: "account",
+    });
+    expect(evicted).toEqual([]);
+    // A person opens an ask with ten attachments: all ten are served at once,
+    // each ending the newest download of an account holding more.
+    const mine: Response[] = [];
+    for (let i = 0; i < 10; i += 1) {
+      const response = await get(path);
+      expect(response.status).toBe(200);
+      mine.push(response);
+    }
+    expect(evicted).toEqual(Array.from({ length: 10 }, (_, i) => `flood_${i}-${perAccount - 1}`));
+    expect(warnings.mock.calls.flat().join("\n")).toMatch(
+      /\[limits\] Download slots: .*ended the newest/,
+    );
+
+    // Now user_a holds the most: a newcomer holding none cuts user_a's newest download.
+    releaseAll();
+    evicted.length = 0;
+    for (let n = mine.length; n < max; n += 1) fake(`user_one_${n}`, `one_${n}`);
+    fake("user_newcomer", "newcomer");
+    expect(evicted).toEqual([]);
+    const sizes = await Promise.all(
+      mine.map((response) =>
+        response.arrayBuffer().then(
+          (body) => body.byteLength,
+          () => -1,
+        ),
+      ),
+    );
+    expect(sizes.slice(0, 9)).toEqual(Array(9).fill(big.length));
+    expect(sizes[9]).not.toBe(big.length);
+
+    // Only an account holding as many as every other holder is refused.
+    releaseAll();
+    for (let n = 0; n < max; n += 1) fake(`user_one_${n}`, `one_${n}`);
+    evicted.length = 0;
+    expect(acquireDownloadSlot("user_one_0", null)).toMatchObject({ ok: false, scope: "server" });
+    const last = await get(path);
+    expect(last.status).toBe(200);
+    expect(evicted).toEqual(["one_0"]);
+    expect((await last.arrayBuffer()).byteLength).toBe(big.length);
+  });
+
+  it("answers HEAD from the row without reading storage (security review N6)", async () => {
+    const path = await seedAsk("int_blob_head", {
+      id: "upl_blob_head",
+      kind: "file",
+      contentType: "application/octet-stream",
+      name: "head.bin",
+    });
+    const { blobStore } = await import("../lib/blob-store");
+    const store = blobStore();
+    if (!store) throw new Error("no store");
+    const read = vi.spyOn(store, "get");
+    try {
+      const head = await app.request(path, { method: "HEAD" });
+      expect(head.status).toBe(200);
+      expect(head.headers.get("content-length")).toBe(String(BYTES.length));
+      expect(head.headers.get("etag")).toBe(`"${SHA}"`);
+      expect(head.headers.get("content-type")).toBe("application/octet-stream");
+      const partial = await app.request(path, { method: "HEAD", headers: { range: "bytes=0-3" } });
+      expect(partial.status).toBe(206);
+      expect(partial.headers.get("content-range")).toBe(`bytes 0-3/${BYTES.length}`);
+      expect(partial.headers.get("content-length")).toBe("4");
+      expect(read).not.toHaveBeenCalled();
+      // GET still reads.
+      expect(Buffer.from(await (await get(path)).arrayBuffer())).toEqual(BYTES);
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it("stops an account's downloads at its daily egress budget, counting bytes sent", async () => {
+    const path = await seedAsk("int_blob_egress", {
+      id: "upl_blob_egress",
+      kind: "file",
+      contentType: "application/octet-stream",
+      name: "egress.bin",
+    });
+    const { DOWNLOAD_LIMITS, recordEgress, resetEgressForTests } = await import("../lib/asks");
+    resetEgressForTests();
+    try {
+      // Just under the budget: one more download is allowed, and its bytes count.
+      recordEgress("user_a", DOWNLOAD_LIMITS.dailyEgressBytes - 5);
+      const last = await get(path);
+      expect(last.status).toBe(200);
+      await last.arrayBuffer();
+      const over = await get(path);
+      expect(over.status).toBe(429);
+      expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(86_000);
+      expect(await over.json()).toMatchObject({ code: "quota_exceeded", limit: "egress" });
+      // A 304 sends nothing and stays allowed.
+      const cached = await app.request(path, { headers: { "if-none-match": `"${SHA}"` } });
+      expect(cached.status).toBe(304);
+    } finally {
+      resetEgressForTests();
+    }
+  });
+
+  it("cuts off a download the phone stops reading, and frees its slot", async () => {
+    const { serve } = await import("@hono/node-server");
+    const { request } = await import("node:http");
+    const { DOWNLOAD_PACE, acquireDownloadSlot, DOWNLOAD_LIMITS } = await import("../lib/asks");
+    const { blobStore } = await import("../lib/blob-store");
+    const big = Buffer.alloc(8 * 1024 * 1024, 9);
+    const sha = createHash("sha256").update(big).digest("hex");
+    await blobStore()?.put("asks/user_a/upl_blob_pace", Readable.from([big]), {
+      size: big.length,
+      sha256: sha,
+    });
+    const now = new Date(BASE);
+    await db.insert(schema.askUpload).values({
+      id: "upl_blob_pace",
+      userId: "user_a",
+      tokenId: "tok_a",
+      name: "big.bin",
+      size: big.length,
+      sha256: sha,
+      contentType: "application/octet-stream",
+      kind: "file",
+      blobKey: "asks/user_a/upl_blob_pace",
+      status: "ready",
+      createdAt: now,
+    });
+    await db.insert(schema.interaction).values({
+      id: "int_blob_pace",
+      userId: "user_a",
+      requesterTokenId: "tok_a",
+      title: "Big",
+      prompt: "P",
+      kind: "reply",
+      choices: ["reply"],
+      actionDigest: "d",
+      format: "ask",
+      expiresAt: new Date(Date.now() + 86_400_000),
+      createdAt: now,
+    });
+    await db.insert(schema.askAttachment).values({
+      id: "att_blob_pace",
+      interactionId: "int_blob_pace",
+      uploadId: "upl_blob_pace",
+      position: 0,
+      name: "big.bin",
+    });
+    const saved = { ...DOWNLOAD_PACE };
+    Object.assign(DOWNLOAD_PACE, { idleMs: 200, checkEveryMs: 20 });
+    const warnings = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let port = 0;
+    const server = await new Promise<{ close: (done: () => void) => void }>((resolve) => {
+      const started = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" }, (info) => {
+        port = info.port;
+        resolve(started);
+      });
+    });
+    try {
+      // The phone reads the first chunk, then stops; a paused socket never
+      // notices the close, so the test watches the server free the slot.
+      let received = 0;
+      let complete = false;
+      const req = request(
+        {
+          host: "127.0.0.1",
+          port,
+          path: "/api/asks/int_blob_pace/attachments/att_blob_pace",
+          headers: { cookie: "x" },
+        },
+        (res) => {
+          res.once("data", (chunk: Buffer) => {
+            received += chunk.length;
+            res.pause();
+          });
+          res.on("end", () => {
+            complete = true;
+          });
+        },
+      );
+      req.on("error", () => undefined);
+      req.end();
+      await vi.waitFor(() => expect(received).toBeGreaterThan(0));
+      const begun = Date.now();
+      await vi.waitFor(
+        () => {
+          const held = Array.from({ length: DOWNLOAD_LIMITS.concurrentPerAccount }, () =>
+            acquireDownloadSlot("user_a", null),
+          );
+          const free = held.every((slot) => slot.ok);
+          for (const slot of held) if (slot.ok) slot.release();
+          expect(free).toBe(true);
+        },
+        { timeout: 3_000, interval: 50 },
+      );
+      expect(Date.now() - begun).toBeLessThan(3_000);
+      expect(complete).toBe(false);
+      // The cut is logged for the pre-enable monitoring.
+      expect(warnings.mock.calls.flat().join("\n")).toMatch(
+        /\[limits\] Downloads: cut a reader that stopped or slowed \(idle\)/,
+      );
+      req.destroy();
+    } finally {
+      warnings.mockRestore();
+      Object.assign(DOWNLOAD_PACE, saved);
+      await new Promise<void>((done) => server.close(() => done()));
+    }
+  });
+
+  it("words ask answers in History and links them to the ask", async () => {
+    const now = new Date(BASE + 3_600_000);
+    const row = (id: string, values: Record<string, unknown>) => ({
+      id,
+      userId: "user_a",
+      requesterTokenId: "tok_a",
+      title: `History ${id}`,
+      prompt: "P",
+      kind: "choice",
+      choices: ["A"],
+      actionDigest: "d",
+      format: "ask",
+      priority: "soon",
+      expiresAt: now,
+      createdAt: now,
+      respondedAt: now,
+      ...values,
+    });
+    const long = Array.from({ length: 8 }, (_, index) => `Option number ${index} with words`);
+    await db.insert(schema.interaction).values([
+      row("int_hist_one", {
+        status: "answered",
+        answer: { type: "options", options: ["Wait"], recommended: true },
+      }),
+      row("int_hist_many", {
+        status: "answered",
+        answer: { type: "options", options: long, recommended: false },
+      }),
+      row("int_hist_yes", { status: "yes", kind: "yes_no", primaryLabel: "Merge Now" }),
+      row("int_hist_no", { status: "no", kind: "yes_no", secondaryLabel: null }),
+      row("int_hist_more", { status: "more_context", answer: { type: "more_context" } }),
+      row("int_hist_dismissed", { status: "dismissed", answer: { type: "dismissed" } }),
+      row("int_hist_replied", {
+        status: "replied",
+        kind: "reply",
+        answer: { type: "text", text: "x" },
+      }),
+      row("int_hist_classic", { status: "approved", kind: "approval", format: null }),
+    ]);
+    const items: Array<{ id: string; result: string | null; askId?: string | null }> = [];
+    for (let page = 0; page < 5; page += 1) {
+      const response = (await (
+        await get(`/api/activity-feed?filter=response&page=${page}`)
+      ).json()) as {
+        items: typeof items;
+      };
+      items.push(...response.items);
+      if (response.items.length < 20) break;
+    }
+    const result = (id: string) => items.find((item) => item.id === `response:${id}`);
+    expect(result("int_hist_one")).toMatchObject({ result: "Wait", askId: "int_hist_one" });
+    const many = result("int_hist_many")?.result ?? "";
+    expect(many.endsWith("…")).toBe(true);
+    expect(many.length).toBe(81);
+    expect(result("int_hist_yes")?.result).toBe("Merge Now");
+    expect(result("int_hist_no")?.result).toBe("No");
+    expect(result("int_hist_more")?.result).toBe("Asked for More Context");
+    expect(result("int_hist_dismissed")?.result).toBe("Dismissed");
+    expect(result("int_hist_replied")?.result).toBe("Replied");
+    expect(result("int_hist_classic")).toMatchObject({ result: "Approved" });
+    expect(result("int_hist_classic")).not.toHaveProperty("askId");
   });
 });

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   type AgentNotificationDto,
   type AgentNotificationWithdrawResponse,
+  API_ERROR_CODE_NOT_FOUND,
   agentNotificationCreateSchema,
   type BillingDto,
   type InboxInteractionDto,
@@ -13,7 +14,7 @@ import {
   interactionResponseSchema,
   liveActivityInteractionResponseSchema,
 } from "@hark/contracts";
-import { and, desc, eq, gt, inArray, isNull, lte } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "../db";
 import {
@@ -29,6 +30,14 @@ import {
 } from "../db/schema";
 import { failureBucket, track } from "../lib/analytics";
 import { resolveNotificationApp } from "../lib/apps";
+import {
+  acquireWaitSlot,
+  afterInteractionClosed,
+  answerFor,
+  askDetailsOf,
+  closeTime,
+  expireInteractionIfNeeded,
+} from "../lib/asks";
 import { getBilling } from "../lib/billing";
 import { newId } from "../lib/id";
 import { deliverInteractionCallbacks } from "../lib/interaction-callbacks";
@@ -56,15 +65,18 @@ import { raisePageFor } from "./oncall";
 
 type InteractionRow = typeof interaction.$inferSelect;
 
-const MAX_OPEN_WAITS_PER_TOKEN = 20;
-/** Open `/interactions/:id/wait` long-polls per API token. */
-const openWaits = new Map<string, number>();
-
 function digest(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-function toDto(row: InteractionRow): InteractionDto {
+/**
+ * `viewerTokenId` is set on agent reads: an ask's details (body, links,
+ * attachments, context) go only to the token that created it (spec review
+ * S3-2). Session reads by the owner always include them.
+ */
+function toDto(row: InteractionRow, viewerTokenId?: string): InteractionDto {
+  const withAsk =
+    row.format === "ask" && (viewerTokenId === undefined || row.requesterTokenId === viewerTokenId);
   return {
     id: row.id,
     title: row.title,
@@ -85,28 +97,24 @@ function toDto(row: InteractionRow): InteractionDto {
     createdAt: row.createdAt.toISOString(),
     respondedAt: row.respondedAt?.toISOString() ?? null,
     canceledAt: row.canceledAt?.toISOString() ?? null,
+    ...(withAsk ? { ask: askDetailsOf(row) } : {}),
   };
 }
 
+/** Lazily expires a pending prompt past its expiry; only the winning update reports the close. */
 async function expireIfNeeded(row: InteractionRow): Promise<InteractionRow> {
-  if (row.status !== "pending" || row.expiresAt > new Date()) return row;
-  const [expired] = await db
-    .update(interaction)
-    .set({ status: "expired" })
-    .where(
-      and(
-        eq(interaction.id, row.id),
-        eq(interaction.status, "pending"),
-        lte(interaction.expiresAt, new Date()),
-      ),
-    )
-    .returning();
-  if (expired) {
+  return expireInteractionIfNeeded(row, (expired) => {
     void resolveInteractionLiveActivity(expired);
-    return expired;
-  }
-  const [current] = await db.select().from(interaction).where(eq(interaction.id, row.id)).limit(1);
-  return current ?? row;
+  });
+}
+
+/**
+ * closed_at when a prompt leaves pending: set for token-created prompts (the
+ * ask.closed cursor), never for webhook ones. Evaluate it in the same
+ * synchronous step as the update that writes it.
+ */
+function closedAtFor(row: InteractionRow): Date | null {
+  return row.requesterTokenId ? closeTime() : null;
 }
 
 async function ownedInteraction(tokenId: string, id: string): Promise<InteractionRow | undefined> {
@@ -194,8 +202,14 @@ async function insertAgentNotification(
   }
 }
 
-/** The account's answerable prompts from every source, newest first. */
-async function listPendingInteractions(userId: string): Promise<InboxInteractionDto[]> {
+/**
+ * The account's answerable prompts from every source: classic prompts and
+ * `now` asks, then `soon` asks, then `later` asks; newest first in each.
+ */
+async function listPendingInteractions(
+  userId: string,
+  viewerTokenId?: string,
+): Promise<InboxInteractionDto[]> {
   const now = new Date();
   const rows = await db
     .select({
@@ -216,14 +230,46 @@ async function listPendingInteractions(userId: string): Promise<InboxInteraction
         gt(interaction.expiresAt, now),
       ),
     )
-    .orderBy(desc(interaction.createdAt))
-    .limit(50);
+    .orderBy(
+      sql`case when ${interaction.format} = 'ask' and ${interaction.priority} = 'later' then 2 when ${interaction.format} = 'ask' and ${interaction.priority} = 'soon' then 1 else 0 end`,
+      desc(interaction.createdAt),
+    )
+    .limit(100);
   return rows.map(({ row, tokenName, serviceName, serviceImageUrl, projectId }) => ({
-    ...toDto(row),
+    ...toDto(row, viewerTokenId),
     sourceName: serviceName ?? tokenName ?? row.title,
     sourceImageUrl: row.imageUrl ?? serviceImageUrl,
     projectId,
   }));
+}
+
+/** One of the account's prompts in any status, for the ask sheet and outcome lookups. */
+async function inboxInteraction(
+  userId: string,
+  id: string,
+): Promise<InboxInteractionDto | undefined> {
+  const [found] = await db
+    .select({
+      row: interaction,
+      tokenName: apiToken.name,
+      serviceName: service.title,
+      serviceImageUrl: service.imageUrl,
+      projectId: event.projectId,
+    })
+    .from(interaction)
+    .leftJoin(apiToken, eq(interaction.requesterTokenId, apiToken.id))
+    .leftJoin(service, eq(interaction.requesterServiceId, service.id))
+    .leftJoin(event, eq(interaction.eventId, event.id))
+    .where(and(eq(interaction.id, id), eq(interaction.userId, userId)))
+    .limit(1);
+  if (!found) return undefined;
+  const row = await expireIfNeeded(found.row);
+  return {
+    ...toDto(row),
+    sourceName: found.serviceName ?? found.tokenName ?? row.title,
+    sourceImageUrl: row.imageUrl ?? found.serviceImageUrl,
+    projectId: found.projectId,
+  };
 }
 
 /** Accepts the bare `anot_…` ID or the inbox composite `notification:anot_…`. */
@@ -574,7 +620,9 @@ export const agentRoute = new Hono<AgentEnv>()
     });
   })
   .get("/interactions", requireScopes("interactions:read"), async (c) =>
-    c.json({ interactions: await listPendingInteractions(c.get("apiToken").userId) }),
+    c.json({
+      interactions: await listPendingInteractions(c.get("apiToken").userId, c.get("apiToken").id),
+    }),
   )
   .post("/interactions", requireScopes("interactions:create", "notifications:send"), async (c) => {
     const token = c.get("apiToken");
@@ -871,12 +919,11 @@ export const agentRoute = new Hono<AgentEnv>()
     // Each wait polls the database until it returns, so one token may hold
     // only a bounded number open at a time.
     const tokenId = c.get("apiToken").id;
-    const open = openWaits.get(tokenId) ?? 0;
-    if (open >= MAX_OPEN_WAITS_PER_TOKEN) {
+    const release = acquireWaitSlot(tokenId);
+    if (!release) {
       c.header("Retry-After", "1");
       return c.json({ error: "Too many concurrent waits for this token" }, 429);
     }
-    openWaits.set(tokenId, open + 1);
     try {
       while (true) {
         if (signal.aborted) return new Response(null, { status: 499 });
@@ -899,17 +946,21 @@ export const agentRoute = new Hono<AgentEnv>()
         });
       }
     } finally {
-      const remaining = (openWaits.get(tokenId) ?? 1) - 1;
-      if (remaining > 0) openWaits.set(tokenId, remaining);
-      else openWaits.delete(tokenId);
+      release();
     }
   })
   .post("/interactions/:id/cancel", requireScopes("interactions:create"), async (c) => {
     const token = c.get("apiToken");
     const now = new Date();
-    const [row] = await db
+    // On an ask this is a withdrawal without a reason.
+    const [row] = db
       .update(interaction)
-      .set({ status: "canceled", canceledAt: now })
+      .set({
+        status: "canceled",
+        canceledAt: now,
+        closedAt: closeTime(),
+        cancelReason: sql`case when ${interaction.format} = 'ask' then 'withdrawn' end`,
+      })
       .where(
         and(
           eq(interaction.id, c.req.param("id")),
@@ -918,9 +969,11 @@ export const agentRoute = new Hono<AgentEnv>()
           gt(interaction.expiresAt, now),
         ),
       )
-      .returning();
+      .returning()
+      .all();
     if (row) {
       void resolveInteractionLiveActivity(row);
+      afterInteractionClosed(row);
       return c.json({ interaction: toDto(row) });
     }
     const current = await ownedInteraction(token.id, c.req.param("id"));
@@ -931,6 +984,13 @@ export const agentRoute = new Hono<AgentEnv>()
 export const interactionResponseRoute = new Hono<AuthedEnv>()
   .use("*", requireAuth)
   .get("/", async (c) => c.json({ interactions: await listPendingInteractions(c.get("user").id) }))
+  .get("/:id", async (c) => {
+    const found = await inboxInteraction(c.get("user").id, c.req.param("id"));
+    if (!found) {
+      return c.json({ error: "Interaction not found", code: API_ERROR_CODE_NOT_FOUND }, 404);
+    }
+    return c.json({ interaction: found });
+  })
   .post("/:id/respond", async (c) => {
     const parsed = interactionResponseSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
@@ -959,33 +1019,19 @@ export const interactionResponseRoute = new Hono<AuthedEnv>()
     if (parsed.data.actionDigest !== current.actionDigest) {
       return c.json({ error: "Interaction action digest mismatch" }, 409);
     }
-    if (
-      (current.kind === "approval" && !["approve", "deny"].includes(parsed.data.action)) ||
-      (current.kind === "yes_no" && !["yes", "no"].includes(parsed.data.action)) ||
-      (current.kind === "reply" && parsed.data.action !== "reply")
-    ) {
-      return c.json({ error: `This interaction requires a ${current.kind} response` }, 400);
-    }
+    const answered = answerFor(current, parsed.data);
+    if (!answered.ok) return c.json({ error: answered.error }, 400);
 
     const now = new Date();
-    const status =
-      parsed.data.action === "approve"
-        ? "approved"
-        : parsed.data.action === "deny"
-          ? "denied"
-          : parsed.data.action === "yes"
-            ? "yes"
-            : parsed.data.action === "no"
-              ? "no"
-              : "replied";
-    const response = parsed.data.action === "reply" ? parsed.data.response : parsed.data.action;
-    const [row] = await db
+    const [row] = db
       .update(interaction)
       .set({
-        status,
-        response,
+        status: answered.status,
+        response: answered.response,
         respondingDeviceId: registeredDevice.id,
         respondedAt: now,
+        closedAt: closedAtFor(current),
+        ...(current.format === "ask" ? { answer: answered.answer } : {}),
       })
       .where(
         and(
@@ -995,17 +1041,19 @@ export const interactionResponseRoute = new Hono<AuthedEnv>()
           gt(interaction.expiresAt, now),
         ),
       )
-      .returning();
+      .returning()
+      .all();
     if (row) {
       track({
         name: "interaction_responded",
         userId: user.id,
         deviceId: registeredDevice.id,
         outcome: parsed.data.action,
-        metadata: { kind: current.kind },
+        metadata: { kind: current.kind, ...(current.format ? { format: current.format } : {}) },
       });
       void deliverInteractionCallbacks();
       void resolveInteractionLiveActivity(row);
+      afterInteractionClosed(row);
       return c.json({ interaction: toDto(row) });
     }
 
@@ -1035,6 +1083,8 @@ export const interactionCredentialResponseRoute = new Hono().post("/:id/respond"
   // Interactions pushed before per-device tokens carry one shared token.
   if (
     !current ||
+    // Asks never carry response tokens; they are answered with a session only.
+    current.format !== null ||
     !(
       verifyInteractionDeviceResponseToken(
         parsed.data.responseToken,
@@ -1076,7 +1126,7 @@ export const interactionCredentialResponseRoute = new Hono().post("/:id/respond"
           : parsed.data.action;
   const response = parsed.data.action === "reply" ? parsed.data.response : parsed.data.action;
   const now = new Date();
-  const [row] = await db
+  const [row] = db
     .update(interaction)
     .set({
       status,
@@ -1084,6 +1134,7 @@ export const interactionCredentialResponseRoute = new Hono().post("/:id/respond"
       respondingDeviceId: registeredDevice.id,
       respondedAt: now,
       callbackNextAttemptAt: now,
+      closedAt: closedAtFor(current),
     })
     .where(
       and(
@@ -1092,10 +1143,12 @@ export const interactionCredentialResponseRoute = new Hono().post("/:id/respond"
         gt(interaction.expiresAt, now),
       ),
     )
-    .returning();
+    .returning()
+    .all();
   if (!row) return c.json({ error: "Interaction is already terminal" }, 409);
   void deliverInteractionCallbacks();
   void resolveInteractionLiveActivity(row);
+  afterInteractionClosed(row);
   return c.json({ ok: true, status: row.status });
 });
 
@@ -1120,7 +1173,10 @@ export const liveActivityInteractionResponseRoute = new Hono().post("/:id/respon
     )
     .where(eq(interaction.id, c.req.param("id")))
     .limit(1);
-  if (!current) return c.json({ error: "Interaction not found" }, 404);
+  // Asks never start Live Activities; only classic prompts are answered here.
+  if (!current || current.row.format !== null) {
+    return c.json({ error: "Interaction not found" }, 404);
+  }
   if (
     !verifyLiveActivityInteractionCredential(parsed.data.credential, {
       interactionId: current.row.id,
@@ -1168,7 +1224,7 @@ export const liveActivityInteractionResponseRoute = new Hono().post("/:id/respon
   }
 
   const now = new Date();
-  const [row] = await db
+  const [row] = db
     .update(interaction)
     .set({
       status,
@@ -1176,6 +1232,7 @@ export const liveActivityInteractionResponseRoute = new Hono().post("/:id/respon
       respondingDeviceId: registeredDevice.id,
       respondedAt: now,
       callbackNextAttemptAt: now,
+      closedAt: closedAtFor(current.row),
     })
     .where(
       and(
@@ -1184,7 +1241,8 @@ export const liveActivityInteractionResponseRoute = new Hono().post("/:id/respon
         gt(interaction.expiresAt, now),
       ),
     )
-    .returning();
+    .returning()
+    .all();
   if (!row) {
     const terminal = await expireIfNeeded(current.row);
     const [latest] = await db
@@ -1206,5 +1264,6 @@ export const liveActivityInteractionResponseRoute = new Hono().post("/:id/respon
   });
   void deliverInteractionCallbacks();
   void resolveInteractionLiveActivity(row);
+  afterInteractionClosed(row);
   return c.json({ ok: true, status: row.status });
 });

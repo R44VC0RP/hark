@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, View } from "react-native";
 import { HISTORY_AVATAR, HistoryRow } from "../../../src/components/inbox/history-row";
 import { api } from "../../../src/lib/api";
+import { previewAskHistory } from "../../../src/lib/asks";
 import { previewActivity } from "../../../src/lib/inbox-preview";
 import { createRefreshSequence } from "../../../src/lib/inbox-refresh";
 import { Button } from "../../../src/ui/button";
@@ -77,10 +78,11 @@ export default function HistoryScreen() {
       const token = sequence.begin();
       let result: { items: InboxActivityDto[]; total: number };
       if (simulatorPreview) {
+        const preview = [...previewAskHistory, ...previewActivity].sort(
+          (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
+        );
         const filtered =
-          target === "all"
-            ? previewActivity
-            : previewActivity.filter((item) => item.kind === target);
+          target === "all" ? preview : preview.filter((item) => item.kind === target);
         result = {
           items: filtered.slice(pageIndex * PAGE_SIZE, (pageIndex + 1) * PAGE_SIZE),
           total: filtered.length,

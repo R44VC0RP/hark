@@ -96,7 +96,9 @@ export function formatAgo(value: DateInput, now = Date.now(), locale?: string): 
 export function formatTimeLeft(value: DateInput, now = Date.now()): string {
   const minutes = Math.max(0, Math.ceil((toTime(value) - now) / MINUTE_MS));
   if (minutes < 60) return `${minutes} min left`;
-  const hours = Math.ceil(minutes / 60);
+  // Whole hours, rounded down: never more time than there is (a fresh 24-hour
+  // ask read "25 hr left" against the Inbox's minute-old clock, AR1-16).
+  const hours = Math.floor(minutes / 60);
   if (hours < 48) return `${hours} hr left`;
   return `${Math.ceil(hours / 24)} days left`;
 }

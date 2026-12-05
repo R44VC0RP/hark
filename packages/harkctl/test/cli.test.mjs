@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  truncate,
+  writeFile,
+} from "node:fs/promises";
+import { createServer } from "node:http";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { execute, parseArgs, parseDuration, run } from "../src/cli.mjs";
@@ -1856,4 +1868,1004 @@ test("feedback sends a report to the Hark team", async () => {
   );
   await assert.rejects(execute(["feedback"], AGENT_ENV), /requires a message/);
   await assert.rejects(execute(["feedback", "x", "--kind", "rant"], AGENT_ENV), /--kind must be/);
+});
+
+// ---------------------------------------------------------------------------
+// Asks (harkctl ask …)
+// ---------------------------------------------------------------------------
+
+const UPLOAD_TOKEN = `hark_upl_${"u".repeat(43)}`;
+
+/** A real HTTP server on loopback (uploads stream with node:http, not fetch). */
+async function withHttpServer(respond, callback) {
+  const requests = [];
+  const server = createServer((incoming, outgoing) => {
+    const chunks = [];
+    incoming.on("data", (chunk) => chunks.push(chunk));
+    incoming.on("end", async () => {
+      const raw = Buffer.concat(chunks);
+      const entry = {
+        method: incoming.method,
+        path: incoming.url,
+        headers: incoming.headers,
+        raw,
+        body:
+          incoming.headers["content-type"] === "application/json" && raw.length > 0
+            ? JSON.parse(raw.toString("utf8"))
+            : undefined,
+      };
+      requests.push(entry);
+      const { status = 200, body = {}, headers = {}, destroy } = await respond(entry, requests);
+      // Stands in for a connection that breaks before the answer arrives.
+      if (destroy) return incoming.socket.destroy();
+      outgoing.writeHead(status, { "content-type": "application/json", ...headers });
+      outgoing.end(JSON.stringify(body));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    await callback(`http://127.0.0.1:${server.address().port}`, requests);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+/** run() with stdout and stderr captured. */
+async function runCaptured(argv, env, overrides) {
+  const originalLog = console.log;
+  const originalError = console.error;
+  const stdout = [];
+  const stderr = [];
+  console.log = (value) => stdout.push(String(value));
+  console.error = (value) => stderr.push(String(value));
+  try {
+    const code = await run(argv, env, overrides);
+    return { code, stdout: stdout.join("\n"), stderr: stderr.join("\n") };
+  } finally {
+    console.log = originalLog;
+    console.error = originalError;
+  }
+}
+
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+function uploadDto(id, file, extra = {}) {
+  return {
+    id,
+    name: file.name,
+    size: file.size,
+    sha256: file.sha256,
+    status: "pending",
+    kind: null,
+    contentType: null,
+    expiresAt: "2026-11-21T00:00:00.000Z",
+    reused: false,
+    ...extra,
+  };
+}
+
+test("ask upload uses HARK_UPLOAD_TOKEN, never reads the config, and streams each file", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "harkctl-upload-"));
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.alloc(70_000, 7)]);
+  const notes = Buffer.from("already uploaded\n");
+  await writeFile(join(directory, "before.png"), png);
+  await writeFile(join(directory, "notes.md"), notes);
+  // A config the upload must not read: loadConfig would refuse its permissions.
+  const config = join(directory, "config.json");
+  await writeFile(config, JSON.stringify({ token: "hark_other", apiUrl: "https://example.test" }));
+  await chmod(config, 0o644);
+  const ready = {
+    name: "before.png",
+    size: png.length,
+    sha256: sha256(png),
+  };
+  let busy = true;
+  const sleeps = [];
+  try {
+    await withHttpServer(
+      (request) => {
+        assert.equal(request.headers.authorization, `Bearer ${UPLOAD_TOKEN}`);
+        if (request.path === "/api/agent/uploads" && request.body.name === "before.png") {
+          const upload = uploadDto("upl_aaaaaaaaaaaaaaaa", request.body);
+          return { status: 201, body: { upload, needsContent: true } };
+        }
+        if (request.path === "/api/agent/uploads") {
+          const upload = uploadDto("upl_bbbbbbbbbbbbbbbb", request.body, {
+            status: "ready",
+            kind: "text",
+            contentType: "text/plain; charset=utf-8",
+            reused: true,
+          });
+          return { body: { upload, needsContent: false } };
+        }
+        if (busy) {
+          busy = false;
+          return {
+            status: 429,
+            headers: { "retry-after": "0" },
+            body: { error: "Too many uploads at once", code: "uploads_busy" },
+          };
+        }
+        const upload = uploadDto("upl_aaaaaaaaaaaaaaaa", ready, {
+          status: "ready",
+          kind: "image",
+          contentType: "image/png",
+        });
+        return { body: { upload } };
+      },
+      async (apiUrl, requests) => {
+        const { code, stdout, stderr } = await runCaptured(
+          ["ask", "upload", join(directory, "before.png"), join(directory, "notes.md")],
+          {
+            HARK_UPLOAD_TOKEN: UPLOAD_TOKEN,
+            HARK_API_URL: apiUrl,
+            HARK_CONFIG: config,
+            HARK_ASK_CONTEXT: "0",
+          },
+          { sleep: async (milliseconds) => sleeps.push(milliseconds) },
+        );
+        assert.equal(code, 0, stderr);
+        assert.equal(stdout.includes(UPLOAD_TOKEN) || stderr.includes(UPLOAD_TOKEN), false);
+        assert.deepEqual(JSON.parse(stdout), {
+          uploads: [
+            {
+              id: "upl_aaaaaaaaaaaaaaaa",
+              name: "before.png",
+              size: png.length,
+              sha256: sha256(png),
+              kind: "image",
+              contentType: "image/png",
+              reused: false,
+            },
+            {
+              id: "upl_bbbbbbbbbbbbbbbb",
+              name: "notes.md",
+              size: notes.length,
+              sha256: sha256(notes),
+              kind: "text",
+              contentType: "text/plain; charset=utf-8",
+              reused: true,
+            },
+          ],
+          context: {},
+        });
+        assert.deepEqual(
+          requests.map(({ method, path }) => `${method} ${path}`),
+          [
+            "POST /api/agent/uploads",
+            "POST /api/agent/uploads/upl_aaaaaaaaaaaaaaaa/content",
+            "POST /api/agent/uploads/upl_aaaaaaaaaaaaaaaa/content",
+            "POST /api/agent/uploads",
+          ],
+        );
+        assert.deepEqual(requests[0].body, { ...ready, contentType: "image/png" });
+        assert.equal(requests[3].body.contentType, "text/markdown");
+        const content = requests[2];
+        assert.equal(content.headers["content-length"], String(png.length));
+        assert.equal(content.headers["transfer-encoding"], undefined);
+        assert.equal(content.headers["content-type"], "application/octet-stream");
+        assert.equal(content.raw.equals(png), true);
+        // The busy answer was retried after its Retry-After.
+        assert.deepEqual(sleeps, [0]);
+      },
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("ask upload checks every file before sending anything and exits 10 when refused", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "harkctl-upload-check-"));
+  await writeFile(join(directory, "ok.txt"), "fine");
+  await writeFile(join(directory, "empty.txt"), "");
+  await writeFile(join(directory, "huge.mov"), "");
+  await truncate(join(directory, "huge.mov"), 52_428_801);
+  try {
+    await withHttpServer(
+      () => ({
+        status: 429,
+        body: { error: "Daily upload limit reached", code: "quota_exceeded", limit: "daily" },
+      }),
+      async (apiUrl, requests) => {
+        const env = {
+          HARK_UPLOAD_TOKEN: UPLOAD_TOKEN,
+          HARK_API_URL: apiUrl,
+          HARK_ASK_CONTEXT: "0",
+        };
+        const cases = [
+          [join(directory, "huge.mov"), /huge\.mov: larger than 50 MB/],
+          [join(directory, "empty.txt"), /empty\.txt: the file is empty/],
+          [directory, /not a regular file/],
+          [join(directory, "missing.png"), /missing\.png: no such file/],
+        ];
+        for (const [path, message] of cases) {
+          const result = await runCaptured(["ask", "upload", join(directory, "ok.txt"), path], env);
+          assert.equal(result.code, 10, path);
+          assert.match(result.stderr, message);
+        }
+        assert.equal(requests.length, 0);
+        const quota = await runCaptured(["ask", "upload", join(directory, "ok.txt")], env);
+        assert.equal(quota.code, 10);
+        assert.match(quota.stderr, /Daily upload limit reached/);
+        assert.equal((await runCaptured(["ask", "upload"], env)).code, 2);
+      },
+    );
+    // Not an upload token: an auth error, and the value is never echoed.
+    const wrong = await runCaptured(["ask", "upload", join(directory, "ok.txt")], {
+      HARK_UPLOAD_TOKEN: "hark_secret_api_token",
+      HARK_API_URL: "http://127.0.0.1:9",
+    });
+    assert.equal(wrong.code, 3);
+    assert.equal(wrong.stderr.includes("hark_secret_api_token"), false);
+    // An expired upload token is a 401 from the server ("Unauthorized"): exit 3, and a message
+    // that says what to do (e2e: a bare "Unauthorized" left the agent guessing).
+    await withHttpServer(
+      () => ({ status: 401, body: { error: "Unauthorized" } }),
+      async (apiUrl) => {
+        const expired = await runCaptured(["ask", "upload", join(directory, "ok.txt")], {
+          HARK_UPLOAD_TOKEN: UPLOAD_TOKEN,
+          HARK_API_URL: apiUrl,
+          HARK_ASK_CONTEXT: "0",
+        });
+        assert.equal(expired.code, 3);
+        assert.match(
+          expired.stderr,
+          /Hark refused the upload token: it expired \(they last 15 minutes\)/,
+        );
+        assert.match(expired.stderr, /Get a new one with asks_upload_token/);
+      },
+    );
+    await assert.rejects(
+      execute(["ask", "upload", join(directory, "ok.txt")], {
+        HARK_UPLOAD_TOKEN: UPLOAD_TOKEN,
+        HARK_API_URL: "http://evil.example",
+      }),
+      /must use https/,
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("ask upload retries a broken send with a new upload and never follows a redirect", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "harkctl-upload-retry-"));
+  const first = Buffer.from("first file\n");
+  const second = Buffer.from("second file\n");
+  await writeFile(join(directory, "a.txt"), first);
+  await writeFile(join(directory, "b.txt"), second);
+  const env = (apiUrl) => ({
+    HARK_UPLOAD_TOKEN: UPLOAD_TOKEN,
+    HARK_API_URL: apiUrl,
+    HARK_ASK_CONTEXT: "0",
+  });
+  try {
+    // The first send breaks partway: harkctl creates a new upload and sends that one.
+    let creates = 0;
+    let broken = false;
+    await withHttpServer(
+      (request) => {
+        if (request.path === "/api/agent/uploads") {
+          creates += 1;
+          const upload = uploadDto(`upl_${String(creates).repeat(16)}`, request.body);
+          return { status: 201, body: { upload, needsContent: true } };
+        }
+        if (!broken) {
+          broken = true;
+          return { destroy: true };
+        }
+        const upload = uploadDto("upl_2222222222222222", request.body ?? {}, { status: "ready" });
+        return { body: { upload } };
+      },
+      async (apiUrl, requests) => {
+        const result = await execute(["ask", "upload", join(directory, "a.txt")], env(apiUrl), {
+          sleep: async () => {},
+        });
+        assert.equal(result.exitCode, 0);
+        assert.deepEqual(
+          requests.map(({ method, path }) => `${method} ${path}`),
+          [
+            "POST /api/agent/uploads",
+            "POST /api/agent/uploads/upl_1111111111111111/content",
+            "POST /api/agent/uploads",
+            "POST /api/agent/uploads/upl_2222222222222222/content",
+          ],
+        );
+        assert.equal(result.body.uploads[0].id, "upl_2222222222222222");
+      },
+    );
+
+    // The server couldn't store the bytes (storage_unavailable): a new upload, after Retry-After.
+    let stored = 0;
+    let storageFailed = false;
+    const waits = [];
+    await withHttpServer(
+      (request) => {
+        if (request.path === "/api/agent/uploads") {
+          stored += 1;
+          const upload = uploadDto(`upl_${String(stored + 4).repeat(16)}`, request.body);
+          return { status: 201, body: { upload, needsContent: true } };
+        }
+        if (!storageFailed) {
+          storageFailed = true;
+          return {
+            status: 503,
+            headers: { "retry-after": "2" },
+            body: { error: "Couldn't store the file. Try again.", code: "storage_unavailable" },
+          };
+        }
+        const upload = uploadDto("upl_6666666666666666", request.body ?? {}, { status: "ready" });
+        return { body: { upload } };
+      },
+      async (apiUrl, requests) => {
+        const result = await execute(["ask", "upload", join(directory, "a.txt")], env(apiUrl), {
+          sleep: async (milliseconds) => waits.push(milliseconds),
+        });
+        assert.equal(result.exitCode, 0);
+        assert.deepEqual(
+          requests.map(({ method, path }) => `${method} ${path}`),
+          [
+            "POST /api/agent/uploads",
+            "POST /api/agent/uploads/upl_5555555555555555/content",
+            "POST /api/agent/uploads",
+            "POST /api/agent/uploads/upl_6666666666666666/content",
+          ],
+        );
+        assert.deepEqual(waits, [2000]);
+      },
+    );
+
+    // A redirect is refused: the token never reaches the other server.
+    await withHttpServer(
+      () => ({ body: {} }),
+      async (elsewhere, stolen) => {
+        await withHttpServer(
+          () => ({
+            status: 307,
+            headers: { location: `${elsewhere}/api/agent/uploads` },
+            body: {},
+          }),
+          async (apiUrl) => {
+            const result = await runCaptured(
+              ["ask", "upload", join(directory, "a.txt")],
+              env(apiUrl),
+            );
+            assert.notEqual(result.code, 0);
+            assert.match(result.stderr, /doesn't follow redirects/);
+            assert.equal(result.stderr.includes(UPLOAD_TOKEN), false);
+          },
+        );
+        assert.equal(stolen.length, 0);
+      },
+    );
+
+    // The token expires partway through a batch: the error names what was uploaded.
+    await withHttpServer(
+      (request) => {
+        if (request.body?.name === "b.txt") {
+          return { status: 401, body: { error: "Upload token expired" } };
+        }
+        const upload = uploadDto("upl_aaaaaaaaaaaaaaaa", request.body, { status: "ready" });
+        return { body: { upload, needsContent: false } };
+      },
+      async (apiUrl) => {
+        const result = await runCaptured(
+          ["ask", "upload", join(directory, "a.txt"), join(directory, "b.txt")],
+          env(apiUrl),
+        );
+        assert.equal(result.code, 3);
+        assert.match(
+          result.stderr,
+          /run the command it returns\. Already uploaded: a\.txt \(upl_aaaaaaaaaaaaaaaa\); send only the other files again\./,
+        );
+      },
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("ask context reads the OpenCode session, git through PATH, the machine and the directory", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "harkctl-context-"));
+  const bin = join(directory, "bin");
+  await mkdir(bin);
+  const fakeGit = (remote, branch, topLevel) =>
+    writeFile(
+      join(bin, "git"),
+      [
+        "#!/bin/sh",
+        `pwd > "${join(directory, "git-cwd")}"`,
+        'case "$3 $4" in',
+        `  "remote get-url") ${remote ? `echo "${remote}"` : "exit 2"} ;;`,
+        `  "branch --show-current") echo "${branch}" ;;`,
+        `  "rev-parse --show-toplevel") echo "${topLevel}" ;;`,
+        "  *) exit 1 ;;",
+        "esac",
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+  await fakeGit("git@github.com:acme/widgets.git", "feature/asks", "/src/widgets-checkout");
+  const sessions = [];
+  try {
+    await withHttpServer(
+      (request) => {
+        sessions.push(request.path);
+        return {
+          body: {
+            data: {
+              id: "ses_abc123XYZ",
+              title: "Fix the\nbilling migration",
+              model: { id: "opus", providerID: "claude-agent", variant: "high" },
+            },
+          },
+        };
+      },
+      async (openCodeUrl) => {
+        const env = { PATH: `${bin}:${process.env.PATH}`, OPENCODE_SESSION_ID: "ses_abc123XYZ" };
+        const runtime = {
+          cwd: () => "/home/ana/code/widgets",
+          homedir: () => "/home/ana",
+          hostname: () => "build-box.local",
+          discoverOpenCode: async () => ({ url: openCodeUrl, headers: {} }),
+        };
+        const result = await execute(["ask", "context"], env, runtime);
+        assert.equal(result.exitCode, 0);
+        assert.deepEqual(result.body, {
+          context: {
+            sessionId: "ses_abc123XYZ",
+            sessionTitle: "Fix the billing migration",
+            repo: "widgets",
+            branch: "feature/asks",
+            model: "claude-agent/opus",
+            machine: "build-box",
+            directory: "~/code/widgets",
+          },
+        });
+        assert.deepEqual(sessions, ["/api/session/ses_abc123XYZ"]);
+        // git starts in the home directory (with -C the checkout), never inside
+        // the repository, where Windows would find a planted git.exe first.
+        assert.equal(
+          await realpath((await readFile(join(directory, "git-cwd"), "utf8")).trim()),
+          await realpath(homedir()),
+        );
+
+        // No origin and a detached HEAD: the repo is the checkout's folder, no branch.
+        // A malformed session id is ignored and OpenCode is not asked.
+        await fakeGit("", "", "/src/widgets-checkout");
+        const detached = await execute(
+          ["ask", "context"],
+          { ...env, OPENCODE_SESSION_ID: "ses_../../x" },
+          runtime,
+        );
+        assert.deepEqual(detached.body.context, {
+          repo: "widgets-checkout",
+          machine: "build-box",
+          directory: "~/code/widgets",
+        });
+        assert.equal(sessions.length, 1);
+
+        // Turned off by flag or environment.
+        const off = await execute(["ask", "context", "--no-context"], env, runtime);
+        assert.deepEqual(off.body, { context: {} });
+        const offByEnv = await execute(
+          ["ask", "context"],
+          { ...env, HARK_ASK_CONTEXT: "0" },
+          runtime,
+        );
+        assert.deepEqual(offByEnv.body, { context: {} });
+      },
+    );
+
+    // Current OpenCode builds answer 404 on the health route the bundled client's discovery
+    // probes, so harkctl reads the service's own registration and asks its loopback URL directly.
+    const state = join(directory, "state");
+    await mkdir(join(state, "opencode"), { recursive: true });
+    const seen = [];
+    await withHttpServer(
+      (request) => {
+        seen.push(`${request.path} ${request.headers.authorization ?? "-"}`);
+        if (request.path !== "/api/session/ses_abc123XYZ") return { status: 404, body: {} };
+        if (
+          request.headers.authorization !==
+          `Basic ${Buffer.from("opencode:pw-1").toString("base64")}`
+        ) {
+          return { status: 401, body: {} };
+        }
+        return {
+          body: {
+            data: {
+              id: "ses_abc123XYZ",
+              title: "Ship the onboarding",
+              model: { id: "big-pickle", providerID: "opencode" },
+            },
+          },
+        };
+      },
+      async (openCodeUrl) => {
+        await writeFile(
+          join(state, "opencode", "service.json"),
+          JSON.stringify({
+            id: "x",
+            version: "0.0.0-dev-1324",
+            url: openCodeUrl,
+            pid: 1,
+            password: "pw-1",
+          }),
+        );
+        const previous = process.env.XDG_STATE_HOME;
+        process.env.XDG_STATE_HOME = state; // the bundled client reads process.env
+        try {
+          const result = await execute(
+            ["ask", "context"],
+            {
+              PATH: `${bin}:${process.env.PATH}`,
+              OPENCODE_SESSION_ID: "ses_abc123XYZ",
+              XDG_STATE_HOME: state,
+            },
+            {
+              cwd: () => "/home/ana/code/widgets",
+              homedir: () => "/home/ana",
+              hostname: () => "box",
+            },
+          );
+          assert.equal(result.body.context.sessionTitle, "Ship the onboarding");
+          assert.equal(result.body.context.model, "opencode/big-pickle");
+        } finally {
+          if (previous === undefined) delete process.env.XDG_STATE_HOME;
+          else process.env.XDG_STATE_HOME = previous;
+        }
+        assert.ok(seen.some((line) => line.startsWith("/api/session/ses_abc123XYZ Basic ")));
+        // A registration pointing anywhere but loopback is ignored.
+        await writeFile(
+          join(state, "opencode", "service.json"),
+          JSON.stringify({ url: "http://example.com:4196", password: "pw-1" }),
+        );
+        process.env.XDG_STATE_HOME = state;
+        try {
+          const remote = await execute(
+            ["ask", "context"],
+            {
+              PATH: `${bin}:${process.env.PATH}`,
+              OPENCODE_SESSION_ID: "ses_abc123XYZ",
+              XDG_STATE_HOME: state,
+            },
+            {
+              cwd: () => "/home/ana/code/widgets",
+              homedir: () => "/home/ana",
+              hostname: () => "box",
+            },
+          );
+          assert.equal(remote.body.context.sessionTitle, undefined);
+        } finally {
+          if (previous === undefined) delete process.env.XDG_STATE_HOME;
+          else process.env.XDG_STATE_HOME = previous;
+        }
+      },
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+const askDto = (status, extra = {}) => ({
+  id: "int_aaaaaaaaaaaaaaaa",
+  status,
+  kind: "choice",
+  title: "Merge now?",
+  priority: "soon",
+  createdAt: "2026-11-20T18:00:00.000Z",
+  expiresAt: "2026-11-21T18:00:00.000Z",
+  closedAt: status === "pending" ? null : "2026-11-20T18:05:00.000Z",
+  answer: null,
+  message: "…",
+  replacesId: null,
+  replacedById: null,
+  accepted: 1,
+  ...extra,
+});
+const askWake = { event: "ask.closed", arguments: { askId: "int_aaaaaaaaaaaaaaaa" } };
+
+test("ask create sends options, links, a body file and priority; ask-only flags stay ask-only", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "harkctl-ask-create-"));
+  await writeFile(join(directory, "body.md"), "## Why\n\n- the migration is running\n");
+  try {
+    await withMockServer(
+      () => Response.json({ ask: askDto("pending"), accepted: 1, wake: askWake }, { status: 201 }),
+      async (requests) => {
+        const result = await execute(
+          [
+            "ask",
+            "create",
+            "Merge",
+            "#7012",
+            "now?",
+            "--prompt",
+            "The billing migration is still running.",
+            "--body-file",
+            join(directory, "body.md"),
+            "--option",
+            "Merge now",
+            "--option",
+            "Wait for the migration",
+            "--recommend",
+            "Wait for the migration",
+            "--priority",
+            "now",
+            "--link",
+            "PR #7012=https://github.com/acme/app/pull/7012?tab=files",
+            "--expires-in",
+            "2h",
+            "--idempotency-key",
+            "merge-7012",
+            "--no-context",
+          ],
+          AGENT_ENV,
+        );
+        assert.equal(result.exitCode, 0);
+        assert.equal(result.body.ask.id, "int_aaaaaaaaaaaaaaaa");
+        assert.deepEqual(requests, [
+          {
+            path: "/api/agent/asks",
+            method: "POST",
+            body: {
+              title: "Merge #7012 now?",
+              prompt: "The billing migration is still running.",
+              body: "## Why\n\n- the migration is running\n",
+              options: [
+                { label: "Merge now" },
+                { label: "Wait for the migration", recommended: true },
+              ],
+              priority: "now",
+              links: [
+                { title: "PR #7012", url: "https://github.com/acme/app/pull/7012?tab=files" },
+              ],
+              expiresInSeconds: 7200,
+            },
+          },
+        ]);
+      },
+    );
+    const base = ["ask", "create", "T", "--prompt", "P", "--no-context"];
+    await assert.rejects(
+      execute([...base, "--option", "A", "--option", "B", "--recommend", "X"], AGENT_ENV),
+      /--recommend "X" is not one of the options/,
+    );
+    await assert.rejects(
+      execute([...base, "--kind", "poll"], AGENT_ENV),
+      /--kind must be one of: choice, yes_no, approval, reply/,
+    );
+    await assert.rejects(
+      execute([...base, "--link", "no url"], AGENT_ENV),
+      /--link must look like/,
+    );
+    await assert.rejects(
+      execute([...base, "--caption", "orphan"], AGENT_ENV),
+      /more captions than files/,
+    );
+    await assert.rejects(execute(["ask", "create", "T"], AGENT_ENV), /requires --prompt/);
+    assert.throws(() => parseArgs(["notify", "Hi", "--option", "A"]), /Unknown option: --option/);
+    // --stdin takes ask fields only.
+    const { spawnSync } = await import("node:child_process");
+    const piped = spawnSync(
+      process.execPath,
+      [join(import.meta.dirname, "..", "bin", "harkctl.mjs"), "ask", "create", "--stdin"],
+      {
+        input: JSON.stringify({ title: "T", prompt: "P", deviceIds: ["dev_1"] }),
+        env: {
+          PATH: process.env.PATH,
+          HARK_TOKEN: "hark_test",
+          HARK_API_URL: "http://127.0.0.1:9",
+        },
+        encoding: "utf8",
+      },
+    );
+    assert.equal(piped.status, 2);
+    assert.match(piped.stderr, /does not accept: deviceIds/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("ask create --attach uploads with the login first and captions the nth file", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "harkctl-ask-attach-"));
+  const pdf = Buffer.from("%PDF-1.7\n");
+  await writeFile(join(directory, "plan.pdf"), pdf);
+  const file = { name: "plan.pdf", size: pdf.length, sha256: sha256(pdf) };
+  try {
+    await withHttpServer(
+      (request) => {
+        assert.equal(request.headers.authorization, "Bearer hark_test");
+        if (request.path === "/api/agent/uploads") {
+          const upload = uploadDto("upl_cccccccccccccccc", request.body);
+          return { status: 201, body: { upload, needsContent: true } };
+        }
+        if (request.path.endsWith("/content")) {
+          const upload = uploadDto("upl_cccccccccccccccc", file, {
+            status: "ready",
+            kind: "pdf",
+            contentType: "application/pdf",
+          });
+          return { body: { upload } };
+        }
+        const ask = askDto("pending", { kind: "approval" });
+        return { status: 201, body: { ask, accepted: 1, wake: askWake } };
+      },
+      async (apiUrl, requests) => {
+        const result = await execute(
+          [
+            "ask",
+            "create",
+            "Ship the plan?",
+            "--prompt",
+            "Plan attached.",
+            "--kind",
+            "approval",
+            "--primary-label",
+            "Ship It",
+            "--attach",
+            join(directory, "plan.pdf"),
+            "--caption",
+            "The plan",
+          ],
+          { HARK_TOKEN: "hark_test", HARK_API_URL: apiUrl, HARK_ASK_CONTEXT: "0" },
+        );
+        assert.equal(result.exitCode, 0);
+        assert.deepEqual(
+          requests.map(({ method, path }) => `${method} ${path}`),
+          [
+            "POST /api/agent/uploads",
+            "POST /api/agent/uploads/upl_cccccccccccccccc/content",
+            "POST /api/agent/asks",
+          ],
+        );
+        assert.deepEqual(requests[2].body, {
+          title: "Ship the plan?",
+          prompt: "Plan attached.",
+          kind: "approval",
+          primaryLabel: "Ship It",
+          attachments: [{ uploadId: "upl_cccccccccccccccc", caption: "The plan" }],
+        });
+        assert.equal(result.body.uploads[0].kind, "pdf");
+      },
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("ask exit codes: only the answer the ask asked for exits 0", async () => {
+  // [kind, status, extra, exit code]: every row of the table in the README.
+  const cases = [
+    ["approval", "approved", {}, 0],
+    ["yes_no", "yes", {}, 0],
+    ["choice", "answered", {}, 0],
+    ["reply", "replied", {}, 0],
+    ["approval", "replied", {}, 11],
+    ["yes_no", "replied", {}, 11],
+    ["choice", "replied", {}, 11],
+    ["approval", "denied", {}, 5],
+    ["yes_no", "no", {}, 5],
+    ["choice", "expired", {}, 4],
+    ["choice", "dismissed", {}, 8],
+    ["choice", "more_context", {}, 9],
+    ["choice", "canceled", { cancelReason: "withdrawn" }, 12],
+    ["choice", "canceled", { cancelReason: "replaced" }, 12],
+    ["approval", "pending", {}, 13],
+    ["approval", "some_future_status", {}, 1],
+  ];
+  for (const [kind, status, extra, exitCode] of cases) {
+    await withMockServer(
+      () => Response.json({ ask: askDto(status, { kind, ...extra }) }),
+      async (requests) => {
+        const result = await execute(["ask", "get", "int_aaaaaaaaaaaaaaaa"], AGENT_ENV);
+        assert.equal(result.exitCode, exitCode, `${kind} ${status}`);
+        assert.equal(requests[0].path, "/api/agent/asks/int_aaaaaaaaaaaaaaaa");
+      },
+    );
+    // --wait exits the same way on the final state.
+    await withMockServer(
+      (request) =>
+        request.method === "POST"
+          ? Response.json(
+              { ask: askDto("pending", { kind }), accepted: 1, wake: askWake },
+              { status: 201 },
+            )
+          : Response.json({ ask: askDto(status, { kind, ...extra }), timedOut: false }),
+      async () => {
+        const shape = kind === "choice" ? ["--option", "A", "--option", "B"] : ["--kind", kind];
+        const result = await execute(
+          ["ask", "create", "T", "--prompt", "P", ...shape, "--wait", "--timeout", "0"],
+          { ...AGENT_ENV, HARK_ASK_CONTEXT: "0" },
+        );
+        assert.equal(result.exitCode, exitCode, `--wait ${kind} ${status}`);
+      },
+    );
+  }
+  // wait polls in slices of up to 25 s; each answer here moves the clock by its slice.
+  let clock = 0;
+  await withMockServer(
+    (request) => {
+      const slice = Number(
+        new URL(request.path, "https://example.test").searchParams.get("timeout"),
+      );
+      clock += slice * 1000;
+      return Response.json({
+        ask: askDto(slice === 25 ? "pending" : "more_context"),
+        timedOut: false,
+      });
+    },
+    async (requests) => {
+      const result = await execute(
+        ["ask", "wait", "int_aaaaaaaaaaaaaaaa", "--timeout", "40s"],
+        AGENT_ENV,
+        { now: () => clock },
+      );
+      assert.equal(result.exitCode, 9);
+      assert.deepEqual(
+        requests.map(({ path }) => path),
+        [
+          "/api/agent/asks/int_aaaaaaaaaaaaaaaa/wait?timeout=25",
+          "/api/agent/asks/int_aaaaaaaaaaaaaaaa/wait?timeout=15",
+        ],
+      );
+    },
+  );
+  await withMockServer(
+    () => Response.json({ ask: askDto("pending"), timedOut: true }),
+    async (requests) => {
+      const result = await execute(
+        ["ask", "wait", "int_aaaaaaaaaaaaaaaa", "--timeout", "0"],
+        AGENT_ENV,
+      );
+      // Still open: 13, not 0 and not 4 (expired), so a script can wait again.
+      assert.equal(result.exitCode, 13);
+      assert.equal(result.body.timedOut, true);
+      assert.equal(requests.length, 1);
+    },
+  );
+  // create --wait waits on the new ask; a push nobody accepted exits 7 without waiting.
+  await withMockServer(
+    (request) =>
+      request.method === "POST"
+        ? Response.json({ ask: askDto("pending"), accepted: 1, wake: askWake }, { status: 201 })
+        : Response.json({ ask: askDto("dismissed"), timedOut: false }),
+    async (requests) => {
+      const result = await execute(
+        ["ask", "create", "T", "--prompt", "P", "--wait", "--timeout", "1m", "--no-context"],
+        AGENT_ENV,
+      );
+      assert.equal(result.exitCode, 8);
+      assert.equal(result.body.ask.status, "dismissed");
+      assert.equal(result.body.timedOut, false);
+      assert.deepEqual(
+        requests.map(({ method, path }) => `${method} ${path}`),
+        ["POST /api/agent/asks", "GET /api/agent/asks/int_aaaaaaaaaaaaaaaa/wait?timeout=25"],
+      );
+    },
+  );
+  await withMockServer(
+    () =>
+      Response.json(
+        {
+          ask: askDto("pending", { accepted: 0 }),
+          accepted: 0,
+          delivery: "No active iOS devices are registered for this account.",
+          wake: askWake,
+        },
+        { status: 201 },
+      ),
+    async (requests) => {
+      const result = await execute(
+        ["ask", "create", "T", "--prompt", "P", "--wait", "--no-context"],
+        AGENT_ENV,
+      );
+      assert.equal(result.exitCode, 7);
+      assert.equal(requests.length, 1);
+    },
+  );
+});
+
+test("ask list and withdraw call the ask routes", async () => {
+  await withMockServer(
+    (request) =>
+      request.method === "POST"
+        ? Response.json({ ask: askDto("canceled", { cancelReason: "withdrawn" }), changed: true })
+        : Response.json({ asks: [] }),
+    async (requests) => {
+      assert.equal((await execute(["ask", "list", "--status", "open"], AGENT_ENV)).exitCode, 0);
+      assert.equal((await execute(["ask", "list"], AGENT_ENV)).exitCode, 0);
+      const withdrawn = await execute(
+        ["ask", "withdraw", "int_aaaaaaaaaaaaaaaa", "--reason", "Fixed it myself"],
+        AGENT_ENV,
+      );
+      assert.equal(withdrawn.exitCode, 0);
+      assert.deepEqual(requests, [
+        { path: "/api/agent/asks?status=open", method: "GET", body: undefined },
+        { path: "/api/agent/asks", method: "GET", body: undefined },
+        {
+          path: "/api/agent/asks/int_aaaaaaaaaaaaaaaa/withdraw",
+          method: "POST",
+          body: { reason: "Fixed it myself" },
+        },
+      ]);
+    },
+  );
+  await assert.rejects(execute(["ask", "list", "--status", "mine"], AGENT_ENV), /--status must be/);
+  await assert.rejects(execute(["ask", "get"], AGENT_ENV), /requires an ask ID/);
+});
+
+test("interaction get and wait on an ask exit by the ask table; classic prompts keep theirs", async () => {
+  const interactionOf = (status, kind, ask = true) => ({
+    id: "int_aaaaaaaaaaaaaaaa",
+    kind,
+    status,
+    ...(ask ? { ask: { priority: "soon", answer: null } } : {}),
+  });
+  const cases = [
+    ["approval", "approved", 0],
+    ["approval", "replied", 11],
+    ["yes_no", "replied", 11],
+    ["choice", "answered", 0],
+    ["choice", "dismissed", 8],
+    ["choice", "more_context", 9],
+    ["choice", "canceled", 12],
+    ["reply", "replied", 0],
+    ["approval", "pending", 13],
+  ];
+  for (const [kind, status, exitCode] of cases) {
+    await withMockServer(
+      () => Response.json({ interaction: interactionOf(status, kind) }),
+      async () => {
+        const got = await execute(["interaction", "get", "int_aaaaaaaaaaaaaaaa"], AGENT_ENV);
+        assert.equal(got.exitCode, exitCode, `get ${kind} ${status}`);
+      },
+    );
+    if (status === "pending") continue;
+    await withMockServer(
+      () => Response.json({ interaction: interactionOf(status, kind), timedOut: false }),
+      async () => {
+        const waited = await execute(
+          ["interaction", "wait", "int_aaaaaaaaaaaaaaaa", "--timeout", "0"],
+          AGENT_ENV,
+        );
+        assert.equal(waited.exitCode, exitCode, `wait ${kind} ${status}`);
+      },
+    );
+  }
+  // A still-open ask after the timeout: 13. A classic prompt: 4, as before.
+  for (const [ask, exitCode] of [
+    [true, 13],
+    [false, 4],
+  ]) {
+    await withMockServer(
+      () =>
+        Response.json({ interaction: interactionOf("pending", "approval", ask), timedOut: true }),
+      async () => {
+        const waited = await execute(
+          ["interaction", "wait", "int_aaaaaaaaaaaaaaaa", "--timeout", "0"],
+          AGENT_ENV,
+        );
+        assert.equal(waited.exitCode, exitCode);
+      },
+    );
+  }
+  // Classic prompts are unchanged, pending included.
+  for (const [status, exitCode] of [
+    ["pending", 0],
+    ["approved", 0],
+    ["replied", 0],
+    ["denied", 5],
+    ["no", 5],
+    ["expired", 4],
+    ["canceled", 4],
+  ]) {
+    await withMockServer(
+      () => Response.json({ interaction: interactionOf(status, "approval", false) }),
+      async () => {
+        const got = await execute(["interaction", "get", "int_aaaaaaaaaaaaaaaa"], AGENT_ENV);
+        assert.equal(got.exitCode, exitCode, `classic ${status}`);
+      },
+    );
+  }
 });

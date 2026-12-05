@@ -1,11 +1,18 @@
 import {
   API_TOKEN_SCOPES,
   type ApiTokenScope,
+  ASK_ATTACHMENT_KINDS,
+  ASK_CANCEL_REASONS,
+  ASK_KINDS,
+  ASK_LIMITS,
+  ASK_PRIORITIES,
   agentNotificationCreateSchema,
   appCreateSchema,
   appPreviewSchema,
   appShareSchema,
   appUpdateSchema,
+  askCreateSchema,
+  askWithdrawSchema,
   CRITICAL_ALERT_STATES,
   FEEDBACK_LIMIT_PER_DAY,
   FEEDBACK_LIMIT_PER_HOUR,
@@ -43,6 +50,7 @@ import {
   teamInviteCreateSchema,
   teamMemberUpdateSchema,
   teamUpdateSchema,
+  uploadCreateSchema,
 } from "@hark/contracts";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -241,26 +249,131 @@ const schemas: Record<string, JsonSchema> = {
     status: { enum: ["withdrawn", "withdraw_partial"] },
     accepted: int,
   }),
-  Interaction: object({
+  Interaction: object(
+    {
+      id: str,
+      title: str,
+      prompt: str,
+      kind: { enum: [...INTERACTION_KINDS] },
+      presentation: { enum: ["notification", "live_activity"] },
+      status: { enum: [...INTERACTION_STATUSES] },
+      choices: arrayOf(str),
+      response: nullableStr,
+      imageUrl: nullableStr,
+      url: nullableStr,
+      actionDigest: str,
+      primaryLabel: nullableStr,
+      secondaryLabel: nullableStr,
+      accepted: int,
+      respondingDeviceId: nullableStr,
+      expiresAt: dateTime,
+      createdAt: dateTime,
+      respondedAt: nullableDateTime,
+      canceledAt: nullableDateTime,
+      ask: ref("AskDetails"),
+    },
+    ["ask"],
+  ),
+  AskAnswer: {
+    type: "object",
+    description:
+      'The user\'s answer: { type: "options", options, recommended, note? }, { type: "yes" | "no" | "approve" | "deny", label, note? }, { type: "text", text }, { type: "more_context", note? } or { type: "dismissed" }.',
+    properties: {
+      type: {
+        enum: ["options", "yes", "no", "approve", "deny", "text", "more_context", "dismissed"],
+      },
+      options: arrayOf(str),
+      recommended: bool,
+      label: str,
+      note: str,
+      text: str,
+    },
+    required: ["type"],
+  },
+  AskDetails: object({
+    priority: { enum: [...ASK_PRIORITIES] },
+    body: nullableStr,
+    options: arrayOf(object({ label: str, detail: nullableStr, recommended: bool })),
+    multiple: bool,
+    attachments: arrayOf(
+      object({
+        id: str,
+        name: str,
+        caption: nullableStr,
+        kind: { enum: [...ASK_ATTACHMENT_KINDS] },
+        contentType: str,
+        size: int,
+        path: nullableStr,
+      }),
+    ),
+    links: arrayOf(object({ title: str, url: str })),
+    context: {
+      type: ["object", "null"],
+      properties: {
+        sessionId: nullableStr,
+        serverKey: nullableStr,
+        sessionTitle: nullableStr,
+        repo: nullableStr,
+        branch: nullableStr,
+        model: nullableStr,
+        machine: nullableStr,
+        directory: nullableStr,
+        openUrl: nullableStr,
+      },
+    },
+    answer: { anyOf: [ref("AskAnswer"), { type: "null" }] },
+    closedAt: nullableDateTime,
+    cancelReason: { enum: [...ASK_CANCEL_REASONS, null] },
+    withdrawReason: nullableStr,
+    replacesId: nullableStr,
+    replacedById: nullableStr,
+  }),
+  Ask: object({
     id: str,
-    title: str,
-    prompt: str,
-    kind: { enum: [...INTERACTION_KINDS] },
-    presentation: { enum: ["notification", "live_activity"] },
     status: { enum: [...INTERACTION_STATUSES] },
-    choices: arrayOf(str),
-    response: nullableStr,
-    imageUrl: nullableStr,
-    url: nullableStr,
-    actionDigest: str,
-    primaryLabel: nullableStr,
-    secondaryLabel: nullableStr,
-    accepted: int,
-    respondingDeviceId: nullableStr,
-    expiresAt: dateTime,
+    kind: { enum: [...ASK_KINDS] },
+    title: str,
+    priority: { enum: [...ASK_PRIORITIES] },
     createdAt: dateTime,
-    respondedAt: nullableDateTime,
-    canceledAt: nullableDateTime,
+    expiresAt: dateTime,
+    closedAt: nullableDateTime,
+    answer: { anyOf: [ref("AskAnswer"), { type: "null" }] },
+    message: {
+      type: "string",
+      description: "What happened and what to do next, in one or two sentences.",
+    },
+    replacesId: nullableStr,
+    replacedById: nullableStr,
+    accepted: int,
+  }),
+  AskCreated: object(
+    {
+      ask: ref("Ask"),
+      accepted: int,
+      idempotent: bool,
+      delivery: str,
+      wake: object({ event: { const: "ask.closed" }, arguments: object({ askId: str }) }),
+    },
+    ["idempotent", "delivery"],
+  ),
+  Upload: object({
+    id: str,
+    name: str,
+    size: int,
+    sha256: str,
+    status: { enum: ["pending", "ready"] },
+    kind: { enum: [...ASK_ATTACHMENT_KINDS, null] },
+    contentType: nullableStr,
+    expiresAt: dateTime,
+    reused: bool,
+  }),
+  UploadToken: object({
+    uploadToken: str,
+    expiresAt: dateTime,
+    maxFiles: int,
+    maxBytes: int,
+    maxFileBytes: int,
+    command: str,
   }),
   InboxInteraction: {
     allOf: [
@@ -601,6 +714,8 @@ export interface AgentOperation {
   status?: 200 | 201;
   response: JsonSchema;
   description?: string;
+  /** A raw (non-JSON) request body, described instead of a zod schema. */
+  rawBody?: { contentType: string; description: string };
 }
 
 const idParam = (name = "id") => ({ name, in: "path" as const, schema: str });
@@ -792,6 +907,90 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
       scopes: ["interactions:create"],
       params: [idParam()],
       response: wrap("interaction", ref("Interaction")),
+      description: "On an ask this withdraws it without a reason.",
+    },
+  },
+  "/asks": {
+    get: {
+      summary: "List this token's asks: open ones, then those closed in the last 7 days",
+      scopes: ["interactions:read"],
+      params: [{ name: "status", in: "query", schema: { enum: ["open", "closed", "all"] } }],
+      response: wrap("asks", arrayOf(ref("Ask"))),
+      description: "Newest first, at most 50. `message` says what happened and what to do next.",
+    },
+    post: {
+      summary: "Ask the user without blocking: choices, a Markdown body, attachments, links",
+      scopes: ["interactions:create", "notifications:send"],
+      params: [idempotencyHeader],
+      request: askCreateSchema,
+      status: 201,
+      response: ref("AskCreated"),
+      description:
+        "Returns at once. The answer arrives as the MCP event `ask.closed` (arguments `{ askId }`), or read it with `GET /asks/{id}` or `GET /asks/{id}/wait`. Attach files by uploading them first (`POST /asks/upload-token`, then `harkctl ask upload`) and passing the upload ids (any ready upload of this account younger than 7 days, from any of its tokens: upload with harkctl logged in, ask through MCP). `replaces` withdraws an earlier pending ask and links the two (409 `ask_answered` if the earlier one was answered). Defaults: priority `soon`, expiry 1 day (at most 7).",
+    },
+  },
+  "/asks/upload-token": {
+    post: {
+      summary: "Get a 15-minute credential that can only upload files for asks",
+      scopes: ["interactions:create"],
+      status: 201,
+      response: ref("UploadToken"),
+      description: `Run \`command\` with the file paths appended (harkctl streams them to Hark). The token uploads up to 20 files and 500 MB within 15 minutes and works on no other route. Files are at most ${ASK_LIMITS.fileBytes} bytes each. 503 \`uploads_unavailable\` when this server has no attachment storage; 429 \`quota_exceeded\` past 30 tokens an hour.`,
+    },
+  },
+  "/asks/{id}": {
+    get: {
+      summary: "Get an ask created by this token and the user's answer",
+      scopes: ["interactions:read"],
+      params: [idParam()],
+      response: wrap("ask", ref("Ask")),
+    },
+  },
+  "/asks/{id}/wait": {
+    get: {
+      summary: "Long-poll an ask created by this token until it closes",
+      scopes: ["interactions:read"],
+      params: [
+        idParam(),
+        { name: "timeout", in: "query", schema: { type: "number", minimum: 0, maximum: 25 } },
+      ],
+      response: object({ ask: ref("Ask"), timedOut: bool }),
+    },
+  },
+  "/asks/{id}/withdraw": {
+    post: {
+      summary: "Withdraw an ask the user hasn't answered",
+      scopes: ["interactions:create"],
+      params: [idParam()],
+      request: askWithdrawSchema,
+      response: object({ ask: ref("Ask"), changed: bool }),
+      description: "Idempotent: an ask that already closed returns `changed: false`.",
+    },
+  },
+  "/uploads": {
+    post: {
+      summary: "Start an upload for an ask (harkctl does this)",
+      scopes: ["interactions:create"],
+      request: uploadCreateSchema,
+      status: 201,
+      response: object({ upload: ref("Upload"), needsContent: bool }),
+      description:
+        "Also accepts an upload token (`Bearer hark_upl_…`). An earlier upload is reused (`needsContent: false`, `reused: true`) only when the same token sends the same file name, SHA-256 and size, and that upload is ready and either attached to an ask or less than 23 hours old. 429 `quota_exceeded` (`limit`: storage or daily), 409 `token_limit`, 413 `file_too_large`.",
+    },
+  },
+  "/uploads/{id}/content": {
+    post: {
+      summary: "Send an upload's bytes (harkctl does this)",
+      scopes: ["interactions:create"],
+      params: [idParam()],
+      rawBody: {
+        contentType: "application/octet-stream",
+        description:
+          "Exactly the declared number of bytes with a matching Content-Length (no chunked encoding). Hark checks the size and SHA-256 and decides the served type from the bytes.",
+      },
+      response: wrap("upload", ref("Upload")),
+      description:
+        "Only the credential that started the upload. 400 `size_mismatch` / `checksum_mismatch`, 408 `upload_too_slow` (stalled 30 s, under 64 KiB/s after the first minute, or over 15 minutes), 409 `upload_in_progress` (another request is sending it; start a new upload) or `upload_not_pending`, 411 `length_required`, 429/503 `uploads_busy` (Retry-After), 503 `storage_unavailable` (Hark couldn't store it; upload it again after Retry-After).",
     },
   },
   "/activities": {
@@ -1244,6 +1443,17 @@ function toPathItem(path: string): Record<string, unknown> {
             requestBody: {
               required: true,
               content: { "application/json": { schema: requestSchema(operation.request) } },
+            },
+          }
+        : {}),
+      ...(operation.rawBody
+        ? {
+            requestBody: {
+              required: true,
+              description: operation.rawBody.description,
+              content: {
+                [operation.rawBody.contentType]: { schema: { type: "string", format: "binary" } },
+              },
             },
           }
         : {}),
