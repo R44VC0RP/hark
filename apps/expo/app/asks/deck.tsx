@@ -152,6 +152,13 @@ function askProjectDisplay(
   return ask.projectId === null ? "Other" : null;
 }
 
+function createCardAnim() {
+  return {
+    pan: new Animated.ValueXY({ x: 0, y: 0 }),
+    activeFade: new Animated.Value(1),
+  };
+}
+
 function isRefusalAction(action: InteractionAnswer["action"]): boolean {
   return action === "deny" || action === "no" || action === "dismiss";
 }
@@ -196,9 +203,17 @@ export default function AsksDeckScreen() {
   const [notice, setNotice] = useState<{ text: string; tone: "info" | "error" } | null>(null);
   const [pendingIdsVersion, setPendingIdsVersion] = useState(0);
 
-  // Shared native-driver animation values for the active card and stacked cards behind it.
-  const pan = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
-  const activeFade = useRef(new Animated.Value(1)).current;
+  // Fresh native-driver animation nodes per card transition so Fabric never binds
+  // a newly promoted top card to stale end-of-exit native values (e.g. first Skip at y=578).
+  const [cardAnim, setCardAnim] = useState(createCardAnim);
+  const cardAnimRef = useRef(cardAnim);
+  cardAnimRef.current = cardAnim;
+  const { pan, activeFade } = cardAnim;
+  const resetCardAnim = useCallback(() => {
+    cardAnimRef.current.pan.stopAnimation();
+    cardAnimRef.current.activeFade.stopAnimation();
+    setCardAnim(createCardAnim());
+  }, []);
   const toastProgress = useRef(new Animated.Value(1)).current;
   const emptyFade = useRef(new Animated.Value(0)).current;
 
@@ -368,8 +383,7 @@ export default function AsksDeckScreen() {
         } else if (mountedRef.current) {
           // Restore the ask to the top of the deck so the person's answer is never silently lost.
           haptic.error();
-          pan.setValue({ x: 0, y: 0 });
-          activeFade.setValue(1);
+          resetCardAnim();
           setQueue((current) =>
             current.some((item) => item.id === entry.ask.id) ? current : [entry.ask, ...current],
           );
@@ -381,7 +395,7 @@ export default function AsksDeckScreen() {
         if (mountedRef.current) setPendingIdsVersion((v) => v + 1);
       }
     },
-    [activeFade, loadAsks, pan, showNotice, usePreview],
+    [loadAsks, resetCardAnim, showNotice, usePreview],
   );
 
   const flushPendingCommit = useCallback(() => {
@@ -460,15 +474,12 @@ export default function AsksDeckScreen() {
       if (pendingCommitRef.current?.ask.id === closedId) return;
       cardDraftsRef.current.delete(closedId);
       if (queueRef.current[0]?.id === closedId) {
-        pan.stopAnimation();
-        activeFade.stopAnimation();
-        pan.setValue({ x: 0, y: 0 });
-        activeFade.setValue(1);
+        resetCardAnim();
       }
       setQueue((current) => current.filter((item) => item.id !== closedId));
       void loadAsks(selectedProjectRef.current);
     });
-  }, [activeFade, loadAsks, pan]);
+  }, [loadAsks, resetCardAnim]);
 
   // Drive the 3-second countdown bar whenever a new toast appears.
   useEffect(() => {
@@ -562,8 +573,7 @@ export default function AsksDeckScreen() {
       if (projectKey === selectedProjectRef.current) return;
       flushPendingCommit();
       skippedOrderRef.current = [];
-      pan.setValue({ x: 0, y: 0 });
-      activeFade.setValue(1);
+      resetCardAnim();
       setNotice(null);
       setLoadFailure(null);
       setQueue([]);
@@ -572,7 +582,7 @@ export default function AsksDeckScreen() {
       selectedProjectRef.current = projectKey;
       void loadAsks(projectKey, { showSpinner: true });
     },
-    [activeFade, flushPendingCommit, loadAsks, pan],
+    [flushPendingCommit, loadAsks, resetCardAnim],
   );
 
   const handleClose = useCallback(() => {
@@ -587,8 +597,7 @@ export default function AsksDeckScreen() {
         flushPendingCommit();
       }
       setNotice(null);
-      pan.setValue({ x: 0, y: 0 });
-      activeFade.setValue(1);
+      resetCardAnim();
       skippedOrderRef.current = skippedOrderRef.current.filter((id) => id !== item.id);
       setQueue((current) => current.filter((candidate) => candidate.id !== item.id));
       setAnsweredInFilter((count) => count + 1);
@@ -617,7 +626,7 @@ export default function AsksDeckScreen() {
       haptic.success();
       AccessibilityInfo.announceForAccessibility(`${label}. Double tap Undo to cancel.`);
     },
-    [activeFade, commitEntry, flushPendingCommit, pan],
+    [commitEntry, flushPendingCommit, resetCardAnim],
   );
 
   const handleUndo = useCallback(() => {
@@ -627,8 +636,7 @@ export default function AsksDeckScreen() {
     pendingCommitRef.current = null;
     toastProgress.stopAnimation();
     setToast(null);
-    pan.setValue({ x: 0, y: 0 });
-    activeFade.setValue(1);
+    resetCardAnim();
     setQueue((current) =>
       current.some((item) => item.id === entry.ask.id) ? current : [entry.ask, ...current],
     );
@@ -636,12 +644,11 @@ export default function AsksDeckScreen() {
     setPendingIdsVersion((v) => v + 1);
     void Haptics.selectionAsync().catch(() => {});
     AccessibilityInfo.announceForAccessibility("Undone. Card restored to top of deck.");
-  }, [activeFade, pan, toastProgress]);
+  }, [resetCardAnim, toastProgress]);
 
   const handleSkip = useCallback(
     (item: InboxInteractionDto) => {
-      pan.setValue({ x: 0, y: 0 });
-      activeFade.setValue(1);
+      resetCardAnim();
       if (queueRef.current.length <= 1) {
         topCardRef.current?.reset();
         showNotice("Only 1 ask left in this queue.", "info", 2000);
@@ -659,7 +666,7 @@ export default function AsksDeckScreen() {
       void Haptics.selectionAsync().catch(() => {});
       AccessibilityInfo.announceForAccessibility("Skipped to back of deck.");
     },
-    [activeFade, pan, showNotice],
+    [resetCardAnim, showNotice],
   );
 
   const handleOpenAttachment = useCallback(
