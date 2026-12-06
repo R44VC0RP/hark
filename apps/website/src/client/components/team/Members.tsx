@@ -76,6 +76,7 @@ export function MembersSection({
   viewerId,
   onChanged,
   startInviting = false,
+  banner,
 }: {
   team: TeamDto;
   members: TeamMemberDto[];
@@ -87,9 +88,12 @@ export function MembersSection({
   onChanged: () => Promise<void> | void;
   /** Open the invite dialog straight away (the setup steps link here). */
   startInviting?: boolean;
+  /** Optional notice rendered directly below the People page header. */
+  banner?: React.ReactNode;
 }) {
   const manage = canManage(team.role);
   const [invites, setInvites] = useState<TeamInviteDto[] | null>(null);
+  const [invitesError, setInvitesError] = useState<string | null>(null);
   const [inviting, setInviting] = useState(startInviting);
   useEffect(() => {
     if (startInviting) setInviting(true);
@@ -112,9 +116,15 @@ export function MembersSection({
     if (!manage) return;
     try {
       const { invites } = await api.listTeamInvites(team.id);
-      setInvites(invites.filter((invite) => !invite.acceptedAt && !invite.revokedAt));
-    } catch {
-      setInvites([]);
+      const now = Date.now();
+      setInvites(
+        invites.filter(
+          (invite) => !invite.acceptedAt && !invite.revokedAt && Date.parse(invite.expiresAt) > now,
+        ),
+      );
+      setInvitesError(null);
+    } catch (err) {
+      setInvitesError(errorMessage(err, "Could not load pending invites"));
     }
   }, [manage, team.id]);
 
@@ -199,6 +209,8 @@ export function MembersSection({
         title="People"
       />
 
+      {banner}
+
       {unreachable.length > 0 ? (
         <p className="mb-4 flex items-baseline gap-2 text-small text-pretty text-fg-muted">
           <StatusDot className="translate-y-[-1px]" tone="warning" />
@@ -226,7 +238,7 @@ export function MembersSection({
             >
               <Avatar image={member.image} name={member.name} size="md" />
               <div className="min-w-0 flex-1">
-                <p className="flex items-center gap-2 text-table">
+                <p className="flex min-w-0 items-center gap-2 text-table">
                   <span className="truncate font-medium text-fg">{member.name}</span>
                   {self ? (
                     <Badge dot={false} tone="neutral">
@@ -329,6 +341,7 @@ export function MembersSection({
                   </p>
                 </div>
                 <Button
+                  className="shrink-0"
                   loading={busyId === invite.id}
                   onClick={() => void revoke(invite)}
                   size="sm"
@@ -342,7 +355,7 @@ export function MembersSection({
         </div>
       ) : null}
 
-      <FormError className="mt-3" message={error} />
+      <FormError className="mt-3" message={error ?? invitesError} />
 
       {inviting ? (
         <InviteModal
@@ -350,7 +363,10 @@ export function MembersSection({
           onCreated={(response) => {
             setInviting(false);
             setReveal(response);
-            setInvites((current) => [response.invite, ...(current ?? [])]);
+            setInvites((current) => [
+              response.invite,
+              ...(current ?? []).filter((item) => item.id !== response.invite.id),
+            ]);
           }}
           team={team}
         />
@@ -400,6 +416,7 @@ function InviteModal({
   const [error, setError] = useState<string | null>(null);
   const formId = useId();
   const emailId = useId();
+  const roleId = useId();
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -458,10 +475,12 @@ function InviteModal({
               ? "Uses team apps and also manages members, invites and on-call."
               : "Uses team apps and can be added to on-call rotations."
           }
+          htmlFor={roleId}
           label="Role"
         >
           <Select
             className="w-full"
+            id={roleId}
             onChange={(event) => setRole(event.target.value as "member" | "admin")}
             value={role}
           >

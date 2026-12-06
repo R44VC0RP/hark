@@ -8,7 +8,6 @@ import {
   Dialog,
   FormError,
   inputStyles,
-  SegmentedControl,
   type Tone,
   Badge as UiBadge,
   EmptyState as UiEmptyState,
@@ -126,16 +125,6 @@ export function AppIcon({ app }: { app: Pick<AppDto, "iconUrl" | "name"> }) {
   return <Avatar image={app.iconUrl} name={app.name} shape="square" size="md" />;
 }
 
-export function PersonAvatar({
-  person,
-  size = "md",
-}: {
-  person: Pick<OncallPersonDto, "name" | "image">;
-  size?: "xs" | "sm" | "md";
-}) {
-  return <Avatar image={person.image} name={person.name} size={size} />;
-}
-
 export function TeamMark({ name, size = "md" }: { name: string; size?: "sm" | "md" | "lg" }) {
   const mapped = size === "sm" ? "sm" : "md";
   return (
@@ -151,16 +140,24 @@ export function TeamMark({ name, size = "md" }: { name: string; size?: "sm" | "m
 /** Labelled form row. */
 export function Field({
   label,
+  htmlFor,
   hint,
   children,
 }: {
   label: React.ReactNode;
+  htmlFor?: string;
   hint?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <span className="text-small font-medium text-fg">{label}</span>
+      {htmlFor ? (
+        <label className="text-small font-medium text-fg" htmlFor={htmlFor}>
+          {label}
+        </label>
+      ) : (
+        <span className="text-small font-medium text-fg">{label}</span>
+      )}
       {children}
       {hint ? <span className="text-micro text-fg-muted">{hint}</span> : null}
     </div>
@@ -201,21 +198,6 @@ export function Select({
       {children}
     </UiSelect>
   );
-}
-
-/** Sliding debossed segmented control. */
-export function Segmented<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: T;
-  options: { value: T; label: string }[];
-  onChange: (value: T) => void;
-}) {
-  return <SegmentedControl label={label} onChange={onChange} options={options} value={value} />;
 }
 
 /** Dialog shell backed by `ui/Dialog`. */

@@ -6,6 +6,7 @@ import {
   GetTheApp,
   isAppleMobile,
   Listening,
+  SignedOutPhoneHint,
   useSignInProvider,
 } from "../components/dashboard/GetTheApp";
 import { APP_STORE_URL } from "../components/SiteChrome";
@@ -70,6 +71,7 @@ export function Join() {
       return;
     }
     let cancelled = false;
+    setOutcome({ kind: "idle" });
     if (loadedCode.current !== code) setPreview({ kind: "loading" });
     loadedCode.current = code;
     api
@@ -230,12 +232,14 @@ export function Join() {
                 <WrongAccount
                   email={session.user.email}
                   hint={preview.invite.emailHint ?? "another address"}
+                  onSwitchAccount={() => setOutcome({ kind: "idle" })}
                 />
               ) : (
                 <AcceptAs
                   busy={busy}
                   email={session.user.email}
                   onAccept={() => void accept()}
+                  onSwitchAccount={() => setOutcome({ kind: "idle" })}
                   teamName={preview.invite.teamName}
                 />
               )}
@@ -308,17 +312,17 @@ function OpenInApp({ code, email }: { code: string; email: string | null }) {
     <div className="mt-6">
       <div className="flex flex-col gap-2.5">
         <a
-          className={buttonStyles({ variant: "primary" }, "h-10 w-full")}
+          className={buttonStyles({ variant: "primary" }, "h-10 w-full min-w-0 max-w-full")}
           href={`hark://join/${encodeURIComponent(code)}`}
         >
-          Open in Hark
+          <span className="min-w-0 truncate">Open in Hark</span>
         </a>
         <a
-          className={buttonStyles({ variant: "secondary" }, "h-10 w-full")}
+          className={buttonStyles({ variant: "secondary" }, "h-10 w-full min-w-0 max-w-full")}
           href={APP_STORE_URL}
           rel="noopener noreferrer"
         >
-          Get Hark on the App Store
+          <span className="min-w-0 truncate">Get Hark on the App Store</span>
         </a>
       </div>
       <p className="mt-4 text-small text-pretty text-fg-muted">
@@ -326,7 +330,7 @@ function OpenInApp({ code, email }: { code: string; email: string | null }) {
         Store, sign in, then open this link again.
       </p>
       {email ? (
-        <p className="mt-2 text-small text-pretty text-fg-muted">
+        <p className="mt-2 break-words text-small text-pretty text-fg-muted">
           You're signed in on this site as <span className="text-fg">{email}</span>. Use the same
           account in the app.
         </p>
@@ -336,16 +340,24 @@ function OpenInApp({ code, email }: { code: string; email: string | null }) {
 }
 
 /** The invite was sent to one address and a different account is signed in. */
-function WrongAccount({ email, hint }: { email: string; hint: string }) {
+function WrongAccount({
+  email,
+  hint,
+  onSwitchAccount,
+}: {
+  email: string;
+  hint: string;
+  onSwitchAccount: () => void;
+}) {
   const [switching, setSwitching] = useState(false);
   return (
     <div className="mt-6">
       <div className="rounded-control border border-edge bg-band/60 px-4 py-3">
         <p className="flex items-center gap-2 text-body font-medium text-pretty text-fg">
           <StatusDot tone="warning" />
-          <span>This invite is for {hint}.</span>
+          <span className="min-w-0 break-words">This invite is for {hint}.</span>
         </p>
-        <p className="mt-1 text-small text-pretty text-fg-muted">
+        <p className="mt-1 break-words text-small text-pretty text-fg-muted">
           You're signed in as <span className="text-fg">{email}</span>, so it can't be used from
           this account. Sign in with the account that has that address, or ask for an invite to this
           one.
@@ -356,6 +368,7 @@ function WrongAccount({ email, hint }: { email: string; hint: string }) {
         loading={switching}
         onClick={() => {
           setSwitching(true);
+          onSwitchAccount();
           // Signing out leaves this page in place, now offering both sign-in buttons.
           void signOut().finally(() => setSwitching(false));
         }}
@@ -373,11 +386,13 @@ function AcceptAs({
   teamName,
   busy,
   onAccept,
+  onSwitchAccount,
 }: {
   email: string;
   teamName: string;
   busy: boolean;
   onAccept: () => void;
+  onSwitchAccount: () => void;
 }) {
   const provider = useSignInProvider();
   const [switching, setSwitching] = useState(false);
@@ -392,6 +407,7 @@ function AcceptAs({
             disabled={busy || switching}
             onClick={() => {
               setSwitching(true);
+              onSwitchAccount();
               // Signing out leaves this page in place, now offering both sign-in buttons.
               void signOut().finally(() => setSwitching(false));
             }}
@@ -406,13 +422,13 @@ function AcceptAs({
         </p>
       </div>
       <Button
-        className="mt-4 h-10 w-full"
+        className="mt-4 h-10 w-full min-w-0 max-w-full"
         disabled={switching}
         loading={busy}
         onClick={onAccept}
         variant="primary"
       >
-        Join {teamName}
+        <span className="min-w-0 truncate">Join {teamName}</span>
       </Button>
     </div>
   );
@@ -478,6 +494,15 @@ function Joined({
             signed in. Pages and the team's apps arrive there.
           </p>
         </div>
+      ) : devices.length > 0 ? (
+        <div className="mt-6 border-t border-edge pt-5">
+          <h2 className="text-body font-medium text-fg">Sign in on your iPhone</h2>
+          <p className="mt-1 mb-4 text-small text-pretty text-fg-muted">
+            Your iPhone is signed out. Open Hark and sign in again so the team can reach you.
+          </p>
+          <SignedOutPhoneHint email={email} />
+          <Listening className="mt-4">Waiting for your iPhone to sign in…</Listening>
+        </div>
       ) : (
         <div className="mt-6 border-t border-edge pt-5">
           <h2 className="text-body font-medium text-fg">Get Hark on your iPhone</h2>
@@ -494,10 +519,13 @@ function Joined({
       )}
 
       <Link
-        className="link mt-6 inline-flex items-center gap-1 text-small"
+        className="link mt-6 inline-flex max-w-full items-center gap-1 text-small"
         to={`/dashboard/teams/${encodeURIComponent(teamId)}`}
       >
-        Open {teamName} <span aria-hidden="true">→</span>
+        <span className="min-w-0 truncate">Open {teamName}</span>{" "}
+        <span aria-hidden="true" className="shrink-0">
+          →
+        </span>
       </Link>
     </>
   );

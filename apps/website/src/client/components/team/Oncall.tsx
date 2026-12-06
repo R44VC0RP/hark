@@ -163,14 +163,28 @@ function toLocalInput(date: Date): string {
 export function Overrides({
   group,
   members,
+  viewerId,
+  manage,
   onUpdated,
 }: {
   group: OncallGroupDto;
   members: TeamMemberDto[];
+  viewerId: string;
+  manage: boolean;
   onUpdated: (group: OncallGroupDto) => void;
 }) {
   const overrides = group.overrides ?? null;
-  const [userId, setUserId] = useState(members[0]?.userId ?? "");
+  const defaultUserId =
+    members.find((member) => member.userId === viewerId)?.userId ?? members[0]?.userId ?? "";
+  const [userId, setUserId] = useState(defaultUserId);
+  const selectedUserId = manage
+    ? members.some((member) => member.userId === userId)
+      ? userId
+      : defaultUserId
+    : viewerId;
+  const selectableMembers = manage
+    ? members
+    : members.filter((member) => member.userId === viewerId);
   const [startsAt, setStartsAt] = useState(() => {
     const start = new Date();
     start.setMinutes(0, 0, 0);
@@ -186,11 +200,13 @@ export function Overrides({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const formId = useId();
+  const whoId = useId();
   const fromId = useId();
   const toId = useId();
 
   const add = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (!selectedUserId) return;
     const start = new Date(startsAt);
     const end = new Date(endsAt);
     if (!(end > start)) {
@@ -201,7 +217,7 @@ export function Overrides({
     setError(null);
     try {
       const { group: next } = await api.addOncallOverride(group.id, {
-        userId,
+        userId: selectedUserId,
         startsAt: start.toISOString(),
         endsAt: end.toISOString(),
       });
@@ -238,14 +254,17 @@ export function Overrides({
               <span className="order-last w-full pl-[34px] text-small text-fg-muted tabular-nums sm:order-none sm:w-auto sm:pl-0">
                 {formatDateTime(override.startsAt)} – {formatDateTime(override.endsAt)}
               </span>
-              <Button
-                disabled={busy}
-                onClick={() => void remove(override)}
-                size="sm"
-                variant="danger"
-              >
-                Remove
-              </Button>
+              {manage || override.person.userId === viewerId ? (
+                <Button
+                  className="shrink-0"
+                  disabled={busy}
+                  onClick={() => void remove(override)}
+                  size="sm"
+                  variant="danger"
+                >
+                  Remove
+                </Button>
+              ) : null}
             </li>
           ))}
         </ul>
@@ -256,22 +275,24 @@ export function Overrides({
         id={formId}
         onSubmit={add}
       >
-        <Field label="Who">
+        <Field className="min-w-0" htmlFor={whoId} label="Who">
           <Select
-            className="w-full"
+            className="w-full min-w-0"
+            disabled={!manage}
+            id={whoId}
             onChange={(event) => setUserId(event.target.value)}
-            value={userId}
+            value={selectedUserId}
           >
-            {members.map((member) => (
+            {selectableMembers.map((member) => (
               <option key={member.userId} value={member.userId}>
                 {member.name}
               </option>
             ))}
           </Select>
         </Field>
-        <Field htmlFor={fromId} label="From">
+        <Field className="min-w-0" htmlFor={fromId} label="From">
           <Input
-            className="[color-scheme:dark]"
+            className="min-w-0 max-w-full [color-scheme:dark]"
             id={fromId}
             onChange={(event) => setStartsAt(event.target.value)}
             required
@@ -279,9 +300,9 @@ export function Overrides({
             value={startsAt}
           />
         </Field>
-        <Field htmlFor={toId} label="To">
+        <Field className="min-w-0" htmlFor={toId} label="To">
           <Input
-            className="[color-scheme:dark]"
+            className="min-w-0 max-w-full [color-scheme:dark]"
             id={toId}
             onChange={(event) => setEndsAt(event.target.value)}
             required
@@ -290,7 +311,7 @@ export function Overrides({
           />
         </Field>
         <div className="sm:col-span-3">
-          <Button loading={busy} type="submit" variant="secondary">
+          <Button disabled={!selectedUserId} loading={busy} type="submit" variant="secondary">
             Add override
           </Button>
         </div>
@@ -300,10 +321,28 @@ export function Overrides({
   );
 }
 
+type DraftEscalationStep = Omit<OncallEscalationStep, "afterMinutes"> & {
+  /** Kept as text while editing so backspacing isn't clamped mid-keystroke. */
+  afterMinutes: string;
+};
+
 const DEFAULT_ESCALATION: OncallEscalationStep[] = [
   { afterMinutes: 5, target: "next" },
   { afterMinutes: 10, target: "group" },
 ];
+
+function toDraftSteps(
+  steps: OncallEscalationStep[],
+  memberIds: Set<string>,
+): DraftEscalationStep[] {
+  return steps.map((step) => ({
+    ...step,
+    afterMinutes: String(step.afterMinutes),
+    ...(step.target === "people"
+      ? { userIds: (step.userIds ?? []).filter((id) => memberIds.has(id)) }
+      : {}),
+  }));
+}
 
 function browserTimeZone(): string {
   try {
@@ -353,8 +392,11 @@ export function GroupModal({
   const [period, setPeriod] = useState<"daily" | "weekly">(group?.rotation.period ?? "weekly");
   const [handoffAt, setHandoffAt] = useState(group?.rotation.handoffAt ?? "09:00");
   const [timezone, setTimezone] = useState(group?.rotation.timezone ?? browserTimeZone());
-  const [steps, setSteps] = useState<OncallEscalationStep[]>(
-    group?.escalation ?? DEFAULT_ESCALATION,
+  const [steps, setSteps] = useState<DraftEscalationStep[]>(() =>
+    toDraftSteps(
+      group?.escalation ?? DEFAULT_ESCALATION,
+      new Set(members.map((member) => member.userId)),
+    ),
   );
   const [mode, setMode] = useState<EscalationMode>(group?.escalationMode ?? "fan_out");
   const [loops, setLoops] = useState(group?.escalationLoops ?? 0);
@@ -371,6 +413,7 @@ export function GroupModal({
   const formId = useId();
   const nameId = useId();
   const handoffId = useId();
+  const timezoneId = useId();
   const zones = useMemo(() => timeZones(timezone), [timezone]);
   const byId = new Map(members.map((member) => [member.userId, member]));
   const available = members.filter((member) => !rotation.includes(member.userId));
@@ -393,19 +436,38 @@ export function GroupModal({
       setError("Add at least one person to the rotation.");
       return;
     }
-    const empty = steps.findIndex((step) => step.target === "people" && !step.userIds?.length);
-    if (empty !== -1) {
-      setError(`Choose at least one person for step ${empty + 2}.`);
-      return;
+    const normalizedSteps: OncallEscalationStep[] = [];
+    for (let index = 0; index < steps.length; index += 1) {
+      const step = steps[index];
+      if (!step) continue;
+      const minutes = Number(step.afterMinutes);
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
+        setError(`Enter a wait between 1 and 1440 minutes for step ${index + 2}.`);
+        return;
+      }
+      if (step.target === "people") {
+        const activeUserIds = (step.userIds ?? []).filter((id) => byId.has(id));
+        if (activeUserIds.length === 0) {
+          setError(`Choose at least one person for step ${index + 2}.`);
+          return;
+        }
+        normalizedSteps.push({ afterMinutes: minutes, target: "people", userIds: activeUserIds });
+      } else {
+        normalizedSteps.push({
+          afterMinutes: minutes,
+          target: step.target,
+          ...(step.target === "oncall" && step.groupId ? { groupId: step.groupId } : {}),
+        });
+      }
     }
     setBusy(true);
     setError(null);
     const input = {
       name: name.trim(),
       rotation: { memberIds: rotation, period, handoffAt, timezone },
-      escalation: steps,
+      escalation: normalizedSteps,
       escalationMode: mode,
-      escalationLoops: loops,
+      escalationLoops: normalizedSteps.length === 0 ? 0 : loops,
       escalationFinal: final,
       ringIntervalSeconds: Number(ringInterval),
       ringMaxRepeats: Number(ringRepeats),
@@ -544,9 +606,9 @@ export function GroupModal({
               value={period}
             />
           </Field>
-          <Field htmlFor={handoffId} label="Handoff time">
+          <Field className="min-w-0" htmlFor={handoffId} label="Handoff time">
             <Input
-              className="[color-scheme:dark]"
+              className="min-w-0 max-w-full [color-scheme:dark]"
               id={handoffId}
               onChange={(event) => setHandoffAt(event.target.value)}
               pattern="[0-2][0-9]:[0-5][0-9]"
@@ -555,9 +617,10 @@ export function GroupModal({
               value={handoffAt}
             />
           </Field>
-          <Field label="Time zone">
+          <Field className="min-w-0" htmlFor={timezoneId} label="Time zone">
             <Select
-              className="w-full"
+              className="w-full min-w-0"
+              id={timezoneId}
               onChange={(event) => setTimezone(event.target.value)}
               value={timezone}
             >
@@ -592,31 +655,35 @@ export function GroupModal({
           </p>
           <div className="sunk flex flex-wrap items-center gap-2 rounded-control bg-pit px-3 py-2 text-small text-fg-muted">
             <span>Repeat every</span>
-            <Input
-              aria-label="Seconds between repeat alerts"
-              className="w-20 text-center tabular-nums"
-              max={ONCALL_RING_INTERVAL_MAX_SECONDS}
-              min={ONCALL_RING_INTERVAL_MIN_SECONDS}
-              onChange={(event) => setRingInterval(event.target.value)}
-              required
-              size="sm"
-              step={1}
-              type="number"
-              value={ringInterval}
-            />
+            <span className="w-20 shrink-0">
+              <Input
+                aria-label="Seconds between repeat alerts"
+                className="text-center tabular-nums"
+                max={ONCALL_RING_INTERVAL_MAX_SECONDS}
+                min={ONCALL_RING_INTERVAL_MIN_SECONDS}
+                onChange={(event) => setRingInterval(event.target.value)}
+                required
+                size="sm"
+                step={1}
+                type="number"
+                value={ringInterval}
+              />
+            </span>
             <span>seconds, up to</span>
-            <Input
-              aria-label="Repeat alerts per person"
-              className="w-16 text-center tabular-nums"
-              max={ONCALL_RING_MAX_REPEATS_LIMIT}
-              min={0}
-              onChange={(event) => setRingRepeats(event.target.value)}
-              required
-              size="sm"
-              step={1}
-              type="number"
-              value={ringRepeats}
-            />
+            <span className="w-16 shrink-0">
+              <Input
+                aria-label="Repeat alerts per person"
+                className="text-center tabular-nums"
+                max={ONCALL_RING_MAX_REPEATS_LIMIT}
+                min={0}
+                onChange={(event) => setRingRepeats(event.target.value)}
+                required
+                size="sm"
+                step={1}
+                type="number"
+                value={ringRepeats}
+              />
+            </span>
             <span>times</span>
           </div>
           <p className="mt-2 text-micro text-fg-muted">
@@ -661,19 +728,25 @@ function EscalationEditor({
   groupId: string | null;
   groups: OncallGroupDto[];
   members: TeamMemberDto[];
-  steps: OncallEscalationStep[];
+  steps: DraftEscalationStep[];
   mode: EscalationMode;
   loops: number;
   final: EscalationFinal;
-  onSteps: React.Dispatch<React.SetStateAction<OncallEscalationStep[]>>;
+  onSteps: React.Dispatch<React.SetStateAction<DraftEscalationStep[]>>;
   onMode: (mode: EscalationMode) => void;
   onLoops: (loops: number) => void;
   onFinal: (final: EscalationFinal) => void;
 }) {
+  const loopsId = useId();
+  const finalId = useId();
   const otherGroups = groups.filter((item) => item.id !== groupId);
-  const firstWait = steps[0]?.afterMinutes ?? DEFAULT_FINAL_DELAY_MINUTES;
+  const parsedFirstWait = Number(steps[0]?.afterMinutes);
+  const firstWait =
+    Number.isInteger(parsedFirstWait) && parsedFirstWait >= 1
+      ? parsedFirstWait
+      : DEFAULT_FINAL_DELAY_MINUTES;
 
-  const replaceStep = (index: number, next: (step: OncallEscalationStep) => OncallEscalationStep) =>
+  const replaceStep = (index: number, next: (step: DraftEscalationStep) => DraftEscalationStep) =>
     onSteps((current) => current.map((step, position) => (position === index ? next(step) : step)));
 
   // A fresh step per target, so fields that belong to another target never linger.
@@ -717,27 +790,29 @@ function EscalationEditor({
               <div className="flex flex-wrap items-center gap-2">
                 <Chip className="min-w-[3.25rem] text-micro">Step {level}</Chip>
                 <span className="text-fg-muted">If not acknowledged in</span>
-                <Input
-                  aria-label={`Minutes before step ${level}`}
-                  className="w-16 text-center tabular-nums"
-                  max={1440}
-                  min={1}
-                  onChange={(event) => {
-                    const afterMinutes = Math.max(
-                      1,
-                      Math.min(1440, Number(event.target.value) || 1),
-                    );
-                    replaceStep(index, (current) => ({ ...current, afterMinutes }));
-                  }}
-                  required
-                  size="sm"
-                  type="number"
-                  value={step.afterMinutes}
-                />
+                <span className="w-16 shrink-0">
+                  <Input
+                    aria-label={`Minutes before step ${level}`}
+                    className="text-center tabular-nums"
+                    max={1440}
+                    min={1}
+                    onChange={(event) =>
+                      replaceStep(index, (current) => ({
+                        ...current,
+                        afterMinutes: event.target.value,
+                      }))
+                    }
+                    required
+                    size="sm"
+                    step={1}
+                    type="number"
+                    value={step.afterMinutes}
+                  />
+                </span>
                 <span className="text-fg-muted">min, page</span>
                 <Select
                   aria-label={`Who step ${level} pages`}
-                  className="w-56"
+                  className="w-full min-w-0 sm:w-56"
                   onChange={(event) => setTarget(index, event.target.value as EscalationTarget)}
                   size="sm"
                   value={step.target}
@@ -751,7 +826,7 @@ function EscalationEditor({
                 {step.target === "oncall" && (otherGroups.length > 0 || step.groupId) ? (
                   <Select
                     aria-label={`Group step ${level} pages`}
-                    className="w-44"
+                    className="w-full min-w-0 sm:w-44"
                     onChange={(event) => setGroup(index, event.target.value)}
                     size="sm"
                     value={step.groupId ?? ""}
@@ -796,7 +871,7 @@ function EscalationEditor({
           onClick={() =>
             onSteps((current) => [
               ...current,
-              { afterMinutes: 10, target: current.length === 0 ? "next" : "group" },
+              { afterMinutes: "10", target: current.length === 0 ? "next" : "group" },
             ])
           }
           size="sm"
@@ -820,10 +895,11 @@ function EscalationEditor({
             value={mode}
           />
         </Field>
-        <Field label="After the last step">
+        <Field className="min-w-0" htmlFor={loopsId} label="After the last step">
           <Select
-            className="w-full"
+            className="w-full min-w-0"
             disabled={steps.length === 0}
+            id={loopsId}
             onChange={(event) => onLoops(Number(event.target.value))}
             value={String(steps.length === 0 ? 0 : loops)}
           >
@@ -834,9 +910,10 @@ function EscalationEditor({
             ))}
           </Select>
         </Field>
-        <Field label="Finally page">
+        <Field className="min-w-0" htmlFor={finalId} label="Finally page">
           <Select
-            className="w-full"
+            className="w-full min-w-0"
+            id={finalId}
             onChange={(event) => onFinal(event.target.value as EscalationFinal)}
             value={final}
           >

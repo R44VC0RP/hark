@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { cn } from "./cn";
 
 type AvatarSize = "xs" | "sm" | "md";
@@ -39,10 +40,11 @@ export function Avatar({
   shape?: AvatarShape;
   className?: string;
 }) {
+  const [failedImage, setFailedImage] = useState<string | null>(null);
   const { box, square, px } = SIZE[size];
   const rounded = shape === "circle" ? "rounded-full" : square;
 
-  if (image) {
+  if (image && failedImage !== image) {
     return (
       <img
         alt=""
@@ -50,6 +52,7 @@ export function Avatar({
         decoding="async"
         height={px}
         loading="lazy"
+        onError={() => setFailedImage(image)}
         src={image}
         width={px}
       />

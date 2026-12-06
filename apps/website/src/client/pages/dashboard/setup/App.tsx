@@ -1,4 +1,4 @@
-import type { AppDto } from "@hark/contracts";
+import { APP_NAME_MAX_CHARS, type AppDto } from "@hark/contracts";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import {
@@ -23,6 +23,7 @@ import { Button, buttonStyles, Field, Input } from "../../../ui";
 function nameFromUrl(value: string): string {
   try {
     const host = new URL(value).hostname.replace(/^www\./, "");
+    if (/^\d+(?:\.\d+){3}$/.test(host) || host.startsWith("[") || host.includes(":")) return "";
     const label = host.split(".")[0] ?? "";
     return label ? `${label.charAt(0).toUpperCase()}${label.slice(1)}` : "";
   } catch {
@@ -152,9 +153,12 @@ export function AppRecipe() {
 function isAppUrl(value: string): boolean {
   try {
     const url = new URL(value);
-    if (!url.hostname) return false;
-    if (url.protocol === "https:") return url.hostname.includes(".");
-    return url.protocol === "http:" && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(url.hostname);
+    if (!url.hostname || url.username || url.password) return false;
+    if (url.protocol === "https:") return true;
+    return (
+      url.protocol === "http:" &&
+      /^(localhost|127\.0\.0\.1|\[::1\])$/.test(url.hostname.toLowerCase())
+    );
   } catch {
     return false;
   }
@@ -162,9 +166,9 @@ function isAppUrl(value: string): boolean {
 
 type Lookup =
   | { state: "idle" }
-  | { state: "looking" }
-  | { state: "found"; name: string | null; iconUrl: string | null }
-  | { state: "failed"; message: string };
+  | { state: "looking"; url: string }
+  | { state: "found"; url: string; name: string | null; iconUrl: string | null }
+  | { state: "failed"; url: string; message: string };
 
 /**
  * Step one. Paste an address and Hark reads the site's own name and icon
@@ -184,22 +188,21 @@ function AddApp({ onAdded }: { onAdded: (app: AppDto) => void }) {
   const valid = isAppUrl(trimmed);
 
   useEffect(() => {
-    if (!valid) {
-      setLookup({ state: "idle" });
-      return;
-    }
+    setLookup({ state: "idle" });
+    if (!valid) return;
     let cancelled = false;
     // Wait for a pause in typing: every lookup makes Hark fetch the page.
     const timer = window.setTimeout(() => {
-      setLookup({ state: "looking" });
+      setLookup({ state: "looking", url: trimmed });
       api.previewApp(trimmed).then(
         (preview) => {
-          if (!cancelled) setLookup({ state: "found", ...preview });
+          if (!cancelled) setLookup({ state: "found", url: trimmed, ...preview });
         },
         (err) => {
           if (cancelled) return;
           setLookup({
             state: "failed",
+            url: trimmed,
             message:
               err instanceof ApiRequestError && err.status === 429
                 ? "That's a lot of lookups in a minute. Name it yourself, or try again shortly."
@@ -214,15 +217,21 @@ function AddApp({ onAdded }: { onAdded: (app: AppDto) => void }) {
     };
   }, [trimmed, valid]);
 
-  const siteName = lookup.state === "found" ? lookup.name : null;
-  const siteIcon = lookup.state === "found" ? lookup.iconUrl : null;
-  const suggested = (siteName ?? nameFromUrl(trimmed)).slice(0, 60);
-  const appName = (typedName ?? suggested).trim() || "My app";
+  // Never surface a previous URL's scraped metadata during the debounce window.
+  const activeLookup: Lookup =
+    lookup.state !== "idle" && lookup.url === trimmed ? lookup : { state: "idle" };
+  const siteName = activeLookup.state === "found" ? activeLookup.name : null;
+  const siteIcon = activeLookup.state === "found" ? activeLookup.iconUrl : null;
+  const suggested = (siteName ?? nameFromUrl(trimmed)).slice(0, APP_NAME_MAX_CHARS);
+  const appName = (typedName ?? suggested).trim().slice(0, APP_NAME_MAX_CHARS) || "My app";
   const icon = (typedIcon ?? siteIcon ?? "").trim();
   const iconUrl = /^https:\/\/\S+\.\S+/.test(icon) ? icon : null;
+  const canSubmit =
+    valid && !busy && activeLookup.state !== "looking" && activeLookup.state !== "idle";
 
   const add = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (!canSubmit) return;
     setBusy(true);
     setError(null);
     try {
@@ -257,7 +266,7 @@ function AddApp({ onAdded }: { onAdded: (app: AppDto) => void }) {
         <Field htmlFor="app-name" label="Name">
           <Input
             id="app-name"
-            maxLength={60}
+            maxLength={APP_NAME_MAX_CHARS}
             onChange={(event) => setTypedName(event.target.value)}
             placeholder="Status"
             value={typedName ?? suggested}
@@ -272,9 +281,9 @@ function AddApp({ onAdded }: { onAdded: (app: AppDto) => void }) {
             <div className="min-w-0 flex-1">
               <p className="truncate text-body font-medium text-fg">{appName}</p>
               <p className="text-small text-pretty text-fg-muted" role="status">
-                {lookup.state === "failed"
-                  ? lookup.message
-                  : lookup.state === "found"
+                {activeLookup.state === "failed"
+                  ? activeLookup.message
+                  : activeLookup.state === "found"
                     ? siteName
                       ? siteIcon
                         ? "Hark read the name and icon from the site. Change either if you like."
@@ -304,12 +313,13 @@ function AddApp({ onAdded }: { onAdded: (app: AppDto) => void }) {
           </div>
           <div className="mt-4">
             <Button
-              disabled={lookup.state === "looking" || lookup.state === "idle"}
+              className="max-w-full min-w-0"
+              disabled={!canSubmit}
               loading={busy}
               type="submit"
               variant="primary"
             >
-              Add {appName}
+              <span className="min-w-0 truncate">Add {appName}</span>
             </Button>
           </div>
         </>

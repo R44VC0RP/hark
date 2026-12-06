@@ -51,20 +51,36 @@ export function DropdownMenu({
     const onPointer = (event: PointerEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
     };
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      setOpen(false);
+      root.current?.querySelector<HTMLElement>("[aria-haspopup]")?.focus();
+    };
     document.addEventListener("pointerdown", onPointer);
-    return () => document.removeEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onEscape, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onEscape, true);
+    };
   }, [open]);
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (!open) return;
     if (event.key === "Escape") {
       event.preventDefault();
+      event.stopPropagation();
+      event.nativeEvent.stopImmediatePropagation();
       setOpen(false);
       root.current?.querySelector<HTMLElement>("[aria-haspopup]")?.focus();
       return;
     }
     if (event.key === "Tab") {
+      event.preventDefault();
       setOpen(false);
+      root.current?.querySelector<HTMLElement>("[aria-haspopup]")?.focus();
       return;
     }
     const list = items();

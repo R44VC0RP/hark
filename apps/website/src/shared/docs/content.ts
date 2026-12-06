@@ -900,7 +900,7 @@ curl -X POST ${EXAMPLE_ENDPOINT}/events/evt_Cxns2IdbF4H0TJYq/cancel`,
           },
           {
             kind: "p",
-            text: "`replace` also displaces activities started by your other services or API tokens, so a stale card from another integration cannot deadlock a device, though a foreign `activityId` is never disclosed. When the start carries a `key`, your live activity holding that key is ended everywhere — even on devices the start does not target — so the key always transfers to the new run. The implicit ends are not billed against your notification allowance. Combined with reusable keys this makes `key` plus `replace: true` a fixed-key restart you can send on every run.",
+            text: "`replace` also displaces activities started by your other services or API tokens, so a stale card from another integration cannot deadlock a device, though a foreign `activityId` is never disclosed. When the start carries a `key`, your live activity holding that key is ended everywhere — even on devices the start does not target — so the key always transfers to the new run. The implicit ends do not count against your notification rate limit. Combined with reusable keys this makes `key` plus `replace: true` a fixed-key restart you can send on every run.",
           },
         ],
       },
@@ -949,7 +949,7 @@ curl -X POST ${EXAMPLE_ENDPOINT}/events/evt_Cxns2IdbF4H0TJYq/cancel`,
           },
           {
             kind: "p",
-            text: "Each login appears under your dashboard's Services list as an agent connection, with its scopes, creation date, and last use. Revoking it there signs that agent out immediately. `harkctl auth status` shows the active connection; `harkctl auth logout` revokes and removes local credentials.",
+            text: "Each login appears under your dashboard's Agents page as an agent connection, with its scopes, creation date, and last use. Revoking it there signs that agent out immediately. `harkctl auth status` shows the active connection; `harkctl auth logout` revokes and removes local credentials.",
           },
           {
             kind: "p",
@@ -1008,7 +1008,7 @@ harkctl permissions doctor`,
     "title": "Release bot",
     "imageUrl": "https://example.com/bot.png"
   },
-  "webhookUrl": "https://hark.fyi/hooks/hook_..."
+  "webhookUrl": "https://hark.fyi/hooks/whk_..."
 }`,
           },
           {
@@ -1567,7 +1567,7 @@ harkctl page ocg_... "Cert expires in 20 days" --urgency low`,
           },
           {
             kind: "p",
-            text: "Every page uses Hark's alarm sound and one notification per page: a repeat replaces the alert on the phone instead of stacking, and still plays the sound. Repeats are not billed as extra notifications. A page's `ringing` list shows who is still being re-alerted, with `ringCount` and `nextRingAt`.",
+            text: "Every page uses Hark's alarm sound and one notification per page: a repeat replaces the alert on the phone instead of stacking, and still plays the sound. Repeats do not count against your notification rate limit. A page's `ringing` list shows who is still being re-alerted, with `ringCount` and `nextRingAt`.",
           },
           {
             kind: "p",

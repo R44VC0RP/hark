@@ -67,7 +67,16 @@ export function TeamOncall() {
       />
 
       {groups === null ? (
-        <p className="py-3 text-small text-fg-muted">Loading on-call groups…</p>
+        team.error ? (
+          <p className="py-3 text-small text-fg-muted">
+            On-call groups couldn't be loaded.{" "}
+            <button className="link" onClick={() => void team.refreshGroups()} type="button">
+              Try again
+            </button>
+          </p>
+        ) : (
+          <p className="py-3 text-small text-fg-muted">Loading on-call groups…</p>
+        )
       ) : null}
 
       {groups?.length === 0 ? (

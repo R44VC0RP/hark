@@ -49,6 +49,8 @@
   --ui-edge: #2a2a2a;
   --ui-edge-strong: #383838;
   --ui-edge-focus: #525252;
+  /* Crisp neutral keyboard focus ring (≥3.5:1 on #262626 and ≥4.5:1 on #0d0d0d). */
+  --ui-focus-ring: #7a7a7a;
   /* The two edge lights of the deboss: one pixel, low alpha, nothing more. */
   --ui-edge-light: rgb(255 255 255 / 0.055);
   --ui-edge-dark: rgb(0 0 0 / 0.55);
@@ -246,11 +248,19 @@ html[data-ui] .hark-dither {
   display: none;
 }
 
-/* No blue focus rings or flashing outlines anywhere; focused inputs use a
-   quiet neutral edge shift on the component itself. */
-[data-ui] :focus,
-[data-ui] :focus-visible {
+/* No mouse-click focus outlines or blue browser rings; keyboard navigation
+   gets a crisp monochrome deboss outline on :focus-visible only. */
+[data-ui] :focus {
   outline: none;
+}
+
+[data-ui] :focus-visible {
+  outline: 2px solid var(--ui-focus-ring);
+  outline-offset: 2px;
+}
+
+[data-ui] [data-focus="inset"]:focus-visible {
+  outline-offset: -2px;
 }
 
 /* A link in running text. */
@@ -267,10 +277,23 @@ html[data-ui] .hark-dither {
 }
 
 /* No ring of its own: a field whose wrapper shows it instead (a search field with an icon
-   inside it), and a container that takes focus only so the keyboard starts inside it. */
+   inside it), a hidden native input whose indicator/label shows it, and a container that
+   takes focus only so the keyboard starts inside it. */
 [data-ui] [data-focus="wrapped"]:focus-visible,
-[data-ui] [data-focus="container"]:focus-visible {
+[data-ui] [data-focus="container"]:focus-visible,
+[data-ui] input.sr-only:focus-visible {
   outline: none;
+}
+
+[data-ui] :has(> [data-focus="wrapped"]:focus-visible),
+[data-ui] label:not([data-focus="indicator"]):has(> input.sr-only:focus-visible),
+[data-ui] label[data-focus="indicator"] > input.sr-only:focus-visible + span {
+  outline: 2px solid var(--ui-focus-ring);
+  outline-offset: 2px;
+}
+
+[data-ui] label[data-focus="inset"]:has(> input.sr-only:focus-visible) {
+  outline-offset: -2px;
 }
 
 [data-ui] ::selection {
@@ -318,6 +341,9 @@ html[data-ui] .hark-dither {
 /* The only two things that loop: a spinner, and a placeholder's breath. */
 @utility spin {
   animation: ui-spin 0.7s linear infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
 }
 @utility shimmer {
   animation: ui-shimmer 1.6s var(--ui-ease-in-out) infinite;

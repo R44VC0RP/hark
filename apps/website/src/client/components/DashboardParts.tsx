@@ -3,8 +3,6 @@ import { CopyField, type Tone, StatusDot as UiStatusDot } from "../ui";
 
 /** Pieces shared by the dashboard's Overview and its other tabs. */
 
-export const numberFormat = new Intl.NumberFormat("en-US");
-
 export function curlExample(webhookUrl: string): string {
   return [
     `curl -X POST ${webhookUrl} \\`,
@@ -80,7 +78,7 @@ export function activityLabel(activityEvent: EventDto, since: number | null = nu
   if (activityEvent.status === "withdrawn") return "Withdrawal requested";
   if (activityEvent.status === "withdraw_partial") return "Withdrawal partially accepted";
   if (activityEvent.status === "partial") {
-    return `Partially accepted for ${activityEvent.deliveredCount} devices`;
+    return `Partially accepted for ${activityEvent.deliveredCount} ${activityEvent.deliveredCount === 1 ? "device" : "devices"}`;
   }
   if (activityEvent.status === "no_devices") {
     return deliveryIssue(activityEvent, since) === "before_phone"

@@ -127,10 +127,12 @@ export function OAuthConsent() {
 
   return (
     <div className="flex min-h-dvh flex-col">
-      <header className={`${PAGE_COLUMN} flex h-16 items-center justify-between`}>
+      <header className={`${PAGE_COLUMN} flex h-16 items-center justify-between gap-4`}>
         <Brand />
         {session ? (
-          <span className="max-w-56 truncate text-sm text-ink-faint">{session.user.email}</span>
+          <span className="min-w-0 max-w-56 truncate text-sm text-ink-faint">
+            {session.user.email}
+          </span>
         ) : null}
       </header>
 
@@ -263,7 +265,9 @@ function ClientHeader({
         <img
           alt=""
           className="size-12 shrink-0 rounded-2xl bg-white object-cover ring-1 ring-white/15"
+          height={48}
           src={logoUri}
+          width={48}
         />
       ) : (
         <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-white text-lg font-medium text-green">
@@ -271,7 +275,7 @@ function ClientHeader({
         </div>
       )}
       <div className="min-w-0">
-        <h1 className="text-[22px] leading-[1.2] font-medium tracking-[-0.01em] text-balance text-white">
+        <h1 className="break-words text-[22px] leading-[1.2] font-medium tracking-[-0.01em] text-balance text-white">
           Connect {name} to Hark
         </h1>
         <p className="mt-1 text-[13px] leading-5 text-ink-faint">

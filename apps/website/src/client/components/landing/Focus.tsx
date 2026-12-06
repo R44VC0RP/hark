@@ -223,7 +223,7 @@ export function Focus({ cta, hint }: { cta: ReactNode; hint: ReactNode }) {
     }
     // From a pinned or reduced-motion start, play the current step from the top.
     if (choice === null) {
-      setStory((s) => ({ ...s, step: 0, epoch: s.epoch + 1, hold: false }));
+      setStory((s) => ({ ...s, step: 0, epoch: s.epoch + 1, hold: false, instant: false }));
     }
     setChoice(true);
   };
@@ -281,7 +281,7 @@ export function Focus({ cta, hint }: { cta: ReactNode; hint: ReactNode }) {
 
       <div className="hark-focus-cta">{cta}</div>
 
-      <div className="hark-focus-nav" {...hover}>
+      <div className="hark-focus-nav">
         <div
           aria-label="Who Hark is for"
           className="hark-focus-tabs"
@@ -299,7 +299,6 @@ export function Focus({ cta, hint }: { cta: ReactNode; hint: ReactNode }) {
             return (
               <button
                 aria-controls={panelId}
-                aria-label={`For ${s.phrase.replace(/\.$/, "")}`}
                 aria-selected={selected}
                 className={`hark-focus-tab ${selected ? "is-selected" : ""}`}
                 id={tabId(s.id)}
@@ -313,9 +312,7 @@ export function Focus({ cta, hint }: { cta: ReactNode; hint: ReactNode }) {
                 tabIndex={selected ? 0 : -1}
                 type="button"
               >
-                <span aria-hidden="true" className="hark-focus-tab-label">
-                  {s.label}
-                </span>
+                <span className="hark-focus-tab-label">{s.label}</span>
                 <span aria-hidden="true" className="hark-focus-tab-track">
                   {selected ? (
                     <i

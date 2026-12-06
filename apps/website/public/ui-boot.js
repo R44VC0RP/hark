@@ -6,7 +6,7 @@
     const path = window.location.pathname;
     const isDashboard = path === "/dashboard" || path.startsWith("/dashboard/");
     const isJoin = path === "/join" || path.startsWith("/join/");
-    if (!isDashboard && !isJoin && path !== "/dev/ui") return;
+    if (!isDashboard && !isJoin) return;
     document.documentElement.dataset.ui = "dark";
     const font = document.createElement("link");
     font.rel = "preload";

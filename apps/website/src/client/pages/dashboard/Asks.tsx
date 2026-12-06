@@ -67,6 +67,7 @@ type PriorityFilter = "" | AskPriority;
 
 const UNDO_DURATION_MS = 3_000;
 const POLL_INTERVAL_MS = 15_000;
+const CARD_TRANSITION_GUARD_MS = 350;
 const SWIPE_THRESHOLD_PX = 96;
 const SWIPE_START_PX = 14;
 const UNFILED_VALUE = "unfiled";
@@ -329,7 +330,10 @@ export function AsksPage() {
   const [pendingAsks, setPendingAsks] = useState<InboxInteractionDto[] | null>(null);
   const [listAsks, setListAsks] = useState<InboxInteractionDto[] | null>(null);
   const [projects, setProjects] = useState<AskProjectSummaryDto[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string; source: "load" | "action" } | null>(null);
+  const fetchSeqRef = useRef(0);
+  const noteFieldId = useId();
+  const moreContextFieldId = useId();
 
   // Remember human names of projects so "All caught up on <name>" stays readable once empty.
   const projectNamesRef = useRef<Map<string, string>>(
@@ -360,6 +364,10 @@ export function AsksPage() {
   const [committingIds, setCommittingIds] = useState<Set<string>>(() => new Set());
   const recentlyCommittedRef = useRef<Set<string>>(new Set());
   const unmountedRef = useRef(false);
+
+  // Draft restoration on Undo + rapid double-click guard across synchronous card swaps
+  const restoredDraftRef = useRef<{ askId: string; draft: DraftSnapshot } | null>(null);
+  const lastQueuedAtRef = useRef(0);
 
   // Polling pause guards (never disrupt someone typing or hovering a card)
   const hoveringCardRef = useRef(false);
@@ -419,6 +427,7 @@ export function AsksPage() {
 
   const fetchAsks = useCallback(
     async ({ silent = false }: { silent?: boolean } = {}) => {
+      const seq = ++fetchSeqRef.current;
       try {
         const wantListSeparate = view === "list" && listStatus !== "pending";
         const [pendingRes, listRes] = await Promise.all([
@@ -435,7 +444,7 @@ export function AsksPage() {
               })
             : Promise.resolve(null),
         ]);
-        if (unmountedRef.current) return;
+        if (unmountedRef.current || seq !== fetchSeqRef.current) return;
 
         // Drop any id from recentlyCommitted once the server confirms it is no longer pending.
         const serverPendingIds = new Set(pendingRes.asks.map((item) => item.id));
@@ -454,19 +463,19 @@ export function AsksPage() {
         } else if (view === "list" && listStatus === "pending") {
           setListAsks(filteredServerPending);
         }
-        if (!silent) setError(null);
+        setError((prev) => (!silent || prev?.source === "load" ? null : prev));
       } catch (err) {
-        if (unmountedRef.current) return;
+        if (unmountedRef.current || seq !== fetchSeqRef.current) return;
         if (!silent) {
-          setError(errorMessage(err, "Could not load asks."));
-          setPendingAsks((prev) => prev ?? []);
-          setProjects((prev) => prev ?? []);
-          if (view === "list") setListAsks((prev) => prev ?? []);
+          setError({ message: errorMessage(err, "Could not load asks."), source: "load" });
         }
       }
     },
     [listStatus, projectFilter, recordProjectNames, view],
   );
+
+  const fetchAsksRef = useRef(fetchAsks);
+  fetchAsksRef.current = fetchAsks;
 
   useEffect(() => {
     void fetchAsks({ silent: false });
@@ -485,28 +494,31 @@ export function AsksPage() {
     return () => window.clearInterval(timer);
   }, [fetchAsks, lightboxOpen, moreContextOpen, view, viewingAsk]);
 
-  const flushPending = useCallback(
-    ({ keepalive = false }: { keepalive?: boolean } = {}) => {
-      const pending = pendingCommitRef.current;
-      if (!pending) return;
-      pendingCommitRef.current = null;
-      window.clearTimeout(pending.timerId);
+  const flushPending = useCallback(({ keepalive = false }: { keepalive?: boolean } = {}) => {
+    const pending = pendingCommitRef.current;
+    if (!pending) return;
+    pendingCommitRef.current = null;
+    window.clearTimeout(pending.timerId);
 
-      const { ask, payload } = pending;
-      recentlyCommittedRef.current.add(ask.id);
+    const { ask, payload } = pending;
+    recentlyCommittedRef.current.add(ask.id);
 
-      if (!unmountedRef.current) {
-        setPendingCommit(null);
-        setCommittingIds((prev) => {
-          const next = new Set(prev);
-          next.add(ask.id);
-          return next;
-        });
-      }
+    if (!unmountedRef.current) {
+      setPendingCommit(null);
+      setCommittingIds((prev) => {
+        const next = new Set(prev);
+        next.add(ask.id);
+        return next;
+      });
+    }
 
-      void api
-        .respondToInteraction(ask.id, payload, { keepalive })
-        .then(() => {
+    void api
+      .respondToInteraction(ask.id, payload, { keepalive })
+      .then(() => {
+        if (unmountedRef.current) return;
+        // Keep committingIds + pendingAsks hiding the ask until the refresh returns
+        // so optimistic project/sidebar badge counts do not briefly tick up by 1.
+        void fetchAsksRef.current({ silent: true }).finally(() => {
           if (unmountedRef.current) return;
           setCommittingIds((prev) => {
             if (!prev.has(ask.id)) return prev;
@@ -515,57 +527,59 @@ export function AsksPage() {
             return next;
           });
           setPendingAsks((prev) => (prev ? prev.filter((item) => item.id !== ask.id) : prev));
-          void fetchAsks({ silent: true });
-        })
-        .catch((err) => {
-          recentlyCommittedRef.current.delete(ask.id);
-          if (unmountedRef.current) return;
-          setCommittingIds((prev) => {
-            if (!prev.has(ask.id)) return prev;
-            const next = new Set(prev);
-            next.delete(ask.id);
-            return next;
-          });
-          const alreadyClosed =
-            err instanceof ApiRequestError &&
-            (err.status === 404 || err.status === 409 || err.status === 410);
-          setError(
-            errorMessage(
-              err,
-              alreadyClosed
-                ? `“${ask.title}” was already closed.`
-                : `Could not send response for “${ask.title}”.`,
-            ),
-          );
-          if (alreadyClosed) {
-            void fetchAsks({ silent: true });
-          } else {
-            // Put the card back on top so the user can retry without losing it.
-            setPendingAsks((prev) => {
-              if (!prev) return [ask];
-              return prev.some((item) => item.id === ask.id) ? prev : [ask, ...prev];
-            });
-            setPinnedAskId(ask.id);
-            setAnsweredInSession((prev) => Math.max(0, prev - 1));
-          }
         });
-    },
-    [fetchAsks],
-  );
+      })
+      .catch((err) => {
+        recentlyCommittedRef.current.delete(ask.id);
+        if (unmountedRef.current) return;
+        setCommittingIds((prev) => {
+          if (!prev.has(ask.id)) return prev;
+          const next = new Set(prev);
+          next.delete(ask.id);
+          return next;
+        });
+        const alreadyClosed =
+          err instanceof ApiRequestError &&
+          (err.status === 404 || err.status === 409 || err.status === 410);
+        setError({
+          message: errorMessage(
+            err,
+            alreadyClosed
+              ? `“${ask.title}” was already closed.`
+              : `Could not send response for “${ask.title}”.`,
+          ),
+          source: "action",
+        });
+        if (alreadyClosed) {
+          void fetchAsksRef.current({ silent: true });
+        } else {
+          // Put the card back on top so the user can retry without losing it.
+          setPendingAsks((prev) => {
+            if (!prev) return [ask];
+            return prev.some((item) => item.id === ask.id) ? prev : [ask, ...prev];
+          });
+          setPinnedAskId(ask.id);
+          setAnsweredInSession((prev) => Math.max(0, prev - 1));
+        }
+      });
+  }, []);
 
-  // Flush any pending undo commit on pagehide or route unmount.
+  const flushPendingRef = useRef(flushPending);
+  flushPendingRef.current = flushPending;
+
+  // Flush any pending undo commit on pagehide or actual route unmount only.
   useEffect(() => {
     unmountedRef.current = false;
     const onPageHide = () => {
-      flushPending({ keepalive: true });
+      flushPendingRef.current({ keepalive: true });
     };
     window.addEventListener("pagehide", onPageHide);
     return () => {
       unmountedRef.current = true;
       window.removeEventListener("pagehide", onPageHide);
-      flushPending({ keepalive: true });
+      flushPendingRef.current({ keepalive: true });
     };
-  }, [flushPending]);
+  }, []);
 
   // IDs hidden from the open deck while awaiting the 3s Undo timer or HTTP commit.
   const hiddenPendingIds = useMemo(() => {
@@ -642,13 +656,11 @@ export function AsksPage() {
     [currentAsk],
   );
 
-  // Reset swipe geometry whenever the top card changes.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset visual drag on card change
-  useEffect(() => {
-    setDragX(0);
-    setDragging(false);
-    swipeRef.current = null;
-  }, [currentAskId]);
+  const validSelectedOptions = useMemo(() => {
+    if (currentAsk?.kind !== "choice") return [];
+    const valid = new Set((currentAsk.ask?.options ?? []).map((opt) => opt.label));
+    return selectedOptions.filter((label) => valid.has(label));
+  }, [currentAsk, selectedOptions]);
 
   const resetComposer = useCallback(() => {
     setNote("");
@@ -660,26 +672,69 @@ export function AsksPage() {
     setMoreContextNote("");
   }, []);
 
+  // Reset hover pause guard whenever leaving Deck mode.
+  useEffect(() => {
+    if (view !== "deck") hoveringCardRef.current = false;
+  }, [view]);
+
+  // Reset swipe geometry, hover pause latch, lightbox, and composer state whenever the top card changes,
+  // preserving explicit draft restoration triggered by clicking Undo.
+  const prevAskIdRef = useRef<string | null>(currentAskId);
+  useEffect(() => {
+    setDragX(0);
+    setDragging(false);
+    swipeRef.current = null;
+    hoveringCardRef.current = false;
+
+    if (prevAskIdRef.current === currentAskId) return;
+    prevAskIdRef.current = currentAskId;
+
+    const restored = restoredDraftRef.current;
+    if (restored && restored.askId === currentAskId) {
+      restoredDraftRef.current = null;
+      setNote(restored.draft.note);
+      setNoteOpen(restored.draft.noteOpen);
+      setSelectedOptions(restored.draft.selectedOptions);
+      setReplyText(restored.draft.replyText);
+      setMediaIndex(restored.draft.mediaIndex);
+      setMoreContextOpen(false);
+      setMoreContextNote("");
+      setLightboxOpen(false);
+      return;
+    }
+
+    restoredDraftRef.current = null;
+    resetComposer();
+    setLightboxOpen(false);
+  }, [currentAskId, resetComposer]);
+
   const queueAnswer = useCallback(
     (ask: InboxInteractionDto, payload: InteractionResponseInput, label: string, tone: Tone) => {
       // Immediately commit any earlier undoable answer before queuing the next.
       if (pendingCommitRef.current) {
-        flushPending({ keepalive: false });
+        flushPendingRef.current({ keepalive: false });
       }
+      restoredDraftRef.current = null;
+      lastQueuedAtRef.current = Date.now();
+      const askOptionLabels =
+        ask.kind === "choice" ? new Set((ask.ask?.options ?? []).map((opt) => opt.label)) : null;
       const draft: DraftSnapshot = {
         note,
         noteOpen,
-        selectedOptions,
+        selectedOptions: askOptionLabels
+          ? selectedOptions.filter((option) => askOptionLabels.has(option))
+          : [],
         replyText,
         mediaIndex,
       };
       resetComposer();
+      setLightboxOpen(false);
       setError(null);
       setAnsweredInSession((prev) => prev + 1);
       if (pinnedAskId === ask.id) setPinnedAskId(null);
 
       const timerId = window.setTimeout(() => {
-        flushPending({ keepalive: false });
+        flushPendingRef.current({ keepalive: false });
       }, UNDO_DURATION_MS);
 
       const next: PendingCommit = {
@@ -694,16 +749,7 @@ export function AsksPage() {
       pendingCommitRef.current = next;
       setPendingCommit(next);
     },
-    [
-      flushPending,
-      mediaIndex,
-      note,
-      noteOpen,
-      pinnedAskId,
-      replyText,
-      resetComposer,
-      selectedOptions,
-    ],
+    [mediaIndex, note, noteOpen, pinnedAskId, replyText, resetComposer, selectedOptions],
   );
 
   const undoPending = useCallback(() => {
@@ -711,17 +757,27 @@ export function AsksPage() {
     if (!pending) return;
     pendingCommitRef.current = null;
     window.clearTimeout(pending.timerId);
+    lastQueuedAtRef.current = 0;
+    const matchesCurrentDeck =
+      (pendingAsks?.some((item) => item.id === pending.ask.id) ?? false) &&
+      (!priorityFilter || askPriority(pending.ask) === priorityFilter);
+    restoredDraftRef.current = { askId: pending.ask.id, draft: pending.draft };
     setPendingCommit(null);
     setSkippedIds((prev) => prev.filter((id) => id !== pending.ask.id));
     setPinnedAskId(pending.ask.id);
-    setNote(pending.draft.note);
-    setNoteOpen(pending.draft.noteOpen);
-    setSelectedOptions(pending.draft.selectedOptions);
-    setReplyText(pending.draft.replyText);
-    setMediaIndex(pending.draft.mediaIndex);
+    if (matchesCurrentDeck) {
+      setNote(pending.draft.note);
+      setNoteOpen(pending.draft.noteOpen);
+      setSelectedOptions(pending.draft.selectedOptions);
+      setReplyText(pending.draft.replyText);
+      setMediaIndex(pending.draft.mediaIndex);
+      setMoreContextOpen(false);
+      setMoreContextNote("");
+      setLightboxOpen(false);
+    }
     setAnsweredInSession((prev) => Math.max(0, prev - 1));
     setError(null);
-  }, []);
+  }, [pendingAsks, priorityFilter]);
 
   const skipCurrent = useCallback(() => {
     if (!currentAsk || !deckAsks || deckAsks.length <= 1) return;
@@ -735,6 +791,7 @@ export function AsksPage() {
 
   const submitApprove = useCallback(
     (ask: InboxInteractionDto) => {
+      if (Date.now() - lastQueuedAtRef.current < CARD_TRANSITION_GUARD_MS) return;
       if (ask.kind === "approval") {
         const label = ask.primaryLabel || "Approved";
         queueAnswer(
@@ -766,6 +823,7 @@ export function AsksPage() {
 
   const submitDeny = useCallback(
     (ask: InboxInteractionDto) => {
+      if (Date.now() - lastQueuedAtRef.current < CARD_TRANSITION_GUARD_MS) return;
       if (ask.kind === "approval") {
         const label = ask.secondaryLabel || "Denied";
         queueAnswer(
@@ -809,16 +867,16 @@ export function AsksPage() {
 
   const submitChoice = useCallback(
     (ask: InboxInteractionDto) => {
-      if (selectedOptions.length === 0) return;
+      const valid = new Set((ask.ask?.options ?? []).map((opt) => opt.label));
+      const chosen = selectedOptions.filter((option) => valid.has(option));
+      if (chosen.length === 0) return;
       const summary =
-        selectedOptions.length === 1
-          ? `Chose “${selectedOptions[0]}”`
-          : `Sent ${selectedOptions.length} choices`;
+        chosen.length === 1 ? `Chose “${chosen[0]}”` : `Sent ${chosen.length} choices`;
       queueAnswer(
         ask,
         {
           action: "choose",
-          options: selectedOptions,
+          options: chosen,
           actionDigest: ask.actionDigest,
           ...(trimmedNote ? { note: trimmedNote } : {}),
         },
@@ -899,6 +957,7 @@ export function AsksPage() {
     if (anyDialogOpen) return;
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (isInteractiveTypingTarget(event.target)) return;
 
@@ -938,7 +997,7 @@ export function AsksPage() {
         }
         if (
           event.key === "Enter" &&
-          selectedOptions.length > 0 &&
+          validSelectedOptions.length > 0 &&
           !(event.target instanceof HTMLElement && event.target.closest("button, a"))
         ) {
           event.preventDefault();
@@ -961,15 +1020,21 @@ export function AsksPage() {
         return;
       }
 
-      if (event.key === "ArrowLeft" && currentVisualCount > 1) {
+      if (
+        (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+        currentVisualCount > 1 &&
+        !(
+          event.target instanceof HTMLVideoElement ||
+          event.target instanceof HTMLAudioElement ||
+          (event.target instanceof HTMLElement && event.target.closest("video, audio"))
+        )
+      ) {
         event.preventDefault();
-        setMediaIndex((prev) => (prev - 1 + currentVisualCount) % currentVisualCount);
-        return;
-      }
-
-      if (event.key === "ArrowRight" && currentVisualCount > 1) {
-        event.preventDefault();
-        setMediaIndex((prev) => (prev + 1) % currentVisualCount);
+        setMediaIndex((prev) =>
+          event.key === "ArrowLeft"
+            ? (prev - 1 + currentVisualCount) % currentVisualCount
+            : (prev + 1) % currentVisualCount,
+        );
       }
     };
 
@@ -981,7 +1046,7 @@ export function AsksPage() {
     deckAsks,
     lightboxOpen,
     moreContextOpen,
-    selectedOptions.length,
+    validSelectedOptions.length,
     skipCurrent,
     submitApprove,
     submitChoice,
@@ -1135,11 +1200,32 @@ export function AsksPage() {
     setDragX(Math.max(-180, Math.min(180, dx)));
   };
 
+  const releaseSwipeCapture = (target: HTMLDivElement, pointerId: number, locked: boolean) => {
+    if (!locked) return;
+    try {
+      if (target.hasPointerCapture(pointerId)) {
+        target.releasePointerCapture(pointerId);
+      }
+    } catch {
+      // Ignore capture errors on synthetic touch events.
+    }
+  };
+
+  const cancelSwipe = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const state = swipeRef.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    releaseSwipeCapture(event.currentTarget, event.pointerId, state.locked);
+    swipeRef.current = null;
+    setDragging(false);
+    setDragX(0);
+  };
+
   const finishSwipe = (event: ReactPointerEvent<HTMLDivElement>) => {
     const state = swipeRef.current;
     if (!state || state.pointerId !== event.pointerId) return;
     const locked = state.locked;
     const finalX = event.clientX - state.startX;
+    releaseSwipeCapture(event.currentTarget, event.pointerId, locked);
     swipeRef.current = null;
     setDragging(false);
     setDragX(0);
@@ -1225,13 +1311,27 @@ export function AsksPage() {
 
       {error ? (
         <p className="mb-4 text-small text-critical-fg" role="alert">
-          {error}
+          {error.message}
         </p>
       ) : null}
 
       {view === "deck" ? (
         deckAsks === null ? (
-          <DeckSkeleton />
+          error?.source === "load" ? (
+            <div className="mx-auto max-w-3xl pt-4">
+              <EmptyState
+                action={
+                  <Button onClick={() => void fetchAsks({ silent: false })} variant="secondary">
+                    Retry
+                  </Button>
+                }
+                description="Asks will refresh automatically once the connection recovers."
+                title="Could not load asks"
+              />
+            </div>
+          ) : (
+            <DeckSkeleton />
+          )
         ) : currentAsk === null ? (
           <div className="mx-auto max-w-3xl pt-4">
             <EmptyState
@@ -1321,14 +1421,14 @@ export function AsksPage() {
                     !dragging && "t-move",
                   )}
                   key={currentAsk.id}
-                  onMouseEnter={() => {
-                    hoveringCardRef.current = true;
-                  }}
-                  onMouseLeave={() => {
-                    hoveringCardRef.current = false;
-                  }}
-                  onPointerCancel={finishSwipe}
+                  onPointerCancel={cancelSwipe}
                   onPointerDown={onCardPointerDown}
+                  onPointerEnter={(event) => {
+                    if (event.pointerType === "mouse") hoveringCardRef.current = true;
+                  }}
+                  onPointerLeave={(event) => {
+                    if (event.pointerType === "mouse") hoveringCardRef.current = false;
+                  }}
                   onPointerMove={onCardPointerMove}
                   onPointerUp={finishSwipe}
                   style={dragX !== 0 ? { translate: `${dragX}px 0` } : undefined}
@@ -1428,20 +1528,20 @@ export function AsksPage() {
                   ) : null}
 
                   {/* Body: title, prompt, markdown, interactive options/composer */}
-                  <div className="space-y-4 px-5 py-5">
-                    <div className="space-y-1.5">
-                      <h2 className="text-[1.0625rem] leading-6 font-medium text-pretty text-fg">
+                  <div className="min-w-0 space-y-4 px-5 py-5">
+                    <div className="min-w-0 space-y-1.5">
+                      <h2 className="text-[1.0625rem] leading-6 font-medium break-words text-pretty text-fg">
                         {currentAsk.title}
                       </h2>
                       {currentAsk.prompt.trim() !== currentAsk.title.trim() ? (
-                        <p className="text-body leading-relaxed whitespace-pre-line text-pretty text-fg/90">
+                        <p className="text-body leading-relaxed break-words whitespace-pre-line text-pretty text-fg/90">
                           {currentAsk.prompt}
                         </p>
                       ) : null}
                     </div>
 
                     {currentAsk.ask?.body ? (
-                      <div className="border-t border-edge pt-4">
+                      <div className="min-w-0 border-t border-edge pt-4">
                         <AskMarkdown content={currentAsk.ask.body} />
                       </div>
                     ) : null}
@@ -1452,7 +1552,7 @@ export function AsksPage() {
                         multiple={currentAsk.ask.multiple}
                         onToggle={(label) => toggleChoice(currentAsk, label)}
                         options={currentAsk.ask.options}
-                        selected={selectedOptions}
+                        selected={validSelectedOptions}
                       />
                     ) : null}
 
@@ -1486,11 +1586,13 @@ export function AsksPage() {
                               ? `${note.length} / ${ASK_LIMITS.noteChars}`
                               : "Sent along with your answer."
                           }
+                          htmlFor={noteFieldId}
                           label="Note"
                           optional
                         >
                           <Textarea
                             className="min-h-[68px]"
+                            id={noteFieldId}
                             maxLength={ASK_LIMITS.noteChars}
                             onChange={(event) => setNote(event.target.value)}
                             onKeyDown={(event) => {
@@ -1525,12 +1627,12 @@ export function AsksPage() {
                         </>
                       ) : currentAsk.kind === "choice" ? (
                         <Button
-                          disabled={selectedOptions.length === 0}
+                          disabled={validSelectedOptions.length === 0}
                           onClick={() => submitChoice(currentAsk)}
                           variant="primary"
                         >
-                          {currentAsk.ask?.multiple && selectedOptions.length > 0
-                            ? `Send (${selectedOptions.length})`
+                          {currentAsk.ask?.multiple && validSelectedOptions.length > 0
+                            ? `Send (${validSelectedOptions.length})`
                             : "Send"}
                         </Button>
                       ) : (
@@ -1602,7 +1704,19 @@ export function AsksPage() {
         <div>
           <Table columns={TABLE_COLUMNS} label="Asks" rows={rows}>
             {shownRows === null ? (
-              <TableSkeleton columns={TABLE_COLUMNS} rows={rows} />
+              error?.source === "load" ? (
+                <TableEmpty columns={TABLE_COLUMNS} title="Could not load asks">
+                  <button
+                    className="link"
+                    onClick={() => void fetchAsks({ silent: false })}
+                    type="button"
+                  >
+                    Retry
+                  </button>
+                </TableEmpty>
+              ) : (
+                <TableSkeleton columns={TABLE_COLUMNS} rows={rows} />
+              )
             ) : shownRows.length === 0 ? (
               <TableEmpty
                 columns={TABLE_COLUMNS}
@@ -1672,9 +1786,10 @@ export function AsksPage() {
         size="sm"
         title="Ask for more context"
       >
-        <Field label="What do you need?" optional>
+        <Field htmlFor={moreContextFieldId} label="What do you need?" optional>
           <Textarea
             data-autofocus
+            id={moreContextFieldId}
             maxLength={ASK_LIMITS.noteChars}
             onChange={(event) => setMoreContextNote(event.target.value)}
             onKeyDown={(event) => {
@@ -1765,7 +1880,7 @@ function ChoiceOptionList({
         return (
           <label
             className={cn(
-              "flex w-full cursor-pointer items-start gap-3 rounded-control px-3.5 py-2.5 text-left select-none t-quick",
+              "flex w-full cursor-pointer items-start gap-3 rounded-control px-3.5 py-2.5 text-left select-none t-quick has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-edge-focus",
               isSelected ? "sunk border-edge-focus bg-pit" : "raised hover:bg-control-hover",
             )}
             key={option.label}
@@ -1773,6 +1888,7 @@ function ChoiceOptionList({
             <input
               checked={isSelected}
               className="sr-only"
+              data-focus="wrapped"
               name={groupName}
               onChange={() => onToggle(option.label)}
               type={multiple ? "checkbox" : "radio"}
@@ -1783,11 +1899,13 @@ function ChoiceOptionList({
             </Kbd>
             <span className="min-w-0 flex-1">
               <span className="flex flex-wrap items-center gap-2">
-                <span className="text-body font-medium text-fg">{option.label}</span>
+                <span className="text-body font-medium break-words text-fg">{option.label}</span>
                 {option.recommended ? <Badge tone="ok">Recommended</Badge> : null}
               </span>
               {option.detail ? (
-                <span className="mt-0.5 block text-small text-fg-muted">{option.detail}</span>
+                <span className="mt-0.5 block text-small break-words text-fg-muted">
+                  {option.detail}
+                </span>
               ) : null}
             </span>
             <span
@@ -2115,20 +2233,24 @@ function ClosedAskDetail({ ask, now }: { ask: InboxInteractionDto; now: number }
           ) : null}
         </div>
         {answer.text ? (
-          <p className="mt-2.5 text-table whitespace-pre-line text-fg">{answer.text}</p>
+          <p className="mt-2.5 text-table break-words whitespace-pre-line text-fg">{answer.text}</p>
         ) : null}
         {answer.note ? (
-          <p className="mt-1.5 text-small whitespace-pre-line text-fg-muted">Note: {answer.note}</p>
+          <p className="mt-1.5 text-small break-words whitespace-pre-line text-fg-muted">
+            Note: {answer.note}
+          </p>
         ) : null}
       </div>
 
       {ask.ask && ask.ask.attachments.length > 0 ? (
-        <AskMedia attachments={ask.ask.attachments} compact />
+        <AskMedia attachments={ask.ask.attachments} compact key={ask.id} />
       ) : null}
 
-      <div className="space-y-3">
+      <div className="min-w-0 space-y-3">
         {ask.prompt.trim() !== ask.title.trim() ? (
-          <p className="text-body leading-relaxed whitespace-pre-line text-fg/90">{ask.prompt}</p>
+          <p className="text-body leading-relaxed break-words whitespace-pre-line text-fg/90">
+            {ask.prompt}
+          </p>
         ) : null}
         {ask.ask?.body ? <AskMarkdown content={ask.ask.body} /> : null}
       </div>
@@ -2152,7 +2274,7 @@ function ClosedAskDetail({ ask, now }: { ask: InboxInteractionDto; now: number }
                     <div className="flex flex-wrap items-center gap-2">
                       <span
                         className={cn(
-                          "text-small",
+                          "text-small break-words",
                           chosen ? "font-medium text-fg" : "text-fg-muted",
                         )}
                       >
@@ -2161,7 +2283,9 @@ function ClosedAskDetail({ ask, now }: { ask: InboxInteractionDto; now: number }
                       {option.recommended ? <Badge tone="ok">Recommended</Badge> : null}
                     </div>
                     {option.detail ? (
-                      <p className="mt-0.5 text-micro text-fg-disabled">{option.detail}</p>
+                      <p className="mt-0.5 text-micro break-words text-fg-disabled">
+                        {option.detail}
+                      </p>
                     ) : null}
                   </div>
                   {chosen ? <CheckIcon className="mt-0.5 size-4 shrink-0 text-ok-fg" /> : null}

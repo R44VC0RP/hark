@@ -200,9 +200,16 @@ export const SOURCE_TOOLS: SourceTool[] = [
         />
       </>,
       <>
-        When the problem is over, send <InlineCode>{'"action": "resolve"'}</InlineCode> with the
-        same <InlineCode>dedupKey</InlineCode>. Add <InlineCode>{'"urgency": "low"'}</InlineCode>{" "}
-        for things that can wait.
+        When the problem is over, send <InlineCode>{'"action": "resolve"'}</InlineCode>, a{" "}
+        <InlineCode>body</InlineCode>, and the same <InlineCode>dedupKey</InlineCode>:
+        <CodeBlock
+          className="mt-2"
+          code={`curl -X POST ${url} \\\n  -H 'Content-Type: application/json' \\\n  -d '{ "body": "db-1 is back to normal", "action": "resolve", "dedupKey": "db-1-disk" }'`}
+          label="Resolve cURL"
+        />
+        <span className="mt-2 block text-small text-fg-muted">
+          Add <InlineCode>{'"urgency": "low"'}</InlineCode> for things that can wait.
+        </span>
       </>,
     ],
     note: "Hark reads what it can from other payloads and tells you what it recognised.",

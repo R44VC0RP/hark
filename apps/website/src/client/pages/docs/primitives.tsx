@@ -160,7 +160,6 @@ export function RouteTable({ caption, rows }: { caption: string; rows: DocRouteR
   );
 }
 
-/** Free-versus-legacy-Pro comparison, used for the rate-limit table. */
 /* ------------------------------------------------------------------------ */
 /* Live Activity style previews                                             */
 /* ------------------------------------------------------------------------ */
@@ -322,6 +321,36 @@ function LaPreviewCard({ name }: { name: string }) {
                   style={{ background: step / 5 <= LA.progress ? LA.accent : LA.track }}
                 />
               ))}
+            </span>
+          </div>
+        </LaCard>
+      );
+    case "approval":
+      return (
+        <LaCard name={name}>
+          <div className="flex flex-col gap-2.5 px-4 py-3.5">
+            <span className="flex items-center gap-2">
+              <svg
+                aria-hidden="true"
+                className="shrink-0"
+                fill={LA.accent}
+                height={15}
+                viewBox="0 0 24 24"
+                width={15}
+              >
+                <path d="M12 2.5 14.3 9l6.2 2.3-6.2 2.3L12 20l-2.3-6.4L3.5 11.3 9.7 9 12 2.5Zm6.8 13.3.9 2.3 2.3.9-2.3.9-.9 2.3-.9-2.3-2.3-.9 2.3-.9.9-2.3Z" />
+              </svg>
+              <span className="min-w-0 flex-1 truncate text-xs font-semibold">Approval needed</span>
+              <span className="shrink-0 text-[11px] font-semibold" style={{ color: LA.accent }}>
+                Deploy #184
+              </span>
+            </span>
+            <span className="text-xs leading-snug" style={{ color: LA.secondary }}>
+              Deploy build #184?
+            </span>
+            <span className="flex gap-2 text-center text-[11px] font-semibold">
+              <span className="flex-1 rounded-lg bg-white py-2 text-black">Approve</span>
+              <span className="flex-1 rounded-lg bg-white/15 py-2 text-[#ebebf0]">Deny</span>
             </span>
           </div>
         </LaCard>

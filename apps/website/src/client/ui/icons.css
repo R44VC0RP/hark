@@ -14,8 +14,9 @@
   --hi-dur-move: var(--ui-dur-move, 200ms);
 }
 
-/* Base pivots & static stroke setup (rest pose is pixel-identical to static SVGs). */
-.hi :is(g, path, circle, rect) {
+/* Base pivots & static stroke setup (rest pose is pixel-identical to static SVGs).
+   Zero-specificity :where() so single-class per-icon pivot overrides below always win. */
+:where(.hi :is(g, path, circle, rect)) {
   transform-box: fill-box;
   transform-origin: center;
 }

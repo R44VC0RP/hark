@@ -9,7 +9,7 @@ export function Chip({ children, className }: { children: ReactNode; className?:
   return (
     <span
       className={cn(
-        "raised inline-flex h-[22px] min-w-[22px] shrink-0 items-center justify-center rounded-badge px-1.5 text-small font-medium text-fg tabular-nums",
+        "raised inline-flex min-h-[22px] min-w-[22px] shrink-0 items-center justify-center rounded-badge px-1.5 text-small font-medium text-fg tabular-nums",
         className,
       )}
     >

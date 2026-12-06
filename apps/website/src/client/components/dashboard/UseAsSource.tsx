@@ -1,5 +1,5 @@
 import type { OncallGroupDto, ServiceDto, TeamDto } from "@hark/contracts";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { api } from "../../lib/api";
 import { errorMessage } from "../../lib/format";
 import { Button, Dialog, DialogFooter, Field, FormError, Select } from "../../ui";
@@ -30,28 +30,48 @@ export function UseAsSourceModal({
   const [groupId, setGroupId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
+  const pagesId = useId();
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: retryKey retriggers group lookup on retry
   useEffect(() => {
     let cancelled = false;
-    Promise.all(
-      teams
-        .filter((team) => team.oncallGroupCount > 0)
-        .map((team) =>
-          api.listOncallGroups(team.id).then(
-            (response) => response.groups.map((group) => ({ team, group })),
-            () => [] as Choice[],
-          ),
-        ),
-    ).then((lists) => {
+    const eligible = teams.filter((team) => team.oncallGroupCount > 0);
+    setLoadError(null);
+    void Promise.allSettled(
+      eligible.map((team) =>
+        api
+          .listOncallGroups(team.id)
+          .then((response) => response.groups.map((group) => ({ team, group }))),
+      ),
+    ).then((results) => {
       if (cancelled) return;
-      const all = lists.flat();
-      setChoices(all);
-      setGroupId((current) => current || (all[0]?.group.id ?? ""));
+      const loaded: Choice[] = [];
+      let failed = 0;
+      let firstFailure: unknown = null;
+      for (const outcome of results) {
+        if (outcome.status === "fulfilled") {
+          loaded.push(...outcome.value);
+        } else {
+          failed += 1;
+          if (firstFailure === null) firstFailure = outcome.reason;
+        }
+      }
+      setChoices(loaded.length === 0 && failed > 0 ? null : loaded);
+      setGroupId((current) => current || (loaded[0]?.group.id ?? ""));
+      if (failed > 0) {
+        setLoadError(
+          failed === eligible.length
+            ? errorMessage(firstFailure, "Could not load your teams' on-call groups")
+            : "Could not load on-call groups for some teams.",
+        );
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, [teams]);
+  }, [teams, retryKey]);
 
   const chosen = choices?.find((choice) => choice.group.id === groupId) ?? null;
 
@@ -78,7 +98,18 @@ export function UseAsSourceModal({
       title={`Use ${service.title} as a source`}
     >
       <form onSubmit={submit}>
-        {choices?.length === 0 ? (
+        {choices === null && loadError ? (
+          <p className="text-small text-fg-muted">
+            Couldn't load on-call groups.{" "}
+            <button
+              className="link"
+              onClick={() => setRetryKey((value) => value + 1)}
+              type="button"
+            >
+              Try again
+            </button>
+          </p>
+        ) : choices?.length === 0 && !loadError ? (
           <p className="text-body text-fg-muted">
             None of your teams has an on-call group yet. Start a rotation first.
           </p>
@@ -89,11 +120,13 @@ export function UseAsSourceModal({
                 ? `${chosen.group.current.person.name} is on call there now. To undo this later, open the source and choose "Stop paging the team".`
                 : 'To undo this later, open the source and choose "Stop paging the team".'
             }
+            htmlFor={pagesId}
             label="Pages"
           >
             <Select
               className="w-full"
               disabled={choices === null}
+              id={pagesId}
               onChange={(event) => setGroupId(event.target.value)}
               value={groupId}
             >
@@ -106,7 +139,7 @@ export function UseAsSourceModal({
             </Select>
           </Field>
         )}
-        <FormError className="mt-3" message={error} />
+        <FormError className="mt-3" message={error ?? loadError} />
         <DialogFooter className="mt-6">
           <Button disabled={busy} onClick={onClose} variant="secondary">
             Cancel

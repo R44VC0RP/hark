@@ -58,7 +58,12 @@ export function teamToSetUp(teams: TeamDto[]): TeamDto | null {
 
 export function recipeProgress(data: DashboardData, facts: SetupFacts): RecipeProgress[] {
   const services = personalWebhooks(data.services);
-  const events = data.events ?? [];
+  const serviceIds = new Set(services.map((service) => service.id));
+  const events = (data.events ?? []).filter((event) => serviceIds.has(event.serviceId));
+  const lastWebhookRequestAt =
+    [events[0]?.createdAt ?? null, ...services.map((service) => service.lastReceived?.at ?? null)]
+      .filter((value): value is string => value !== null)
+      .sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
   const agents = agentNames(data);
   const ownApps = (data.apps ?? []).filter((app) => !app.team);
   const opened = ownApps.some((app) => app.consentedAt || app.lastOpenedAt);
@@ -84,21 +89,23 @@ export function recipeProgress(data: DashboardData, facts: SetupFacts): RecipePr
       summary:
         "A secret URL you can POST to from CI, a cron job, a monitoring tool or anything else.",
       to:
-        services.length > 0 && events.length > 0
+        services.length > 0 && lastWebhookRequestAt !== null
           ? "/dashboard/setup/webhook?new=1"
           : "/dashboard/setup/webhook",
-      done: (services.length > 0 ? 1 : 0) + (events.length > 0 ? 1 : 0),
+      done: (services.length > 0 ? 1 : 0) + (lastWebhookRequestAt !== null ? 1 : 0),
       total: 2,
       status:
         services.length === 0
           ? null
           : `${count(services.length, "webhook", "webhooks")}, ${
-              events[0] ? `last request ${relativeTime(events[0].createdAt)}` : "no request yet"
+              lastWebhookRequestAt
+                ? `last request ${relativeTime(lastWebhookRequestAt)}`
+                : "no request yet"
             }`,
       action:
         services.length === 0
           ? "Create a webhook"
-          : events.length === 0
+          : lastWebhookRequestAt === null
             ? "Send the first request"
             : "Add another webhook",
     },

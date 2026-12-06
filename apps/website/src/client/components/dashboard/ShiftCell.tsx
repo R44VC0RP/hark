@@ -6,6 +6,12 @@ import { formatDateTime, relativeFuture } from "../DashboardKit";
  * "On call now" or "Next" for one group: the person, whether that is the
  * viewer or an override, and when the shift ends or starts.
  */
+function nextShiftWhen(startsAt: string): string {
+  const when = formatDateTime(startsAt);
+  const relative = relativeFuture(startsAt);
+  return relative === when ? when : `${when}, ${relative}`;
+}
+
 export function ShiftCell({
   kind,
   shift,
@@ -40,7 +46,7 @@ export function ShiftCell({
               <p className="text-small text-fg-muted tabular-nums">
                 {kind === "now"
                   ? `until ${formatDateTime(shift.endsAt)}`
-                  : `${formatDateTime(shift.startsAt)}, ${relativeFuture(shift.startsAt)}`}
+                  : nextShiftWhen(shift.startsAt)}
               </p>
             </div>
           </div>

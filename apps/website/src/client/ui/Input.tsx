@@ -1,5 +1,14 @@
-import type { InputHTMLAttributes, ReactNode, Ref, TextareaHTMLAttributes } from "react";
+import {
+  cloneElement,
+  type InputHTMLAttributes,
+  isValidElement,
+  type ReactNode,
+  type Ref,
+  type TextareaHTMLAttributes,
+  useId,
+} from "react";
 import { cn } from "./cn";
+import { Select } from "./Select";
 
 /**
  * The edge, fill, text and focus every text field starts from. The shape and
@@ -97,6 +106,24 @@ export interface FieldProps {
   children: ReactNode;
 }
 
+interface FieldControlProps {
+  id?: string;
+  "aria-label"?: string;
+  "aria-labelledby"?: string;
+  "aria-describedby"?: string;
+}
+
+function isLabelableControl(type: unknown): boolean {
+  return (
+    type === Input ||
+    type === Textarea ||
+    type === Select ||
+    type === "input" ||
+    type === "textarea" ||
+    type === "select"
+  );
+}
+
 /**
  * A label, a control, and one quiet line beneath it: the hint, or the error
  * that replaces it. With `reserveMessage`, that line keeps its height even when
@@ -112,6 +139,43 @@ export function Field({
   className,
   children,
 }: FieldProps) {
+  const generatedId = useId();
+  const labelId = `${generatedId}-label`;
+  const messageId = error || hint ? `${generatedId}-message` : undefined;
+
+  const labelableChild =
+    isValidElement<FieldControlProps>(children) && isLabelableControl(children.type)
+      ? children
+      : null;
+
+  const resolvedFor =
+    htmlFor ?? labelableChild?.props.id ?? (labelableChild ? generatedId : undefined);
+
+  let renderedChild = children;
+  if (labelableChild) {
+    const patch: Partial<FieldControlProps> = {};
+    if (!labelableChild.props.id && resolvedFor) {
+      patch.id = resolvedFor;
+    }
+    if (
+      labelableChild.type === Select &&
+      !labelableChild.props["aria-label"] &&
+      !labelableChild.props["aria-labelledby"]
+    ) {
+      patch["aria-labelledby"] = labelId;
+    }
+    if (messageId) {
+      const existing = labelableChild.props["aria-describedby"];
+      const tokens = existing ? existing.split(/\s+/).filter(Boolean) : [];
+      if (!tokens.includes(messageId)) {
+        patch["aria-describedby"] = [...tokens, messageId].join(" ");
+      }
+    }
+    if (Object.keys(patch).length > 0) {
+      renderedChild = cloneElement(labelableChild, patch);
+    }
+  }
+
   const labelText = (
     <>
       {label}
@@ -121,20 +185,22 @@ export function Field({
 
   return (
     <div className={cn("flex flex-col gap-1.5", className)}>
-      {htmlFor ? (
-        <label className={LABEL_STYLES} htmlFor={htmlFor}>
+      {resolvedFor ? (
+        <label className={LABEL_STYLES} htmlFor={resolvedFor} id={labelId}>
           {labelText}
         </label>
       ) : (
         <span className={LABEL_STYLES}>{labelText}</span>
       )}
-      {children}
+      {renderedChild}
       {error ? (
-        <p className="min-h-4 text-micro text-critical-fg" role="alert">
+        <p className="min-h-4 text-micro text-critical-fg" id={messageId} role="alert">
           {error}
         </p>
       ) : hint ? (
-        <p className="min-h-4 text-micro text-fg-muted">{hint}</p>
+        <p className="min-h-4 text-micro text-fg-muted" id={messageId}>
+          {hint}
+        </p>
       ) : reserveMessage ? (
         <p aria-hidden="true" className="min-h-4 text-micro">
           &nbsp;

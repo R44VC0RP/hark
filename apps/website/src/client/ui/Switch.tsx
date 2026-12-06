@@ -141,6 +141,7 @@ export function RadioGroup<T extends string = string>({
               "inline-flex items-start gap-2.5",
               off ? "cursor-default text-fg-disabled" : "cursor-pointer text-fg",
             )}
+            data-focus="indicator"
             key={option.value}
           >
             <input

@@ -117,6 +117,8 @@ function NavItem({
 /** "Sign in" opens a small glass menu with the two providers. */
 export function SignInMenu({ callbackURL }: { callbackURL?: string }) {
   const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState<"apple" | "google" | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const { isPending } = useSession();
   const menuId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -124,10 +126,16 @@ export function SignInMenu({ callbackURL }: { callbackURL?: string }) {
   useEffect(() => {
     if (!open) return;
     const onPointer = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+      if (!rootRef.current?.contains(event.target as Node)) {
+        setOpen(false);
+        setError(null);
+      }
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") {
+        setOpen(false);
+        setError(null);
+      }
     };
     document.addEventListener("pointerdown", onPointer);
     document.addEventListener("keydown", onKey);
@@ -137,13 +145,41 @@ export function SignInMenu({ callbackURL }: { callbackURL?: string }) {
     };
   }, [open]);
 
+  const startSignIn = async (provider: "apple" | "google") => {
+    setBusy(provider);
+    setError(null);
+    try {
+      const result = (await (provider === "apple"
+        ? signInWithApple(callbackURL)
+        : signInWithGoogle(callbackURL))) as { error?: { message?: string } | null } | undefined;
+      if (result?.error) {
+        setError(result.error.message || "Could not start sign-in. Please try again.");
+        setBusy(null);
+      }
+    } catch (caught) {
+      setError(
+        caught instanceof Error && caught.message
+          ? caught.message
+          : "Could not start sign-in. Please try again.",
+      );
+      setBusy(null);
+    }
+  };
+
+  const disabled = isPending || busy !== null;
+
   return (
     <div className="relative" ref={rootRef}>
       <button
         aria-controls={menuId}
         aria-expanded={open}
         className="text-white"
-        onClick={() => setOpen((value) => !value)}
+        onClick={() =>
+          setOpen((value) => {
+            if (value) setError(null);
+            return !value;
+          })
+        }
         type="button"
       >
         Sign in
@@ -153,8 +189,17 @@ export function SignInMenu({ callbackURL }: { callbackURL?: string }) {
           className="hark-glass hark-glass-strong absolute top-[calc(100%+12px)] right-0 z-40 flex w-64 flex-col gap-2.5 rounded-3xl p-3"
           id={menuId}
         >
-          <AppleButton disabled={isPending} onClick={() => void signInWithApple(callbackURL)} />
-          <GoogleButton disabled={isPending} onClick={() => void signInWithGoogle(callbackURL)} />
+          <AppleButton disabled={disabled} onClick={() => void startSignIn("apple")} />
+          <GoogleButton disabled={disabled} onClick={() => void startSignIn("google")} />
+          {busy ? (
+            <p aria-live="polite" className="px-1 text-center text-xs text-ink-muted">
+              Continuing to {busy === "apple" ? "Apple" : "Google"}…
+            </p>
+          ) : error ? (
+            <p className="px-1 text-center text-xs text-danger" role="alert">
+              {error}
+            </p>
+          ) : null}
         </div>
       ) : null}
     </div>

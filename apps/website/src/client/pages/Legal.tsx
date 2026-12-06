@@ -1,6 +1,6 @@
 import { PAGE_COLUMN, SiteFooter, SiteHeader } from "../components/SiteChrome";
 
-const updated = "October 28, 2026";
+const updated = "December 6, 2026";
 
 const SUPPORT_EMAIL = "support@hark.fyi";
 
@@ -78,8 +78,8 @@ export function Privacy() {
             Plaintext agent tokens are shown once and are not stored by Hark.
           </li>
           <li>
-            Approval and reply prompts, choices, expiry, response text or decision, requesting token
-            identity, responding device, and response timestamps.
+            Approval and reply prompts, choices, optional file attachments, expiry, response text or
+            decision, requesting token identity, responding device, and response timestamps.
           </li>
           <li>
             Live Activity task titles, status text, optional detail and progress, expiry and update
@@ -110,10 +110,6 @@ export function Privacy() {
             Agent clients connected through the MCP server or the CLI: the client's name, the
             permissions you granted, and hashed access and refresh tokens.
           </li>
-          <li>
-            Subscription status and billing identifiers when you or your team choose a paid plan.
-            Payment-card details are collected and handled by Stripe, not stored by Hark.
-          </li>
           <li>Limited technical logs used to secure, operate, and troubleshoot the service.</li>
           <li>
             Product analytics such as page and app-screen visits, feature lifecycle events,
@@ -132,18 +128,18 @@ export function Privacy() {
           deliver notifications, show delivery activity, prevent duplicate or abusive requests,
           deliver requested interactions and return your response to the authorized agent, start and
           update Live Activities you authorize, run teams and on-call rotations, route and escalate
-          pages, sign you in to web apps you approve, bill for paid plans, provide support, and
-          maintain the reliability and security of Hark.
+          pages, sign you in to web apps you approve, provide support, and maintain the reliability
+          and security of Hark.
         </p>
       </Section>
 
       <Section title="Service providers">
         <p>
           Hark relies on Google and Apple for authentication, Expo and Apple for push delivery and
-          app distribution, Autumn and Stripe for billing, Amazon Web Services for hosting the API
-          and database, Cloudflare for DNS, encrypted connections and traffic protection, and
-          Inbound for support email. These providers process information only as needed to provide
-          their services and under their own privacy terms.
+          app distribution, Latitude.sh for hosting the API, database, and optional ask attachments,
+          rsync.net for encrypted backups, Cloudflare for DNS, encrypted tunnels, and traffic
+          protection, and Inbound for support email. These providers process information only as
+          needed to provide their services and under their own privacy terms.
         </p>
       </Section>
 
@@ -258,26 +254,19 @@ export function Terms() {
         </p>
       </Section>
 
-      <Section title="Paid plans">
+      <Section title="Pricing">
         <p>
-          Hark is free for personal use within the limits shown on the pricing page. Teams need the
-          Team plan, which the team owner starts on the Hark website and which is billed through
-          Autumn and Stripe per seat: every member of the team, including the owner, is one seat at
-          the monthly price shown before checkout. The seat count follows the team's membership, and
-          charges change as people join or leave. Existing Hark Pro subscriptions continue on their
-          current terms until canceled. Subscriptions renew automatically until canceled. You can
-          manage or cancel a subscription from the web dashboard; cancellation takes effect at the
-          end of the current paid period unless stated otherwise. Fees are non-refundable except
-          where required by law. We may change future pricing with advance notice, but changes do
-          not apply retroactively to an already-paid period.
+          Hark is free for personal and team use, with unlimited seats, devices, and teams, subject
+          to fair-use rate limits. We may introduce optional paid features or change future pricing
+          with advance notice, and we will never charge you without your explicit agreement.
         </p>
       </Section>
 
       <Section title="Third-party services">
         <p>
-          Hark depends on services provided by Google, Apple, Expo, Autumn, Stripe, Amazon Web
-          Services, Cloudflare and Inbound. Their availability and terms are outside Hark's control,
-          and integrations may stop working if those services change.
+          Hark depends on services provided by Google, Apple, Expo, Latitude.sh, rsync.net,
+          Cloudflare, and Inbound. Their availability and terms are outside Hark's control, and
+          integrations may stop working if those services change.
         </p>
       </Section>
 

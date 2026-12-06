@@ -18,7 +18,7 @@ import {
   relativeFuture,
   relativeTime,
 } from "../../../components/DashboardKit";
-import { GetTheApp, Listening } from "../../../components/dashboard/GetTheApp";
+import { GetTheApp, Listening, SignedOutPhoneHint } from "../../../components/dashboard/GetTheApp";
 import { QrCode } from "../../../components/dashboard/QrCode";
 import {
   AskAgent,
@@ -65,6 +65,8 @@ const skippedInvites = new Set<string>();
 export interface OncallSetupData {
   members: TeamMemberDto[] | null;
   groups: OncallGroupDto[] | null;
+  /** Set when loading the team's on-call groups failed. */
+  groupsError?: string | null;
   /** The team's newest pages, any status. */
   pages: OncallPageDto[] | null;
   /** Invites that are still open (owners and admins only; empty for members). */
@@ -88,7 +90,8 @@ export function oncallSetupState(team: TeamDto | null, data: OncallSetupData, vi
   const rung = rangAt !== null || proven !== null;
   return {
     loading:
-      team !== null && (data.members === null || data.groups === null || data.pages === null),
+      team !== null &&
+      (data.members === null || (data.groups === null && !data.groupsError) || data.pages === null),
     invited: members.length > 1,
     solo,
     rotation,
@@ -105,6 +108,7 @@ export function useOncallSetupData(team: TeamDto | null): OncallSetupData {
   const manage = team ? canManage(team.role) : false;
   const [members, setMembers] = useState<TeamMemberDto[] | null>(null);
   const [groups, setGroups] = useState<OncallGroupDto[] | null>(null);
+  const [groupsError, setGroupsError] = useState<string | null>(null);
   const [pages, setPages] = useState<OncallPageDto[] | null>(null);
   const [invites, setInvites] = useState<TeamInviteDto[] | null>(null);
 
@@ -120,8 +124,9 @@ export function useOncallSetupData(team: TeamDto | null): OncallSetupData {
     if (!teamId) return;
     try {
       setGroups((await api.listOncallGroups(teamId)).groups);
+      setGroupsError(null);
     } catch {
-      setGroups((current) => current ?? []);
+      setGroupsError("Could not load on-call groups.");
     }
   }, [teamId]);
   const reloadPages = useCallback(async () => {
@@ -147,6 +152,7 @@ export function useOncallSetupData(team: TeamDto | null): OncallSetupData {
   useEffect(() => {
     setMembers(null);
     setGroups(null);
+    setGroupsError(null);
     setPages(null);
     setInvites(null);
     void reloadMembers();
@@ -158,6 +164,7 @@ export function useOncallSetupData(team: TeamDto | null): OncallSetupData {
   return {
     members,
     groups,
+    groupsError,
     pages,
     invites,
     reloadMembers,
@@ -181,7 +188,7 @@ export function openInvites(invites: TeamInviteDto[]): TeamInviteDto[] {
  * has no rotation yet is continued, and `?new=1` always starts a new one.
  */
 export function OncallRecipe() {
-  const { teams } = useDashboard();
+  const { teams, teamsError, refreshTeams } = useDashboard();
   const [params] = useSearchParams();
   const list = Array.isArray(teams) ? teams : [];
   const requested = params.get("team");
@@ -189,11 +196,29 @@ export function OncallRecipe() {
   const team = list.find((item) => item.id === requested) ?? null;
   const data = useOncallSetupData(team);
 
-  if (teams === null) {
+  if (teams === null && !teamsError) {
     return (
       <p className="text-small text-fg-muted" role="status">
         Loading…
       </p>
+    );
+  }
+  if (teams === null && teamsError) {
+    return (
+      <RecipePage
+        description="One person is on call. A page rings their iPhone until they acknowledge it, and the next person is paged if they don't."
+        title="On-call for your team"
+      >
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-edge bg-band px-4 py-3.5 sm:px-5"
+          role="alert"
+        >
+          <p className="min-w-0 flex-1 text-small text-critical-fg">{teamsError}</p>
+          <Button onClick={() => void refreshTeams()} size="sm" variant="secondary">
+            Try again
+          </Button>
+        </div>
+      </RecipePage>
     );
   }
   // Nothing asked for: pick up the team that still needs a rotation, if there is one.
@@ -235,11 +260,17 @@ export function OncallSetup({
   const { user, devices } = useDashboard();
   const state = oncallSetupState(team, data, user.id);
   const [, setSkipTick] = useState(0);
+  // Keep one-time plaintext invite URLs above collapsible RecipeSteps so opening another step never destroys them.
+  const [inviteLinks, setInviteLinks] = useState<
+    Record<string, { link: TeamInviteCreateResponse; made: number }>
+  >({});
   const manage = team ? canManage(team.role) : true;
   const members = data.members ?? [];
   const groups = data.groups ?? [];
   const group = groups[0] ?? null;
   const hasPhone = (devices ?? []).some((device) => device.active);
+  const signedOutPhone = (devices?.length ?? 0) > 0 && !hasPhone;
+  const currentInvite = team ? (inviteLinks[team.id] ?? null) : null;
 
   // Watch for the things other people do: someone joining, someone acknowledging.
   usePoll(
@@ -291,7 +322,18 @@ export function OncallSetup({
         manage ? (
           <InviteStep
             invites={data.invites ?? []}
+            link={currentInvite?.link ?? null}
+            made={currentInvite?.made ?? 0}
             onInvited={() => void data.reloadInvites()}
+            onLinkCreated={(created) =>
+              setInviteLinks((current) => ({
+                ...current,
+                [team.id]: {
+                  link: created,
+                  made: (current[team.id]?.made ?? 0) + 1,
+                },
+              }))
+            }
             onSolo={() => {
               skippedInvites.add(team.id);
               setSkipTick((value) => value + 1);
@@ -314,12 +356,19 @@ export function OncallSetup({
           : `${group.name} is running.`
         : null,
       content: team ? (
-        manage ? (
+        data.groups === null && data.groupsError ? (
+          <div className="flex flex-wrap items-center justify-between gap-3" role="alert">
+            <p className="min-w-0 flex-1 text-small text-critical-fg">{data.groupsError}</p>
+            <Button onClick={() => void data.reloadGroups()} size="sm" variant="secondary">
+              Try again
+            </Button>
+          </div>
+        ) : manage ? (
           <RotationStep
             groups={groups}
             members={members}
-            onCreated={() => {
-              void data.reloadGroups();
+            onCreated={async () => {
+              await data.reloadGroups();
               onChanged?.();
             }}
             team={team}
@@ -348,6 +397,7 @@ export function OncallSetup({
             embedded={embedded}
             group={group}
             hasPhone={hasPhone}
+            signedOutPhone={signedOutPhone}
             onProven={() => {
               void data.reloadMembers();
               onChanged?.();
@@ -364,6 +414,17 @@ export function OncallSetup({
   const base = team ? `/dashboard/teams/${encodeURIComponent(team.id)}` : null;
   return (
     <>
+      {data.groupsError ? (
+        <div
+          className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-card border border-critical/30 bg-band px-4 py-3 text-small text-critical-fg sm:px-5"
+          role="alert"
+        >
+          <p className="min-w-0 flex-1">{data.groupsError}</p>
+          <Button onClick={() => void data.reloadGroups()} size="sm" variant="secondary">
+            Try again
+          </Button>
+        </div>
+      ) : null}
       <RecipeSteps headingLevel={embedded ? 3 : 2} steps={steps} />
       {!embedded && state.complete && base ? (
         <RecipeDone
@@ -455,17 +516,20 @@ function CreateTeamStep() {
 function InviteStep({
   team,
   invites,
+  link,
+  made,
   onInvited,
+  onLinkCreated,
   onSolo,
 }: {
   team: TeamDto;
   invites: TeamInviteDto[];
+  link: TeamInviteCreateResponse | null;
+  made: number;
   onInvited: () => void;
+  onLinkCreated: (created: TeamInviteCreateResponse) => void;
   onSolo: () => void;
 }) {
-  // A link lets one person in, so the step hands out one at a time, newest on show.
-  const [link, setLink] = useState<TeamInviteCreateResponse | null>(null);
-  const [made, setMade] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -473,8 +537,7 @@ function InviteStep({
     setBusy(true);
     setError(null);
     try {
-      setLink(await api.createTeamInvite(team.id, { role: "member" }));
-      setMade((count) => count + 1);
+      onLinkCreated(await api.createTeamInvite(team.id, { role: "member" }));
       onInvited();
     } catch (err) {
       setError(errorMessage(err, "Could not create the invite link"));
@@ -553,7 +616,7 @@ function RotationStep({
   members: TeamMemberDto[];
   groups: OncallGroupDto[];
   viewerId: string;
-  onCreated: () => void;
+  onCreated: () => Promise<unknown>;
 }) {
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -577,9 +640,10 @@ function RotationStep({
           timezone,
         },
       });
-      onCreated();
+      await onCreated();
     } catch (err) {
       setError(errorMessage(err, "Could not start the rotation"));
+    } finally {
       setBusy(false);
     }
   };
@@ -641,7 +705,7 @@ function RotationStep({
           onClose={() => setEditing(false)}
           onSaved={() => {
             setEditing(false);
-            onCreated();
+            void onCreated();
           }}
           teamId={team.id}
         />
@@ -653,12 +717,14 @@ function RotationStep({
 function RingMeStep({
   group,
   hasPhone,
+  signedOutPhone,
   email,
   embedded,
   onProven,
 }: {
   group: OncallGroupDto;
   hasPhone: boolean;
+  signedOutPhone: boolean;
   email: string;
   /** On the team's Now, which already shows how to get the app at the top. */
   embedded: boolean;
@@ -672,19 +738,21 @@ function RingMeStep({
     <div>
       {hasPhone ? null : embedded ? (
         <p className="mb-4 text-table text-pretty text-warning">
-          No iPhone is signed in to your account yet, so there is nothing to ring. Get the app
-          first: the code is at the top of this page.
+          {signedOutPhone
+            ? "Your iPhone is signed out, so there is nothing to ring. Open Hark and sign in again."
+            : "No iPhone is signed in to your account yet, so there is nothing to ring. Get the app first: the code is at the top of this page."}
         </p>
       ) : (
         <div className="sunk mb-4 rounded-control bg-pit p-4">
           <p className="mb-3 flex items-start gap-2 text-small text-pretty text-fg">
             <StatusDot className="mt-1.5" tone="warning" />
             <span>
-              No iPhone is signed in to your account yet, so there is nothing to ring. Get the app
-              first.
+              {signedOutPhone
+                ? "Your iPhone is signed out, so there is nothing to ring. Open Hark and sign in again."
+                : "No iPhone is signed in to your account yet, so there is nothing to ring. Get the app first."}
             </span>
           </p>
-          <GetTheApp email={email} />
+          {signedOutPhone ? <SignedOutPhoneHint email={email} /> : <GetTheApp email={email} />}
           <Listening className="mt-4">Waiting for your iPhone to sign in…</Listening>
         </div>
       )}
@@ -717,15 +785,16 @@ function RingMeStep({
 }
 
 function ProvenResult({ page }: { page: OncallPageDto }) {
-  const who = page.acknowledgedBy ?? page.resolvedBy;
+  const acked = Boolean(page.acknowledgedAt);
+  const who = acked ? page.acknowledgedBy?.name : (page.resolvedVia ?? page.resolvedBy?.name);
   const at = page.acknowledgedAt ?? page.resolvedAt;
   const took = at
     ? durationLabel(new Date(at).getTime() - new Date(page.createdAt).getTime())
     : null;
   return (
     <>
-      “{page.title}” was {page.acknowledgedAt ? "acknowledged" : "resolved"}
-      {who ? ` by ${who.name}` : ""}
+      “{page.title}” was {acked ? "acknowledged" : "resolved"}
+      {who ? ` by ${who}` : ""}
       {took ? ` after ${took}` : ""}.
     </>
   );

@@ -100,11 +100,12 @@ export function Tabs<T extends string = string>({
           <button
             aria-selected={active}
             className={cn(
-              "relative inline-flex h-9 shrink-0 items-center gap-1.5 px-3 text-body font-medium whitespace-nowrap t-quick",
+              "relative inline-flex h-9 shrink-0 items-center gap-1.5 rounded-inner px-3 text-body font-medium whitespace-nowrap t-quick",
               item.disabled
                 ? "cursor-default text-fg-disabled"
                 : cn("cursor-pointer", active ? "text-fg" : "text-fg-muted hover:text-fg"),
             )}
+            data-focus="inset"
             disabled={item.disabled}
             key={item.value}
             onClick={() => onChange(item.value)}

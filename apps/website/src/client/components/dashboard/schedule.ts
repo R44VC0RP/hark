@@ -80,22 +80,61 @@ export function shiftsBetween(
   return segments;
 }
 
-/** The overrides themselves, clipped to `[from, to)`. */
+/**
+ * The overrides themselves, clipped to `[from, to)` and split so overlapping
+ * overrides follow the same precedence as `activeOverride` (latest start wins).
+ */
 export function overridesBetween(group: OncallGroupDto, from: number, to: number) {
-  const segments: TimelineSegment[] = [];
+  const clipped: Array<{
+    id: string;
+    person: OncallPersonDto;
+    rawStart: number;
+    startsAt: number;
+    endsAt: number;
+  }> = [];
+  const boundaries = new Set<number>();
   for (const override of group.overrides ?? []) {
-    const startsAt = Math.max(new Date(override.startsAt).getTime(), from);
+    const rawStart = new Date(override.startsAt).getTime();
+    const startsAt = Math.max(rawStart, from);
     const endsAt = Math.min(new Date(override.endsAt).getTime(), to);
     if (endsAt <= startsAt) continue;
-    segments.push({
-      key: override.id,
-      person: override.person,
-      startsAt,
-      endsAt,
-      override: true,
-    });
+    clipped.push({ id: override.id, person: override.person, rawStart, startsAt, endsAt });
+    boundaries.add(startsAt);
+    boundaries.add(endsAt);
   }
-  return segments.sort((a, b) => a.startsAt - b.startsAt);
+  if (clipped.length === 0) return [];
+  const points = [...boundaries].sort((a, b) => a - b);
+  const segments: TimelineSegment[] = [];
+  let prevId: string | null = null;
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const start = points[index];
+    const end = points[index + 1];
+    if (start === undefined || end === undefined || end <= start) continue;
+    let winner: (typeof clipped)[number] | null = null;
+    for (const candidate of clipped) {
+      if (candidate.startsAt <= start && start < candidate.endsAt) {
+        if (!winner || candidate.rawStart >= winner.rawStart) winner = candidate;
+      }
+    }
+    if (!winner) {
+      prevId = null;
+      continue;
+    }
+    const last = segments.at(-1);
+    if (last && prevId === winner.id && last.endsAt === start) {
+      last.endsAt = end;
+    } else {
+      segments.push({
+        key: `${winner.id}-${start}`,
+        person: winner.person,
+        startsAt: start,
+        endsAt: end,
+        override: true,
+      });
+      prevId = winner.id;
+    }
+  }
+  return segments;
 }
 
 /** Who an escalation step targeting "the next person in the rotation" would page right now. */

@@ -175,25 +175,6 @@ export function DocsIcon(props: IconProps = {}) {
   );
 }
 
-export function ChevronUpDownIcon(props: IconProps = {}) {
-  return (
-    <Svg name="hi-chevron-up-down" {...props}>
-      <path className="hi-chev-up" d="m5 6.2 3-3 3 3" />
-      <path className="hi-chev-down" d="m5 9.8 3 3 3-3" />
-    </Svg>
-  );
-}
-
-export function CheckIcon(props: IconProps = {}) {
-  return (
-    <Svg name="hi-check" {...props}>
-      <g className="hi-check-wrap">
-        <path className="hi-check-path" d="m3 8.5 3.1 3L13 4.8" pathLength={1} />
-      </g>
-    </Svg>
-  );
-}
-
 export function PlusIcon(props: IconProps = {}) {
   return (
     <Svg name="hi-plus" {...props}>

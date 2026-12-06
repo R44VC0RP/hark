@@ -45,14 +45,16 @@ export function TeamPeople() {
   }, [invite, setParams]);
   return (
     <div>
-      <div className="mb-5 empty:hidden">
-        <PhoneStrip
-          quietWhenReady
-          reason="No iPhone is signed in to your account, so a page has nowhere to ring."
-          title="You can't be paged yet"
-        />
-      </div>
       <MembersSection
+        banner={
+          <div className="mb-5 empty:hidden">
+            <PhoneStrip
+              quietWhenReady
+              reason="No iPhone is signed in to your account, so a page has nowhere to ring."
+              title="You can't be paged yet"
+            />
+          </div>
+        }
         groups={team.groups}
         hasPhone={(devices ?? []).some((device) => device.active)}
         members={team.members}

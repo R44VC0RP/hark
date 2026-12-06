@@ -47,7 +47,8 @@ export function CodeBlock({
   }
 
   return (
-    <pre className={className}>
+    // biome-ignore lint/a11y/noNoninteractiveTabindex: horizontally scrollable code blocks need keyboard access in Safari/Firefox.
+    <pre className={className} tabIndex={0}>
       <code>{nodes}</code>
     </pre>
   );

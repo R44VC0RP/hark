@@ -1,5 +1,5 @@
 import type { AppDto, TeamDto } from "@hark/contracts";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Link } from "react-router";
 import { api } from "../lib/api";
 import { addedByViewer, canManage } from "../lib/teams";
@@ -280,7 +280,10 @@ function AppGroupHeading({ group }: { group: AppGroup }) {
         ) : null}
       </div>
       {group.teamId ? (
-        <Link className="link shrink-0 text-small" to={`/dashboard/teams/${group.teamId}`}>
+        <Link
+          className="link shrink-0 text-small"
+          to={`/dashboard/teams/${encodeURIComponent(group.teamId)}`}
+        >
           Open team <span aria-hidden="true">→</span>
         </Link>
       ) : null}
@@ -299,6 +302,7 @@ function ShareAppModal({
   onClose: () => void;
   onShared: (app: AppDto) => void;
 }) {
+  const teamSelectId = useId();
   const [teamId, setTeamId] = useState(teams[0]?.id ?? "");
   const [notify, setNotify] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -327,8 +331,13 @@ function ShareAppModal({
       title="Share with team"
     >
       <div className="space-y-4">
-        <Field label="Team">
-          <Select data-autofocus onChange={(event) => setTeamId(event.target.value)} value={teamId}>
+        <Field htmlFor={teamSelectId} label="Team">
+          <Select
+            data-autofocus
+            id={teamSelectId}
+            onChange={(event) => setTeamId(event.target.value)}
+            value={teamId}
+          >
             {teams.map((candidate) => (
               <option key={candidate.id} value={candidate.id}>
                 {candidate.name}

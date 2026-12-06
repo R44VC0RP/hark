@@ -11,7 +11,7 @@ export function PageHeader({
   actions,
 }: {
   title: ReactNode;
-  /** One line. It is cut short rather than wrapped, so the header is always the same height. */
+  /** Quiet explanatory line below the title; wraps on narrow screens. */
   description?: ReactNode;
   actions?: ReactNode;
 }) {
@@ -20,7 +20,7 @@ export function PageHeader({
       <div className="min-w-0">
         <h1 className="truncate text-title font-medium text-fg">{title}</h1>
         {description ? (
-          <p className="mt-1 truncate text-body text-fg-muted">{description}</p>
+          <p className="mt-1 max-w-[44rem] text-body text-pretty text-fg-muted">{description}</p>
         ) : null}
       </div>
       {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}

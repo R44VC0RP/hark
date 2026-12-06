@@ -43,21 +43,21 @@ function Hint() {
     <>
       <span>
         Also:{" "}
-        <a className={hintLink} href="/docs#activity-api">
+        <Link className={hintLink} to="/docs#activity-api">
           Live Activities
-        </a>{" "}
+        </Link>{" "}
         ·{" "}
-        <a className={hintLink} href="/docs#mcp">
+        <Link className={hintLink} to="/docs#mcp">
           MCP
-        </a>{" "}
+        </Link>{" "}
         &amp;{" "}
-        <a className={hintLink} href="/docs#cli">
+        <Link className={hintLink} to="/docs#cli">
           CLI
-        </a>{" "}
+        </Link>{" "}
         ·{" "}
-        <a className={hintLink} href="/docs">
+        <Link className={hintLink} to="/docs">
           and more
-        </a>
+        </Link>
       </span>
       <nav aria-label="Legal">
         <Link className={hintLink} to="/privacy">

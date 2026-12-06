@@ -13,16 +13,16 @@ export function Breadcrumbs({ items, className }: { items: ReactNode[]; classNam
             <li
               aria-current={last ? "page" : undefined}
               className={cn(
-                "flex items-center gap-2",
+                "flex min-w-0 items-center gap-2",
                 last
-                  ? "min-w-0 font-medium text-fg"
-                  : "shrink-0 text-fg-muted [&_a]:t-quick [&_a:hover]:text-fg",
+                  ? "font-medium text-fg"
+                  : "shrink-[2] text-fg-muted [&_a]:rounded-inner [&_a]:t-quick [&_a:hover]:text-fg",
               )}
               // biome-ignore lint/suspicious/noArrayIndexKey: a trail is positional
               key={index}
             >
               {index > 0 ? <ChevronRightIcon className="shrink-0 text-fg-disabled" /> : null}
-              <span className={last ? "truncate" : undefined}>{item}</span>
+              <span className="-my-1 min-w-0 truncate py-1">{item}</span>
             </li>
           );
         })}

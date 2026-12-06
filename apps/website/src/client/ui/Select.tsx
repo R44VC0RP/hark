@@ -12,8 +12,41 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { cn } from "./cn";
 import { CheckIcon, ChevronDownIcon } from "./icons";
+
+const VIEWPORT_PAD = 12;
+const MENU_GAP = 6;
+const MAX_MENU_HEIGHT = 256;
+const MIN_MENU_HEIGHT = 72;
+
+interface MenuPosition {
+  top?: number;
+  bottom?: number;
+  left?: number;
+  right?: number;
+  minWidth: number;
+  maxWidth: number;
+  maxHeight: number;
+  theme: string;
+  colorTheme?: string;
+}
+
+function samePosition(a: MenuPosition | null, b: MenuPosition): boolean {
+  return (
+    a !== null &&
+    a.top === b.top &&
+    a.bottom === b.bottom &&
+    a.left === b.left &&
+    a.right === b.right &&
+    a.minWidth === b.minWidth &&
+    a.maxWidth === b.maxWidth &&
+    a.maxHeight === b.maxHeight &&
+    a.theme === b.theme &&
+    a.colorTheme === b.colorTheme
+  );
+}
 
 export interface SelectOption {
   value: string;
@@ -103,7 +136,7 @@ export function Select({
 
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
-  const [dropUp, setDropUp] = useState(false);
+  const [position, setPosition] = useState<MenuPosition | null>(null);
 
   const generatedId = useId();
   const listId = `${generatedId}-list`;
@@ -158,29 +191,114 @@ export function Select({
     [currentValue, disabled, firstEnabled, options],
   );
 
+  const updatePosition = useCallback(() => {
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const estimated = Math.min(options.length * 36 + 10, MAX_MENU_HEIGHT);
+    const spaceBelow = Math.max(0, vh - rect.bottom - MENU_GAP - VIEWPORT_PAD);
+    const spaceAbove = Math.max(0, rect.top - MENU_GAP - VIEWPORT_PAD);
+    const dropUp = spaceBelow < estimated && spaceAbove > spaceBelow;
+    const available = dropUp ? spaceAbove : spaceBelow;
+    const maxHeight = Math.max(
+      Math.min(MIN_MENU_HEIGHT, Math.max(0, vh - VIEWPORT_PAD * 2)),
+      Math.min(MAX_MENU_HEIGHT, available),
+    );
+    const maxWidth = Math.max(0, vw - VIEWPORT_PAD * 2);
+    const minWidth = Math.min(rect.width, maxWidth);
+    const measuredWidth = listRef.current?.offsetWidth ?? minWidth;
+    const effectiveWidth = Math.min(Math.max(minWidth, measuredWidth), maxWidth);
+
+    let left: number | undefined;
+    let right: number | undefined;
+    if (align === "end") {
+      right = Math.max(VIEWPORT_PAD, Math.min(vw - rect.right, vw - effectiveWidth - VIEWPORT_PAD));
+    } else {
+      left = Math.max(VIEWPORT_PAD, Math.min(rect.left, vw - effectiveWidth - VIEWPORT_PAD));
+    }
+
+    const host = trigger.closest<HTMLElement>("[data-ui]");
+    const next: MenuPosition = {
+      ...(dropUp
+        ? { bottom: Math.max(VIEWPORT_PAD, vh - rect.top + MENU_GAP) }
+        : { top: Math.max(VIEWPORT_PAD, rect.bottom + MENU_GAP) }),
+      left,
+      right,
+      minWidth,
+      maxWidth,
+      maxHeight,
+      theme: host?.dataset.ui || "dark",
+      colorTheme: host?.dataset.theme,
+    };
+    setPosition((prev) => (samePosition(prev, next) ? prev : next));
+  }, [align, options.length]);
+
   useLayoutEffect(() => {
-    if (!open || !triggerRef.current) return;
-    const rect = triggerRef.current.getBoundingClientRect();
-    const estimated = Math.min(options.length * 36 + 10, 264);
-    const spaceBelow = window.innerHeight - rect.bottom - 12;
-    const spaceAbove = rect.top - 12;
-    setDropUp(spaceBelow < estimated && spaceAbove > spaceBelow);
-  }, [open, options.length]);
+    if (!open) {
+      setPosition(null);
+      return;
+    }
+    updatePosition();
+    const onScroll = (event: Event) => {
+      if (event.target === listRef.current) return;
+      updatePosition();
+    };
+    const viewport = window.visualViewport;
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", onScroll, true);
+    viewport?.addEventListener("resize", updatePosition);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", onScroll, true);
+      viewport?.removeEventListener("resize", updatePosition);
+    };
+  }, [open, updatePosition]);
+
+  // Re-clamp horizontal alignment once the portaled listbox mounts and has a measured width.
+  const hasPosition = position !== null;
+  useLayoutEffect(() => {
+    if (open && hasPosition) updatePosition();
+  }, [open, hasPosition, updatePosition]);
 
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (root.current?.contains(target) || listRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      setOpen(false);
+      triggerRef.current?.focus();
     };
     document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
   }, [open]);
 
   useEffect(() => {
-    if (!open || activeIndex < 0) return;
-    const optionEl = listRef.current?.children[activeIndex] as HTMLElement | undefined;
-    optionEl?.scrollIntoView({ block: "nearest" });
-  }, [open, activeIndex]);
+    if (!open || !hasPosition || activeIndex < 0) return;
+    const list = listRef.current;
+    const optionEl = list?.children[activeIndex] as HTMLElement | undefined;
+    if (!list || !optionEl) return;
+    const top = optionEl.offsetTop;
+    const bottom = top + optionEl.offsetHeight;
+    if (top < list.scrollTop) {
+      list.scrollTop = top;
+    } else if (bottom > list.scrollTop + list.clientHeight) {
+      list.scrollTop = bottom - list.clientHeight;
+    }
+  }, [open, hasPosition, activeIndex]);
 
   useEffect(() => {
     return () => {
@@ -202,6 +320,8 @@ export function Select({
     }
     if (event.key === "Escape") {
       event.preventDefault();
+      event.stopPropagation();
+      event.nativeEvent.stopImmediatePropagation();
       setOpen(false);
       return;
     }
@@ -284,61 +404,81 @@ export function Select({
         <ChevronDownIcon className="shrink-0 text-fg-muted" />
       </button>
 
-      {open ? (
-        <div
-          aria-label={ariaLabel}
-          aria-labelledby={ariaLabelledBy}
-          className={cn(
-            "pop-in absolute z-50 max-h-64 min-w-full overflow-y-auto rounded-card border border-edge-strong bg-overlay p-1 shadow-float",
-            dropUp ? "bottom-full mb-1.5" : "top-full mt-1.5",
-            align === "end" ? "right-0" : "left-0",
-            menuClassName,
-          )}
-          id={listId}
-          ref={listRef}
-          role="listbox"
-        >
-          {options.map((option, index) => {
-            const isSelected = option.value === currentValue;
-            const isActive = index === activeIndex;
-            return (
-              <button
-                aria-disabled={option.disabled || undefined}
-                aria-selected={isSelected}
+      {open && position && typeof document !== "undefined"
+        ? createPortal(
+            <div data-theme={position.colorTheme} data-ui={position.theme}>
+              <div
+                aria-label={ariaLabel}
+                aria-labelledby={ariaLabelledBy}
                 className={cn(
-                  "flex min-h-8 w-full cursor-pointer items-center justify-between gap-2.5 rounded-inner px-2.5 py-1.5 text-left text-body whitespace-nowrap text-fg select-none t-quick",
-                  isActive && !option.disabled && "bg-control",
-                  option.disabled && "cursor-default text-fg-disabled",
+                  "pop-in fixed z-[60] overflow-y-auto rounded-card border border-edge-strong bg-overlay p-1 font-ui shadow-float [scrollbar-width:thin] [scrollbar-color:var(--ui-edge-strong)_transparent]",
+                  menuClassName,
                 )}
-                data-checked={isSelected ? "true" : undefined}
-                disabled={option.disabled}
-                id={`${listId}-${index}`}
-                key={option.value}
-                onClick={() => {
-                  if (!option.disabled) commit(option.value);
-                }}
-                onMouseDown={(event) => {
+                id={listId}
+                onKeyDown={(event) => {
+                  if (event.key !== "Escape") return;
                   event.preventDefault();
+                  event.stopPropagation();
+                  event.nativeEvent.stopImmediatePropagation();
+                  setOpen(false);
+                  triggerRef.current?.focus();
                 }}
-                onMouseEnter={() => {
-                  if (!option.disabled) setActiveIndex(index);
+                ref={listRef}
+                role="listbox"
+                style={{
+                  top: position.top,
+                  bottom: position.bottom,
+                  left: position.left,
+                  right: position.right,
+                  minWidth: position.minWidth,
+                  maxWidth: position.maxWidth,
+                  maxHeight: position.maxHeight,
                 }}
-                role="option"
-                tabIndex={-1}
-                type="button"
               >
-                <span className="truncate">{option.label}</span>
-                <CheckIcon
-                  className={cn(
-                    "size-3.5 shrink-0 text-fg-muted",
-                    isSelected ? "opacity-100" : "opacity-0",
-                  )}
-                />
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
+                {options.map((option, index) => {
+                  const isSelected = option.value === currentValue;
+                  const isActive = index === activeIndex;
+                  return (
+                    <button
+                      aria-disabled={option.disabled || undefined}
+                      aria-selected={isSelected}
+                      className={cn(
+                        "flex min-h-8 w-full cursor-pointer items-center justify-between gap-2.5 rounded-inner px-2.5 py-1.5 text-left text-body whitespace-nowrap text-fg select-none t-quick",
+                        isActive && !option.disabled && "bg-control",
+                        option.disabled && "cursor-default text-fg-disabled",
+                      )}
+                      data-checked={isSelected ? "true" : undefined}
+                      disabled={option.disabled}
+                      id={`${listId}-${index}`}
+                      key={option.value}
+                      onClick={() => {
+                        if (!option.disabled) commit(option.value);
+                      }}
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                      }}
+                      onMouseEnter={() => {
+                        if (!option.disabled) setActiveIndex(index);
+                      }}
+                      role="option"
+                      tabIndex={-1}
+                      type="button"
+                    >
+                      <span className="truncate">{option.label}</span>
+                      <CheckIcon
+                        className={cn(
+                          "size-3.5 shrink-0 text-fg-muted",
+                          isSelected ? "opacity-100" : "opacity-0",
+                        )}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

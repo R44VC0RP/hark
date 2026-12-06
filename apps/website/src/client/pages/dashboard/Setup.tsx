@@ -90,10 +90,13 @@ export function RecipeCards({
             ) : null}
             <div className="mt-4 pt-1">
               <Link
-                className={buttonStyles({ variant: finished ? "secondary" : "primary" })}
+                className={buttonStyles(
+                  { variant: finished ? "secondary" : "primary" },
+                  "max-w-full min-w-0",
+                )}
                 to={recipe.to}
               >
-                {recipe.action}
+                <span className="min-w-0 truncate">{recipe.action}</span>
               </Link>
             </div>
           </li>

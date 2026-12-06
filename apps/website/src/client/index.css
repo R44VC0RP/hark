@@ -284,16 +284,18 @@ body {
   pointer-events: none;
 }
 
-button,
-input,
-textarea,
-select,
-em,
-i,
-cite,
-address {
-  font-style: normal;
-  letter-spacing: inherit;
+@layer base {
+  button,
+  input,
+  textarea,
+  select,
+  em,
+  i,
+  cite,
+  address {
+    font-style: normal;
+    letter-spacing: inherit;
+  }
 }
 
 @layer components {
@@ -1912,6 +1914,10 @@ address {
   translate: -50% 0;
 }
 
+.hark-webapp-sheet.is-open .hark-webapp-hint {
+  display: flex;
+}
+
 .hark-webapp-hint i {
   width: 6px;
   height: 6px;
@@ -2086,12 +2092,10 @@ address {
   /* The page's content plays once it's on screen, not while it's waiting off it. */
   .hark-webapp-sheet.is-open .hark-webapp-bars i {
     animation: hark-grow 520ms cubic-bezier(0.23, 1, 0.32, 1) both;
-    animation-delay: 380ms;
     animation-play-state: var(--hark-play);
   }
 
   .hark-webapp-sheet.is-open .hark-webapp-hint {
-    display: flex;
     animation: hark-hint 2600ms ease 700ms both;
     animation-play-state: var(--hark-play);
   }
@@ -2161,7 +2165,6 @@ address {
 }
 
 /* The dither canvas is drawn in Hark green; shift it to midnight purple. */
-:root[data-theme="halloween"] .hark-landing ~ .hark-dither,
 :root[data-theme="halloween"]:has(.hark-landing) .hark-dither {
   filter: hue-rotate(118deg) saturate(1.25) brightness(0.62);
 }

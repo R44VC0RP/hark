@@ -44,7 +44,8 @@ function DialogPanel({
   const titleId = useId();
   const descriptionId = useId();
   const panel = useRef<HTMLDivElement>(null);
-  useModalFocus(panel);
+  const pressedOnScrim = useRef(false);
+  useModalFocus(panel, { onEscape: busy ? undefined : onClose });
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -54,21 +55,18 @@ function DialogPanel({
     return () => window.cancelAnimationFrame(frame);
   }, []);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) onClose();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [busy, onClose]);
-
   return (
     <div data-ui="dark">
       {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the scrim is a mouse shortcut; Escape and the Close button are the keyboard path */}
       <div
         className="fade-in fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4"
         onClick={(event) => {
-          if (event.target === event.currentTarget && !busy) onClose();
+          const startedOnScrim = pressedOnScrim.current;
+          pressedOnScrim.current = false;
+          if (startedOnScrim && event.target === event.currentTarget && !busy) onClose();
+        }}
+        onPointerDown={(event) => {
+          pressedOnScrim.current = event.target === event.currentTarget;
         }}
       >
         <div

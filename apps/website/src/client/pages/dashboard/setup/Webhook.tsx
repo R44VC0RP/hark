@@ -24,18 +24,22 @@ export function WebhookRecipe() {
   const { services, events, devices, refresh, refreshActivity } = useDashboard();
   const [params, setParams] = useSearchParams();
   const startNew = params.get("new") === "1";
+  const requestedId = startNew ? null : params.get("service");
   // A team's source is not one of your webhooks, even though you made it.
   const list = personalWebhooks(services).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  const service = startNew
-    ? null
-    : (list.find((item) => item.id === params.get("service")) ?? list[0] ?? null);
+  const matched = requestedId ? (list.find((item) => item.id === requestedId) ?? null) : null;
+  const converted = requestedId
+    ? ((services ?? []).find((item) => item.id === requestedId && item.oncallGroup) ?? null)
+    : null;
+  const missingRequested = Boolean(requestedId && services !== null && !matched);
+  const service = startNew ? null : (matched ?? (requestedId ? null : (list[0] ?? null)));
   const received = service ? (events ?? []).filter((event) => event.serviceId === service.id) : [];
-  const first = received[received.length - 1] ?? null;
   const latest = received[0] ?? null;
+  const hasReceived = received.length > 0 || Boolean(service?.lastReceived);
   const hasPhone = (devices ?? []).some((device) => device.active);
 
   // Watch for the request while the step is waiting for one.
-  usePoll(refreshActivity, Boolean(service) && received.length === 0, 2500);
+  usePoll(refreshActivity, Boolean(service) && !hasReceived, 2500);
 
   return (
     <RecipePage
@@ -43,6 +47,42 @@ export function WebhookRecipe() {
       title="Get notified from a webhook"
     >
       <PhoneStrip quietWhenReady />
+      {missingRequested ? (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-edge bg-band px-4 py-3 text-small text-fg-muted sm:px-5"
+          role="status"
+        >
+          <p className="min-w-0 flex-1 text-pretty">
+            {converted?.oncallGroup ? (
+              <>
+                <span className="font-medium text-fg">{converted.title}</span> is now a source for{" "}
+                {converted.oncallGroup.teamName}.{" "}
+                <Link
+                  className="link"
+                  to={`/dashboard/teams/${encodeURIComponent(converted.oncallGroup.teamId)}/sources/${converted.id}`}
+                >
+                  Open the source
+                </Link>
+                .
+              </>
+            ) : (
+              "That webhook wasn't found. It may have been deleted."
+            )}
+          </p>
+          {list[0] ? (
+            <Button
+              onClick={() => {
+                const firstWebhook = list[0];
+                if (firstWebhook) setParams({ service: firstWebhook.id }, { replace: true });
+              }}
+              size="sm"
+              variant="secondary"
+            >
+              Open newest webhook
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       {services === null ? (
         <p className="text-small text-fg-muted" role="status">
           Loading your webhooks…
@@ -75,16 +115,20 @@ export function WebhookRecipe() {
             {
               key: "send",
               title: "Send your first request",
-              done: received.length > 0,
+              done: hasReceived,
               summary: "POST to the URL. Hark shows the request here the moment it arrives.",
-              result: latest ? <ReceivedResult event={latest} hasPhone={hasPhone} /> : null,
-              content: service ? <SendFirst service={service} /> : null,
+              result: latest ? (
+                <ReceivedResult event={latest} hasPhone={hasPhone} />
+              ) : service?.lastReceived ? (
+                <>Hark received a request {relativeTime(service.lastReceived.at)}.</>
+              ) : null,
+              content: service ? <SendFirst key={service.id} service={service} /> : null,
             },
           ]}
         />
       )}
 
-      {service && first ? (
+      {service && hasReceived ? (
         <RecipeDone
           title={
             hasPhone

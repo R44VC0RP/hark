@@ -30,7 +30,9 @@ function TeamWorkspace({ teamId }: { teamId: string }) {
   const [groups, setGroups] = useState<OncallGroupDto[] | null>(null);
   const [openPages, setOpenPages] = useState<OncallPageDto[] | null>(null);
   const [recentPages, setRecentPages] = useState<OncallPageDto[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [groupsError, setGroupsError] = useState<string | null>(null);
+  const [pagesError, setPagesError] = useState<string | null>(null);
+  const error = groupsError ?? pagesError;
   const isPagesRoute = /^\/dashboard\/teams\/[^/]+\/pages\/?$/.test(useLocation().pathname);
 
   const loadTeam = useCallback(async () => {
@@ -41,6 +43,7 @@ function TeamWorkspace({ teamId }: { teamId: string }) {
       if (err instanceof ApiRequestError && (err.status === 404 || err.status === 403)) {
         setState({ kind: "missing" });
         writeWorkspace(PERSONAL_WORKSPACE);
+        void refreshTeams();
       } else {
         setState((current) =>
           current.kind === "ready"
@@ -49,15 +52,14 @@ function TeamWorkspace({ teamId }: { teamId: string }) {
         );
       }
     }
-  }, [teamId]);
+  }, [teamId, refreshTeams]);
 
   const refreshGroups = useCallback(async () => {
     try {
       setGroups((await api.listOncallGroups(teamId)).groups);
-      setError(null);
+      setGroupsError(null);
     } catch (err) {
-      setError(errorMessage(err, "Could not load on-call groups"));
-      setGroups((current) => current ?? []);
+      setGroupsError(errorMessage(err, "Could not load on-call groups"));
     }
   }, [teamId]);
 
@@ -69,11 +71,9 @@ function TeamWorkspace({ teamId }: { teamId: string }) {
       ]);
       setOpenPages(sortOpenPages(open.pages));
       setRecentPages(recent.pages);
-      setError(null);
+      setPagesError(null);
     } catch (err) {
-      setError(errorMessage(err, "Could not load pages"));
-      setOpenPages((current) => current ?? []);
-      setRecentPages((current) => current ?? []);
+      setPagesError(errorMessage(err, "Could not load pages"));
     }
   }, [teamId]);
 
@@ -82,18 +82,19 @@ function TeamWorkspace({ teamId }: { teamId: string }) {
     void loadTeam();
   }, [loadTeam]);
 
-  // Groups (who is on call) and pages change without the viewer doing anything, so poll them.
+  // Membership, groups (who is on call), and pages change without the viewer acting, so poll them.
   useEffect(() => {
     if (!ready) return;
     void refreshGroups();
     void refreshPages();
     const timer = window.setInterval(() => {
       if (document.visibilityState === "hidden") return;
+      void loadTeam();
       void refreshGroups();
       void refreshPages();
     }, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [ready, refreshGroups, refreshPages]);
+  }, [ready, loadTeam, refreshGroups, refreshPages]);
 
   // The sidebar and the team switcher count every open page in the team, not only the viewer's.
   useEffect(() => {

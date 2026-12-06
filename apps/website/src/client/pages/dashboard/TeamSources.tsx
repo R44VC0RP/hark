@@ -47,19 +47,29 @@ const PANEL = "rounded-card border border-edge bg-band/40 p-4 sm:p-5";
 
 const SOURCE_COLUMNS: TableColumn[] = [
   { key: "name", header: "Name" },
-  { key: "group", header: "Group", width: 164, wide: true },
-  { key: "last", header: "Last received", width: 270, wide: true },
-  { key: "owner", header: "Owner", width: 156, wide: true },
+  { key: "group", header: "Group", width: 152, wide: true },
+  { key: "last", header: "Last received", width: 244, wide: true },
+  { key: "owner", header: "Owner", width: 152, wide: true },
   { key: "action", header: "Actions", width: 84, align: "end", quiet: true },
 ];
 
+// At lg (1024–1279px) step Group (2) and Owner (4) to xl so Name always keeps generous width.
+const SOURCE_TABLE_CLASS = [
+  "lg:max-xl:[&_table]:min-w-[528px]",
+  "max-xl:[&_col:nth-child(2)]:hidden max-xl:[&_th:nth-child(2)]:hidden max-xl:[&_td:nth-child(2)]:hidden",
+  "max-xl:[&_col:nth-child(4)]:hidden max-xl:[&_th:nth-child(4)]:hidden max-xl:[&_td:nth-child(4)]:hidden",
+].join(" ");
+
 const RECEIVED_COLUMNS: TableColumn[] = [
   { key: "title", header: "Alert" },
-  { key: "format", header: "Format", width: 156, wide: true },
-  { key: "outcome", header: "Outcome", width: 148, wide: true },
-  { key: "when", header: "Received", width: 96, wide: true, align: "end" },
-  { key: "page", header: "Page", width: 96, align: "end", quiet: true },
+  { key: "format", header: "Format", width: 152, wide: true },
+  { key: "outcome", header: "Outcome", width: 140, wide: true },
+  { key: "when", header: "Received", width: 88, wide: true, align: "end" },
+  { key: "page", header: "Page", width: 92, align: "end", quiet: true },
 ];
+
+const RECEIVED_TABLE_CLASS =
+  "lg:max-xl:[&_table]:min-w-[520px] max-xl:[&_col:nth-child(2)]:hidden max-xl:[&_th:nth-child(2)]:hidden max-xl:[&_td:nth-child(2)]:hidden";
 
 /** The team's sources, kept fresh while a Sources screen is open. */
 function useTeamSources(teamId: string) {
@@ -71,7 +81,6 @@ function useTeamSources(teamId: string) {
       setError(null);
     } catch (err) {
       setError(errorMessage(err, "Could not load this team's sources"));
-      setSources((current) => current ?? []);
     }
   }, [teamId]);
   useEffect(() => {
@@ -159,7 +168,7 @@ export function TeamSources() {
   const team = useTeam();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const { sources, error } = useTeamSources(team.team.id);
+  const { sources, error, reload } = useTeamSources(team.team.id);
   const [creating, setCreating] = useState(false);
   const [suggested, setSuggested] = useState<string | null>(null);
   const groups = team.groups;
@@ -189,10 +198,28 @@ export function TeamSources() {
         title="Sources"
       />
 
-      {groups === null || (hasGroups && sources === null) ? (
-        <Table columns={SOURCE_COLUMNS} label="Sources" rows={3}>
+      {(groups === null && !team.error) || (hasGroups && sources === null && !error) ? (
+        <Table className={SOURCE_TABLE_CLASS} columns={SOURCE_COLUMNS} label="Sources" rows={3}>
           <TableSkeleton columns={SOURCE_COLUMNS} rows={3} />
         </Table>
+      ) : null}
+
+      {groups === null && team.error ? (
+        <p className="py-3 text-small text-fg-muted">
+          On-call groups couldn't be loaded.{" "}
+          <button className="link" onClick={() => void team.refreshGroups()} type="button">
+            Try again
+          </button>
+        </p>
+      ) : null}
+
+      {hasGroups && sources === null && error ? (
+        <p className="py-3 text-small text-fg-muted">
+          Sources couldn't be loaded.{" "}
+          <button className="link" onClick={() => void reload()} type="button">
+            Try again
+          </button>
+        </p>
       ) : null}
 
       {groups?.length === 0 ? (
@@ -235,7 +262,12 @@ export function TeamSources() {
       ) : null}
 
       {sources && sources.length > 0 ? (
-        <Table columns={SOURCE_COLUMNS} label="Sources" rows={sources.length}>
+        <Table
+          className={SOURCE_TABLE_CLASS}
+          columns={SOURCE_COLUMNS}
+          label="Sources"
+          rows={sources.length}
+        >
           {sources.map((source) => {
             const to = `${team.base}/sources/${source.id}`;
             return (
@@ -244,7 +276,7 @@ export function TeamSources() {
           })}
         </Table>
       ) : null}
-      <FormError className="mt-3" message={error} />
+      <FormError className="mt-3" message={error ?? team.error} />
 
       {groups && groups.length > 0 ? <WithoutASource groups={groups} /> : null}
 
@@ -282,6 +314,9 @@ function SourceRow({ source, to, onOpen }: { source: ServiceDto; to: string; onO
                   : " · Nothing received yet"}
               </span>
             </p>
+            <p className="hidden truncate text-small text-fg-muted lg:block xl:hidden">
+              Pages {groupName}
+            </p>
           </div>
         </div>
       </TableCell>
@@ -292,7 +327,9 @@ function SourceRow({ source, to, onOpen }: { source: ServiceDto; to: string; onO
         {last ? (
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="flex min-w-0 items-center gap-2">
-              <Badge tone={receivedTone(last)}>{formatName(last.format)}</Badge>
+              <Badge className="min-w-0 max-w-full overflow-hidden" tone={receivedTone(last)}>
+                <span className="truncate">{formatName(last.format)}</span>
+              </Badge>
               <time
                 className="shrink-0 text-small text-fg-muted tabular-nums"
                 dateTime={last.at}
@@ -342,6 +379,7 @@ function SourceModal({
 }) {
   const { refresh } = useDashboard();
   const nameId = useId();
+  const pagesId = useId();
   const [title, setTitle] = useState(source?.title ?? "Monitoring");
   const [groupId, setGroupId] = useState(
     source?.oncallGroup?.id ??
@@ -397,9 +435,10 @@ function SourceModal({
               value={title}
             />
           </Field>
-          <Field hint="Whoever is on call in this group is paged." label="Pages">
+          <Field htmlFor={pagesId} hint="Whoever is on call in this group is paged." label="Pages">
             <Select
               className="w-full"
+              id={pagesId}
               onChange={(event) => setGroupId(event.target.value)}
               value={groupId}
             >
@@ -435,7 +474,12 @@ type TestState =
   | { stage: "idle" }
   | { stage: "sending" }
   | { stage: "sent"; answer: Extract<WebhookResponse, { ok: true }> }
-  | { stage: "done"; answer: Extract<WebhookResponse, { ok: true }>; resolved: boolean }
+  | {
+      stage: "done";
+      answer: Extract<WebhookResponse, { ok: true }>;
+      resolved: boolean;
+      recoveryError?: string;
+    }
   | { stage: "error"; message: string };
 
 const TEST_KEY = "hark-dashboard-test";
@@ -494,7 +538,8 @@ export function TeamSourceDetail() {
   }, [manageable, loadReceived]);
   usePoll(loadReceived, manageable, 2500);
 
-  // The test alert waits a moment between opening and resolving its page; don't act after leaving.
+  // Tracks whether this view is still mounted so local UI updates stop after navigating away.
+  // The recovery POST itself still runs so a test page isn't left open.
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -504,6 +549,19 @@ export function TeamSourceDetail() {
   }, []);
 
   if (sources === null) {
+    if (listError) {
+      return (
+        <div>
+          <PageHeader back={back} title="Could not load source" />
+          <p className="text-small text-critical-fg" role="alert">
+            {listError}{" "}
+            <button className="link" onClick={() => void reload()} type="button">
+              Try again
+            </button>
+          </p>
+        </div>
+      );
+    }
     return (
       <p className="py-4 text-small text-fg-muted" role="status">
         Loading source…
@@ -580,44 +638,76 @@ export function TeamSourceDetail() {
   const sendTest = async () => {
     if (!url) return;
     const path = new URL(url).pathname;
-    const post = async (body: Record<string, string>) => {
+    const post = async (body: Record<string, string>, keepalive = false) => {
       const response = await fetch(path, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
+        keepalive,
       });
       return (await response.json().catch(() => null)) as WebhookResponse | null;
     };
     setTest({ stage: "sending" });
+    let answer: Extract<WebhookResponse, { ok: true }> | null = null;
     try {
-      const answer = await post({
+      const trigger = await post({
         title: "Test alert",
         body: "Sent from the Hark dashboard.",
         urgency: "low",
         dedupKey: TEST_KEY,
       });
-      if (!answer?.ok) {
-        setTest({ stage: "error", message: answer?.error ?? "The source didn't accept the test." });
+      if (!trigger?.ok) {
+        if (alive.current) {
+          setTest({
+            stage: "error",
+            message: trigger?.error ?? "The source didn't accept the test.",
+          });
+        }
         return;
       }
-      setTest({ stage: "sent", answer });
-      await loadReceived();
+      answer = trigger;
+      if (alive.current) {
+        setTest({ stage: "sent", answer });
+        await loadReceived();
+      }
       void team.refreshPages();
-      // Leave the page open long enough to see it, then resolve it the way a tool's recovery would.
+      // Leave the page open long enough to see it, then always send the recovery — even if the
+      // viewer navigated away — so the test doesn't leave an orphaned open page behind.
       await new Promise((resolve) => window.setTimeout(resolve, 4000));
-      if (!alive.current) return;
-      const recovery = await post({
-        title: "Test alert",
-        body: "Test finished.",
-        action: "resolve",
-        dedupKey: TEST_KEY,
-      });
-      if (!alive.current) return;
-      setTest({ stage: "done", answer, resolved: Boolean(recovery?.ok && recovery.resolved) });
-      await loadReceived();
+      const recovery = await post(
+        {
+          title: "Test alert",
+          body: "Test finished.",
+          action: "resolve",
+          dedupKey: TEST_KEY,
+        },
+        true,
+      );
       void team.refreshPages();
+      if (!alive.current) return;
+      if (!recovery?.ok) {
+        setTest({
+          stage: "done",
+          answer,
+          resolved: false,
+          recoveryError: recovery?.error ?? "the recovery request wasn't accepted",
+        });
+      } else {
+        setTest({ stage: "done", answer, resolved: Boolean(recovery.resolved) });
+      }
+      await loadReceived();
     } catch {
-      setTest({ stage: "error", message: "The test request didn't go through." });
+      if (!alive.current) return;
+      if (answer) {
+        setTest({
+          stage: "done",
+          answer,
+          resolved: false,
+          recoveryError: "the recovery request didn't go through",
+        });
+      } else {
+        setTest({ stage: "error", message: "The test request didn't go through." });
+      }
     }
   };
 
@@ -718,7 +808,12 @@ export function TeamSourceDetail() {
             />
             <TestResult base={team.base} test={test} />
             {received === null ? (
-              <Table columns={RECEIVED_COLUMNS} label="Received requests" rows={3}>
+              <Table
+                className={RECEIVED_TABLE_CLASS}
+                columns={RECEIVED_COLUMNS}
+                label="Received requests"
+                rows={3}
+              >
                 <TableSkeleton columns={RECEIVED_COLUMNS} rows={3} />
               </Table>
             ) : received.length === 0 ? (
@@ -734,7 +829,12 @@ export function TeamSourceDetail() {
                     {receivedSummary(latest).toLowerCase()}.
                   </p>
                 ) : null}
-                <Table columns={RECEIVED_COLUMNS} label="Received requests" rows={received.length}>
+                <Table
+                  className={RECEIVED_TABLE_CLASS}
+                  columns={RECEIVED_COLUMNS}
+                  label="Received requests"
+                  rows={received.length}
+                >
                   {received.map((item) => (
                     <ReceivedRow
                       base={team.base}
@@ -808,7 +908,10 @@ function TestResult({ test, base }: { test: TestState; base: string }) {
       className="mb-3 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-small text-pretty text-fg"
       role="status"
     >
-      <StatusDot className="mr-0.5" tone={test.stage === "done" ? "ok" : "warning"} />
+      <StatusDot
+        className="mr-0.5"
+        tone={test.stage === "done" && !test.recoveryError ? "ok" : "warning"}
+      />
       <span>Test alert received{answer.format ? ` as ${formatName(answer.format)}` : ""}.</span>
       {answer.pageId ? (
         <span>
@@ -817,9 +920,11 @@ function TestResult({ test, base }: { test: TestState; base: string }) {
             a low urgency page
           </Link>
           {test.stage === "done"
-            ? test.resolved
-              ? ", and the recovery resolved it."
-              : ". The recovery found nothing open: someone resolved it first."
+            ? test.recoveryError
+              ? `, but automatic recovery failed (${test.recoveryError}). Resolve it from the page.`
+              : test.resolved
+                ? ", and the recovery resolved it."
+                : ". The recovery found nothing open: someone resolved it first."
             : ". Resolving it in a moment…"}
         </span>
       ) : null}
@@ -846,8 +951,8 @@ function ReceivedRow({
           {item.test ? <Badge dot={false}>Test</Badge> : null}
         </div>
         <p className="flex min-w-0 items-center gap-1.5 text-small text-fg-muted">
-          <span className="flex shrink-0 items-center gap-1.5 lg:hidden">
-            <StatusDot tone={tone} />
+          <span className="flex shrink-0 items-center gap-1.5 xl:hidden">
+            <StatusDot className="lg:hidden" tone={tone} />
             {formatName(item.format)} ·
           </span>
           <span className="truncate">{summary}</span>

@@ -29,6 +29,7 @@ export function Checkbox({
         disabled ? "cursor-default text-fg-disabled" : "cursor-pointer text-fg",
         className,
       )}
+      data-focus="indicator"
     >
       <input
         aria-label={label ? undefined : ariaLabel}
@@ -41,7 +42,7 @@ export function Checkbox({
       <span
         className={cn(
           "grid size-[18px] shrink-0 place-items-center rounded-inner t-quick",
-          checked ? "raised text-fg" : "sunk bg-well",
+          checked ? (disabled ? "raised text-fg-disabled" : "raised text-fg") : "sunk bg-well",
           !checked && !disabled && "group-hover:border-fg-muted",
         )}
       >

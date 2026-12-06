@@ -54,8 +54,17 @@ export function CliAuthorize() {
     if (!normalized) return;
     window.history.replaceState(null, "", `/cli/authorize?code=${encodeURIComponent(normalized)}`);
     setRequest(null);
+    setError(null);
     setCodeFromLink(false);
     setSubmittedCode(normalized);
+  };
+
+  const resetCode = () => {
+    window.history.replaceState(null, "", "/cli/authorize");
+    setRequest(null);
+    setError(null);
+    setCodeFromLink(false);
+    setSubmittedCode("");
   };
 
   const resolve = async (action: "approve" | "deny") => {
@@ -78,10 +87,12 @@ export function CliAuthorize() {
 
   return (
     <div className="flex min-h-dvh flex-col">
-      <header className={`${PAGE_COLUMN} flex h-16 items-center justify-between`}>
+      <header className={`${PAGE_COLUMN} flex h-16 items-center justify-between gap-4`}>
         <Brand />
         {session ? (
-          <span className="max-w-56 truncate text-sm text-ink-faint">{session.user.email}</span>
+          <span className="min-w-0 max-w-56 truncate text-sm text-ink-faint">
+            {session.user.email}
+          </span>
         ) : null}
       </header>
 
@@ -123,23 +134,37 @@ export function CliAuthorize() {
                 <GoogleButton onClick={() => void signInWithGoogle(callbackURL)} />
               </div>
             </div>
-          ) : loading ? (
-            <p className="mt-6 text-[15px] text-ink-faint">Loading authorization request…</p>
+          ) : loading || (!request && !error) ? (
+            <p className="mt-6 text-[15px] text-ink-faint" role="status">
+              Loading authorization request…
+            </p>
           ) : request ? (
             <AuthorizationDetails
               busy={busy}
               codeFromLink={codeFromLink}
+              onResetCode={resetCode}
               onResolve={resolve}
               request={request}
             />
           ) : null}
 
           {error ? (
-            <div
-              className="mt-5 rounded-2xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-danger"
-              role="alert"
-            >
-              {error}
+            <div className="mt-5 space-y-3">
+              <div
+                className="rounded-2xl border border-danger-line bg-danger-soft px-4 py-3 text-sm text-danger"
+                role="alert"
+              >
+                {error}
+              </div>
+              {!request ? (
+                <button
+                  className={`${secondaryButton} h-11 w-full`}
+                  onClick={resetCode}
+                  type="button"
+                >
+                  Enter another code
+                </button>
+              ) : null}
             </div>
           ) : null}
         </section>
@@ -167,11 +192,13 @@ function AuthorizationDetails({
   request,
   busy,
   codeFromLink,
+  onResetCode,
   onResolve,
 }: {
   request: DeviceAuthorizationRequestDto;
   busy: boolean;
   codeFromLink: boolean;
+  onResetCode: () => void;
   onResolve: (action: "approve" | "deny") => Promise<void>;
 }) {
   const pending = request.status === "pending";
@@ -187,7 +214,7 @@ function AuthorizationDetails({
       </p>
       <div className="rounded-2xl bg-panel p-4">
         <p className="text-[13px] text-ink-faint">Program asking for access</p>
-        <p className="mt-1 font-medium text-white">{request.clientName}</p>
+        <p className="mt-1 break-words font-medium text-white">{request.clientName}</p>
         {request.startedAt ? (
           <p className="mt-1 text-[13px] break-words text-ink-faint">
             Started {ago(request.startedAt, now)}
@@ -286,14 +313,25 @@ function AuthorizationDetails({
           </button>
         </div>
       ) : (
-        <div
-          className={`mt-6 rounded-2xl px-4 py-3 text-[15px] ${request.status === "approved" || request.status === "consumed" ? "bg-white/12 text-white" : "bg-surface-hover text-ink-muted"}`}
-        >
-          {request.status === "approved" || request.status === "consumed"
-            ? "Authorized. You can return to your terminal."
-            : request.status === "denied"
-              ? "Authorization denied."
-              : "This authorization request expired."}
+        <div className="mt-6 space-y-3">
+          <div
+            className={`rounded-2xl px-4 py-3 text-[15px] ${request.status === "approved" || request.status === "consumed" ? "bg-white/12 text-white" : "bg-surface-hover text-ink-muted"}`}
+          >
+            {request.status === "approved" || request.status === "consumed"
+              ? "Authorized. You can return to your terminal."
+              : request.status === "denied"
+                ? "Authorization denied."
+                : "This authorization request expired."}
+          </div>
+          {request.status !== "approved" && request.status !== "consumed" ? (
+            <button
+              className={`${secondaryButton} h-11 w-full`}
+              onClick={onResetCode}
+              type="button"
+            >
+              Enter another code
+            </button>
+          ) : null}
         </div>
       )}
     </div>

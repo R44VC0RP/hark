@@ -3,6 +3,8 @@ import { useLocation } from "react-router";
 import {
   absoluteUrl,
   DEMO_VIDEO_URL,
+  JOIN_SEO,
+  OAUTH_CONSENT_SEO,
   PAGE_SEO,
   type PageSeo,
   type SeoPage,
@@ -12,19 +14,18 @@ import {
   SOCIAL_IMAGE_WIDTH,
   seoPageForPath,
   structuredDataForPage,
+  UNSUBSCRIBE_SEO,
 } from "../../shared/seo";
 
-/** Private pages with a path parameter; never indexed. */
+/** Private pages sharing the dashboard shell; never indexed. */
 function dynamicSeo(pathname: string): PageSeo | null {
-  if (pathname === "/join" || pathname.startsWith("/join/")) {
-    return {
-      path: pathname,
-      title: "Join a team — Hark",
-      description: "Accept an invite to a Hark team to share apps and on-call rotations.",
-      index: false,
-    };
+  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  if (normalized === "/join" || normalized.startsWith("/join/")) {
+    return { ...JOIN_SEO, path: normalized };
   }
-  if (pathname.startsWith("/dashboard/")) return { ...PAGE_SEO.dashboard, path: pathname };
+  if (normalized === "/oauth/consent") return OAUTH_CONSENT_SEO;
+  if (normalized === "/unsubscribe") return UNSUBSCRIBE_SEO;
+  if (normalized.startsWith("/dashboard/")) return { ...PAGE_SEO.dashboard, path: normalized };
   return null;
 }
 

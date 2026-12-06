@@ -57,7 +57,7 @@ export const PAGE_SEO: Record<SeoPage, PageSeo> = {
     path: "/privacy",
     title: "Privacy Policy — Hark",
     description:
-      "How Hark processes account, webhook, notification, device, interaction, Live Activity, and billing information.",
+      "How Hark processes account, webhook, notification, device, interaction, and Live Activity information.",
     index: true,
   },
   terms: {
@@ -82,6 +82,28 @@ export const PAGE_SEO: Record<SeoPage, PageSeo> = {
 
 export const PUBLIC_SEO_PAGES = ["home", "docs", "launched", "privacy", "terms"] as const;
 export const PRIVATE_SEO_PAGES = ["dashboard", "cliAuthorize"] as const;
+
+/** Private client-routed shells that reuse dashboard/index.html; never indexed. */
+export const JOIN_SEO: PageSeo = {
+  path: "/join",
+  title: "Join a team — Hark",
+  description: "Accept an invite to a Hark team to share apps and on-call rotations.",
+  index: false,
+};
+
+export const OAUTH_CONSENT_SEO: PageSeo = {
+  path: "/oauth/consent",
+  title: "Authorize connection — Hark",
+  description: "Review and approve permissions for an application connecting to Hark.",
+  index: false,
+};
+
+export const UNSUBSCRIBE_SEO: PageSeo = {
+  path: "/unsubscribe",
+  title: "Email preferences — Hark",
+  description: "Manage Hark product update and announcement email preferences.",
+  index: false,
+};
 
 export function absoluteUrl(path: string): string {
   return path === "/" ? `${SITE_URL}/` : `${SITE_URL}${path}`;

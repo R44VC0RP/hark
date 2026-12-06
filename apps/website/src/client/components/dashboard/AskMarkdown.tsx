@@ -28,21 +28,29 @@ const NAMED_ENTITIES: Record<string, string> = {
 };
 
 function decodeEntities(text: string): string {
-  return text.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (match, ref: string) => {
+  const decoded = text.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (match, ref: string) => {
     if (ref.startsWith("#x") || ref.startsWith("#X")) {
       const code = Number.parseInt(ref.slice(2), 16);
-      return Number.isFinite(code) && code >= 0x20 && code <= 0x10ffff
+      return Number.isFinite(code) &&
+        code >= 0x20 &&
+        code <= 0x10ffff &&
+        (code < 0xd800 || code > 0xdfff)
         ? String.fromCodePoint(code)
         : match;
     }
     if (ref.startsWith("#")) {
       const code = Number.parseInt(ref.slice(1), 10);
-      return Number.isFinite(code) && code >= 0x20 && code <= 0x10ffff
+      return Number.isFinite(code) &&
+        code >= 0x20 &&
+        code <= 0x10ffff &&
+        (code < 0xd800 || code > 0xdfff)
         ? String.fromCodePoint(code)
         : match;
     }
-    return NAMED_ENTITIES[ref.toLowerCase()] ?? match;
+    const key = ref.toLowerCase();
+    return Object.hasOwn(NAMED_ENTITIES, key) ? (NAMED_ENTITIES[key] as string) : match;
   });
+  return stripBidiControls(decoded);
 }
 
 /** True only for plain `http:` / `https:` URLs without userinfo. */
@@ -233,7 +241,9 @@ function parseInline(
         const closeParen = findLinkClose(source, closeBracket + 2);
         if (closeParen !== -1) {
           const alt = decodeEntities(source.slice(i + 2, closeBracket)).trim();
-          const target = extractLinkTarget(source.slice(closeBracket + 2, closeParen));
+          const target = decodeEntities(
+            extractLinkTarget(source.slice(closeBracket + 2, closeParen)),
+          );
           const label = `Image: ${alt || target}`;
           flush();
           if (!inLink && isSafeWebUrl(target)) {
@@ -259,7 +269,9 @@ function parseInline(
         const closeParen = findLinkClose(source, closeBracket + 2);
         if (closeParen !== -1) {
           const inner = source.slice(i + 1, closeBracket);
-          const target = extractLinkTarget(source.slice(closeBracket + 2, closeParen));
+          const target = decodeEntities(
+            extractLinkTarget(source.slice(closeBracket + 2, closeParen)),
+          );
           flush();
           if (!inLink && isSafeWebUrl(target)) {
             const labelNodes = inner
@@ -393,6 +405,7 @@ function parseInline(
       if (!prevWord && !nextSpace) {
         let close = -1;
         let scan = i + 1;
+        let nestedBold = false;
         while (scan < source.length) {
           if (source[scan] === "\\") {
             scan += 2;
@@ -405,14 +418,28 @@ function parseInline(
               continue;
             }
           }
-          if (
-            source[scan] === ch &&
-            source[scan + 1] !== ch &&
-            !/\s/.test(source[scan - 1] as string) &&
-            !(ch === "_" && /\w/.test(source[scan + 1] ?? ""))
-          ) {
-            close = scan;
-            break;
+          if (source[scan] === ch) {
+            let runEnd = scan;
+            while (source[runEnd] === ch) runEnd += 1;
+            const runLen = runEnd - scan;
+            const prevIsSpace = /\s/.test(source[scan - 1] as string);
+            const nextIsSpace = !source[runEnd] || /\s/.test(source[runEnd] as string);
+            if (runLen === 2) {
+              if (!nestedBold && !nextIsSpace) nestedBold = true;
+              else if (nestedBold && !prevIsSpace) nestedBold = false;
+              scan = runEnd;
+              continue;
+            }
+            if (
+              (runLen === 1 || (runLen === 3 && nestedBold)) &&
+              !prevIsSpace &&
+              !(ch === "_" && /\w/.test(source[runEnd] ?? ""))
+            ) {
+              close = runEnd - 1;
+              break;
+            }
+            scan = runEnd;
+            continue;
           }
           scan += 1;
         }
@@ -734,7 +761,7 @@ function renderInline(nodes: InlineNode[]): ReactNode {
       case "code":
         return (
           <code
-            className="rounded-inner border border-edge bg-pit px-1.5 py-0.5 font-mono text-micro text-fg"
+            className="rounded-inner border border-edge bg-pit px-1.5 py-0.5 font-mono text-micro break-words text-fg"
             key={node.key}
           >
             {node.text}
@@ -761,7 +788,7 @@ function renderInline(nodes: InlineNode[]): ReactNode {
       case "link":
         return (
           <a
-            className="link inline-flex items-baseline gap-0.5 break-all"
+            className="link inline-flex max-w-full items-baseline gap-0.5 break-all"
             href={node.href}
             key={node.key}
             rel="noopener noreferrer"
@@ -825,7 +852,10 @@ function renderBlocks(blocks: BlockNode[]): ReactNode {
         );
       case "code":
         return (
-          <div className="sunk overflow-hidden rounded-control bg-pit" key={block.key}>
+          <div
+            className="sunk min-w-0 max-w-full overflow-hidden rounded-control bg-pit"
+            key={block.key}
+          >
             {block.lang ? (
               <div className="border-b border-edge px-3 py-1 font-mono text-[11px] text-fg-muted">
                 {block.lang}
@@ -849,14 +879,15 @@ function renderBlocks(blocks: BlockNode[]): ReactNode {
         );
       case "list": {
         const ListTag = block.ordered ? "ol" : "ul";
-        const hasTasks = block.items.some((item) => item.task);
+        const allTasks =
+          !block.ordered && block.items.length > 0 && block.items.every((item) => item.task);
         return (
           <ListTag
             className={cn(
               "space-y-1.5 text-table leading-6 text-fg/90",
               block.ordered
                 ? "list-decimal pl-5 marker:text-fg-muted marker:tabular-nums"
-                : hasTasks
+                : allTasks
                   ? "list-none pl-0"
                   : "list-disc pl-5 marker:text-fg-disabled",
             )}
@@ -864,7 +895,13 @@ function renderBlocks(blocks: BlockNode[]): ReactNode {
             start={block.ordered && block.start !== 1 ? block.start : undefined}
           >
             {block.items.map((item) => (
-              <li className={cn(item.task && "flex items-start gap-2")} key={item.key}>
+              <li
+                className={cn(
+                  item.task && "flex list-none items-start gap-2",
+                  item.task && !allTasks && "-ml-5",
+                )}
+                key={item.key}
+              >
                 {item.task ? (
                   <span
                     aria-label={item.checked ? "Checked" : "Unchecked"}
@@ -888,7 +925,7 @@ function renderBlocks(blocks: BlockNode[]): ReactNode {
       case "table":
         return (
           <div
-            className="overflow-x-auto rounded-control border border-edge bg-pit"
+            className="min-w-0 max-w-full overflow-x-auto rounded-control border border-edge bg-pit"
             key={block.key}
           >
             <table className="w-full border-collapse text-left text-small">
@@ -952,5 +989,7 @@ export function AskMarkdown({ content, className }: { content: string; className
   }, [content]);
 
   if (blocks.length === 0) return null;
-  return <div className={cn("space-y-3 break-words", className)}>{renderBlocks(blocks)}</div>;
+  return (
+    <div className={cn("min-w-0 space-y-3 break-words", className)}>{renderBlocks(blocks)}</div>
+  );
 }

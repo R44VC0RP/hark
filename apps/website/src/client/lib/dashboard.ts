@@ -59,7 +59,7 @@ export interface DashboardData {
   setApps: React.Dispatch<React.SetStateAction<AppDto[] | null>>;
   setTeams: React.Dispatch<React.SetStateAction<TeamDto[] | "unsupported" | null>>;
   setApiTokens: React.Dispatch<React.SetStateAction<ApiTokenDto[] | null>>;
-  setMcpClients: (clients: OAuthClientGrantDto[]) => void;
+  setMcpClients: React.Dispatch<React.SetStateAction<OAuthClientGrantDto[] | null>>;
   /** Opens the new-service dialog; the created webhook is revealed above the screen. */
   createService: () => void;
   editService: (service: ServiceDto) => void;
@@ -116,13 +116,28 @@ export function teamOpenCount(
 // ---------------------------------------------------------------------------
 
 const WORKSPACE_KEY = "hark.dashboard.workspace";
+export const TEAM_NAME_KEY = "hark.ui.team-names";
 export const PERSONAL_WORKSPACE = "personal";
+
+/** Drops cached team names so a prior user's team never flashes in shared browsers. */
+export function clearTeamNames(): void {
+  try {
+    window.localStorage.removeItem(TEAM_NAME_KEY);
+  } catch {
+    // Ignore storage errors in private or restricted windows.
+  }
+}
 
 /** The team in a dashboard path, or `null` on personal screens. */
 export function teamIdFromPath(pathname: string): string | null {
   const match = /^\/dashboard\/teams\/([^/]+)/.exec(pathname);
   const id = match?.[1];
-  return id && id !== "new" ? decodeURIComponent(id) : null;
+  if (!id || id === "new") return null;
+  try {
+    return decodeURIComponent(id);
+  } catch {
+    return id;
+  }
 }
 
 /** `"personal"`, a team id, or `null` when nothing was chosen yet. */

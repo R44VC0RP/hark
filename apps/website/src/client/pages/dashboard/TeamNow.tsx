@@ -50,12 +50,13 @@ import { OncallSetup, type OncallSetupData, oncallSetupState, openInvites } from
 const OPEN_COLUMNS: TableColumn[] = [
   { key: "page", header: "Page" },
   { key: "status", header: "Status", width: 132, wide: true },
-  { key: "who", header: "Who", width: 218, wide: true },
-  { key: "sent", header: "Sent", width: 88, wide: true, align: "end" },
+  { key: "who", header: "Who", width: 196, wide: true },
+  { key: "sent", header: "Sent", width: 84, wide: true, align: "end" },
   { key: "action", header: "Action", align: "end", quiet: true },
 ];
 
-const OPEN_TABLE_CLASS = "[&_col:last-child]:w-[124px] sm:[&_col:last-child]:w-[216px]";
+const OPEN_TABLE_CLASS =
+  "lg:max-xl:[&_table]:min-w-[632px] [&_col:last-child]:w-[124px] sm:[&_col:last-child]:w-[216px] max-xl:[&_col:nth-child(3)]:hidden max-xl:[&_th:nth-child(3)]:hidden max-xl:[&_td:nth-child(3)]:hidden";
 
 /**
  * `/dashboard/teams/:teamId`: the team's home. Answers, top to bottom: is
@@ -67,19 +68,28 @@ export function TeamNow() {
   const navigate = useNavigate();
   const now = useNow();
   const { groups, openPages, recentPages } = team;
-  const resolved = (recentPages ?? []).filter((page) => page.status === "resolved").slice(0, 3);
-  const [busy, setBusy] = useState<{ id: string; action: PageAction } | null>(null);
+  const resolved = (recentPages ?? [])
+    .filter((page) => page.status === "resolved")
+    .sort(
+      (a, b) => Date.parse(b.resolvedAt ?? b.createdAt) - Date.parse(a.resolvedAt ?? a.createdAt),
+    )
+    .slice(0, 3);
+  const [busy, setBusy] = useState<Record<string, PageAction>>({});
   const [actionError, setActionError] = useState<string | null>(null);
 
   const act = async (page: OncallPageDto, action: PageAction) => {
-    setBusy({ id: page.id, action });
+    setBusy((current) => ({ ...current, [page.id]: action }));
     setActionError(null);
     try {
       await team.actOnPage(page.id, action);
     } catch (err) {
       setActionError(errorMessage(err, `Could not ${action} “${page.title}”`));
     } finally {
-      setBusy(null);
+      setBusy((current) => {
+        if (!(page.id in current)) return current;
+        const { [page.id]: _done, ...rest } = current;
+        return rest;
+      });
     }
   };
 
@@ -110,9 +120,18 @@ export function TeamNow() {
           title="Open pages"
         />
         {openPages === null ? (
-          <Table className={OPEN_TABLE_CLASS} columns={OPEN_COLUMNS} label="Open pages" rows={2}>
-            <TableSkeleton columns={OPEN_COLUMNS} rows={2} />
-          </Table>
+          team.error ? (
+            <p className="py-3 text-small text-fg-muted">
+              Open pages couldn't be loaded.{" "}
+              <button className="link" onClick={() => void team.refreshPages()} type="button">
+                Try again
+              </button>
+            </p>
+          ) : (
+            <Table className={OPEN_TABLE_CLASS} columns={OPEN_COLUMNS} label="Open pages" rows={2}>
+              <TableSkeleton columns={OPEN_COLUMNS} rows={2} />
+            </Table>
+          )
         ) : openPages.length === 0 ? (
           <div className="flex items-center gap-3 rounded-card border border-edge bg-band/40 px-4 py-3.5 sm:px-5">
             <StatusDot className="size-2" tone="ok" />
@@ -138,7 +157,7 @@ export function TeamNow() {
           >
             {openPages.map((page) => (
               <OpenPageRow
-                busyAction={busy?.id === page.id ? busy.action : null}
+                busyAction={busy[page.id] ?? null}
                 key={page.id}
                 onAct={(action) => void act(page, action)}
                 onOpen={() => navigate(`${team.base}/pages/${page.id}`)}
@@ -162,7 +181,16 @@ export function TeamNow() {
           title="Who's on call"
         />
         {groups === null ? (
-          <p className="py-3 text-small text-fg-muted">Loading on-call groups…</p>
+          team.error ? (
+            <p className="py-3 text-small text-fg-muted">
+              On-call groups couldn't be loaded.{" "}
+              <button className="link" onClick={() => void team.refreshGroups()} type="button">
+                Try again
+              </button>
+            </p>
+          ) : (
+            <p className="py-3 text-small text-fg-muted">Loading on-call groups…</p>
+          )
         ) : null}
         {groups?.length === 0 ? (
           <EmptyState
@@ -341,7 +369,8 @@ function Summary({ now }: { now: number }) {
   const myEnd = myGroups
     .map((group) => group.current?.endsAt)
     .filter((value): value is string => Boolean(value))
-    .sort()[0];
+    .sort((a, b) => Date.parse(a) - Date.parse(b))
+    .at(-1);
   const inRotation = (groups ?? []).some((group) =>
     group.rotation.members.some((person) => person.userId === viewer.id),
   );
@@ -358,7 +387,9 @@ function Summary({ now }: { now: number }) {
     >
       <div className={cell}>
         <p className={label}>Open pages</p>
-        <p className={`${value} tabular-nums`}>{openPages === null ? "…" : open}</p>
+        <p className={`${value} tabular-nums`}>
+          {openPages === null ? (team.error ? "—" : "…") : open}
+        </p>
         <p
           className={`mt-0.5 flex items-center gap-1.5 text-small ${
             triggered > 0 ? "text-critical-fg" : "text-fg-muted"
@@ -366,7 +397,9 @@ function Summary({ now }: { now: number }) {
         >
           {triggered > 0 ? <StatusDot tone="critical" /> : null}
           {openPages === null
-            ? "Loading…"
+            ? team.error
+              ? "Unavailable"
+              : "Loading…"
             : triggered > 0
               ? `${triggered} not acknowledged yet`
               : open > 0
@@ -378,7 +411,7 @@ function Summary({ now }: { now: number }) {
       <div className={cell}>
         <p className={label}>On call now</p>
         {groups === null ? (
-          <p className={value}>…</p>
+          <p className={value}>{team.error ? "—" : "…"}</p>
         ) : onCallNow.length === 0 ? (
           <>
             <p className={value}>Nobody</p>
@@ -411,7 +444,7 @@ function Summary({ now }: { now: number }) {
       <div className={cell}>
         <p className={label}>You</p>
         {groups === null ? (
-          <p className={value}>…</p>
+          <p className={value}>{team.error ? "—" : "…"}</p>
         ) : myGroups.length > 0 ? (
           <>
             <p className={`${value} flex items-center gap-2`}>
@@ -454,10 +487,12 @@ function Readiness() {
       <p className="mt-1.5 text-micro text-warning">No iPhone signed in: you can't be paged.</p>
     );
   }
+  const device =
+    settings.devices.find((item) => item.criticalAlerts === "authorized") ?? settings.devices[0];
   return (
     <p className="mt-1.5 truncate text-micro text-fg-muted">
-      {settings.devices[0]?.deviceName ?? "iPhone"} ready ·{" "}
-      {settings.criticalAlerts === "authorized"
+      {device?.deviceName ?? "iPhone"} ready ·{" "}
+      {device?.criticalAlerts === "authorized"
         ? "rings through silent mode"
         : "won't ring through silent mode"}
     </p>
@@ -508,7 +543,15 @@ function GroupRow({ group, now }: { group: OncallGroupDto; now: number }) {
           override={next?.override ?? false}
           person={next?.person ?? null}
           viewerId={team.viewer.id}
-          when={next ? `${formatDateTime(next.startsAt)} · ${relativeFuture(next.startsAt)}` : ""}
+          when={
+            next
+              ? (() => {
+                  const formatted = formatDateTime(next.startsAt);
+                  const relative = relativeFuture(next.startsAt);
+                  return relative === formatted ? formatted : `${formatted} · ${relative}`;
+                })()
+              : ""
+          }
         />
       </div>
       <div className="mt-3">

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { cn } from "./cn";
 import { Skeleton } from "./Skeleton";
 
@@ -16,6 +16,10 @@ export interface TableColumn {
 
 const ROW = 60;
 const HEAD = 40;
+/** Minimum width reserved for each flexible column so fixed siblings never crush it to 0px. */
+const FLEX_COL_MIN = 200;
+const QUIET_FLEX_COL_MIN = 120;
+const QUIET_FLEX_COL_WIDE_MIN = 216;
 
 const cellAlign = (column: TableColumn) => (column.align === "end" ? "text-right" : "text-left");
 const cellShown = (column: TableColumn) => (column.wide ? "hidden lg:table-cell" : "");
@@ -43,9 +47,37 @@ export function Table({
   children: ReactNode;
   className?: string;
 }) {
+  const minWidth = columns.reduce(
+    (sum, column) =>
+      column.wide
+        ? sum
+        : sum + (column.width ?? (column.quiet ? QUIET_FLEX_COL_MIN : FLEX_COL_MIN)),
+    0,
+  );
+  const wideMinWidth = columns.reduce(
+    (sum, column) =>
+      sum + (column.width ?? (column.quiet ? QUIET_FLEX_COL_WIDE_MIN : FLEX_COL_MIN)),
+    0,
+  );
+
   return (
-    <div className={cn("relative", className)} style={{ minHeight: HEAD + rows * ROW }}>
-      <table aria-label={label} className="w-full table-fixed border-separate border-spacing-0">
+    <div
+      className={cn(
+        "relative overflow-x-auto [scrollbar-width:thin] [scrollbar-color:var(--ui-edge-strong)_transparent]",
+        className,
+      )}
+      style={{ minHeight: HEAD + rows * ROW }}
+    >
+      <table
+        aria-label={label}
+        className="w-full min-w-[var(--table-min)] table-fixed border-separate border-spacing-0 lg:min-w-[var(--table-min-lg)]"
+        style={
+          {
+            "--table-min": `${minWidth}px`,
+            "--table-min-lg": `${wideMinWidth}px`,
+          } as CSSProperties
+        }
+      >
         <colgroup>
           {columns.map((column) => (
             <col

@@ -47,6 +47,7 @@ export function TeamPageDetail() {
     null;
   const [fetched, setFetched] = useState<OncallPageDto | null>(null);
   const [missing, setMissing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<PageAction | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -54,9 +55,21 @@ export function TeamPageDetail() {
     try {
       setFetched((await api.getPage(pageId)).page);
       setMissing(false);
+      setLoadError(null);
     } catch (err) {
-      if (err instanceof ApiRequestError && err.status === 404) setMissing(true);
+      if (err instanceof ApiRequestError && err.status === 404) {
+        setMissing(true);
+        setLoadError(null);
+      } else {
+        setLoadError(errorMessage(err, "Could not load this page"));
+      }
     }
+  }, [pageId]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset page-scoped errors when pageId changes
+  useEffect(() => {
+    setMissing(false);
+    setLoadError(null);
   }, [pageId]);
 
   // The team's polled lists move first; refetch whenever they show this page changing.
@@ -79,13 +92,29 @@ export function TeamPageDetail() {
   const back = { to: `${team.base}/pages`, label: "Pages" };
 
   if (!page) {
-    return missing ? (
-      <PageHeader
-        back={back}
-        description="It may belong to another team, or its group was deleted."
-        title="Page not found"
-      />
-    ) : (
+    if (missing) {
+      return (
+        <PageHeader
+          back={back}
+          description="It may belong to another team, or its group was deleted."
+          title="Page not found"
+        />
+      );
+    }
+    if (loadError) {
+      return (
+        <div>
+          <PageHeader back={back} title="Could not load page" />
+          <p className="text-small text-critical-fg" role="alert">
+            {loadError}{" "}
+            <button className="link" onClick={() => void load()} type="button">
+              Try again
+            </button>
+          </p>
+        </div>
+      );
+    }
+    return (
       <p className="py-4 text-small text-fg-muted" role="status">
         Loading page…
       </p>
@@ -125,15 +154,17 @@ export function TeamPageDetail() {
                   Acknowledge
                 </Button>
               ) : null}
-              <Button
-                disabled={busy !== null}
-                loading={busy === "escalate"}
-                onClick={() => void act("escalate")}
-                title="Page the next step now instead of waiting"
-                variant="secondary"
-              >
-                Escalate now
-              </Button>
+              {page.status === "triggered" && !page.test ? (
+                <Button
+                  disabled={busy !== null}
+                  loading={busy === "escalate"}
+                  onClick={() => void act("escalate")}
+                  title="Page the next step now instead of waiting"
+                  variant="secondary"
+                >
+                  Escalate now
+                </Button>
+              ) : null}
               <Button
                 disabled={busy !== null}
                 loading={busy === "resolve"}
@@ -181,7 +212,9 @@ export function TeamPageDetail() {
               className={`sunk rounded-card bg-pit p-4 sm:p-5 ${ringing ? "border-edge-strong" : ""}`}
             >
               {page.body ? (
-                <p className="text-body leading-relaxed whitespace-pre-wrap text-fg">{page.body}</p>
+                <p className="text-body leading-relaxed break-words whitespace-pre-wrap text-fg [overflow-wrap:anywhere]">
+                  {page.body}
+                </p>
               ) : null}
               {page.url || page.app ? (
                 <div className={`flex flex-wrap items-center gap-2 ${page.body ? "mt-4" : ""}`}>
@@ -246,6 +279,11 @@ export function TeamPageDetail() {
                 {page.acknowledgedBy ? `${page.acknowledgedBy.name} has this` : "Someone has this"}.
                 Ringing has stopped and nobody else will be paged. It stays open until someone
                 resolves it.
+              </p>
+            ) : page.test ? (
+              <p className="text-small text-fg-muted">
+                Test pages never escalate. Only you get this page, and it won't move on to anyone
+                else.
               </p>
             ) : page.urgency === "low" ? (
               <p className="text-small text-fg-muted">

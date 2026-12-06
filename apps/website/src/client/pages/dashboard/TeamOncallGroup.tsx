@@ -60,6 +60,19 @@ export function TeamOncallGroup() {
   const group = team.groups?.find((item) => item.id === groupId) ?? null;
 
   if (team.groups === null) {
+    if (team.error) {
+      return (
+        <div>
+          <PageHeader back={back} title="Could not load group" />
+          <p className="text-small text-critical-fg" role="alert">
+            {team.error}{" "}
+            <button className="link" onClick={() => void team.refreshGroups()} type="button">
+              Try again
+            </button>
+          </p>
+        </div>
+      );
+    }
     return (
       <p className="py-3 text-small text-fg-muted" role="status">
         Loading group…
@@ -240,7 +253,13 @@ export function TeamOncallGroup() {
               id="overrides-title"
               title="Overrides"
             />
-            <Overrides group={group} members={team.members} onUpdated={team.putGroup} />
+            <Overrides
+              group={group}
+              manage={team.manage}
+              members={team.members}
+              onUpdated={team.putGroup}
+              viewerId={team.viewer.id}
+            />
           </section>
 
           <section aria-labelledby="shifts-title" className={PANEL}>
@@ -254,7 +273,10 @@ export function TeamOncallGroup() {
         <SectionTitle id="page-group-title" title="Page this group" />
         <p className="text-small text-fg-muted">
           Sources page this group by its ID, <InlineCode>{group.id}</InlineCode>.{" "}
-          <Link className="link" to={`${team.base}/sources?group=${group.id}`}>
+          <Link
+            className="link"
+            to={`${team.base}/sources?new=1&group=${encodeURIComponent(group.id)}`}
+          >
             See how to connect a source
           </Link>
           .

@@ -52,28 +52,35 @@ export function useRingMe(onProven?: () => void) {
     2000,
   );
 
-  const start = useCallback(async (groupId: string) => {
-    setBusy(true);
-    setError(null);
-    stoppedHere.current = false;
-    try {
-      const response = await api.ringMe(groupId);
-      setRing((current) => ({
-        stage: "ringing",
-        page: response.page,
-        // A second request within ten seconds answers with the same page and sends nothing new.
-        reached: response.deduplicated
-          ? current.stage === "ringing"
-            ? current.reached
-            : null
-          : response.accepted > 0,
-      }));
-    } catch (err) {
-      setError(errorMessage(err, "Could not ring your iPhone"));
-    } finally {
-      setBusy(false);
-    }
-  }, []);
+  const start = useCallback(
+    async (groupId: string) => {
+      setBusy(true);
+      setError(null);
+      stoppedHere.current = false;
+      try {
+        const response = await api.ringMe(groupId);
+        if (response.page.acknowledgedAt || response.page.status !== "triggered") {
+          settle(response.page);
+          return;
+        }
+        setRing((current) => ({
+          stage: "ringing",
+          page: response.page,
+          // A second request within ten seconds answers with the same page and sends nothing new.
+          reached: response.deduplicated
+            ? current.stage === "ringing"
+              ? current.reached
+              : null
+            : response.accepted > 0,
+        }));
+      } catch (err) {
+        setError(errorMessage(err, "Could not ring your iPhone"));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [settle],
+  );
 
   const stop = useCallback(async () => {
     if (!ringingId) return;

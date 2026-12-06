@@ -1,10 +1,11 @@
 import type { TeamDto } from "@hark/contracts";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { signOut } from "../../lib/auth";
 import {
   type DashboardData,
   PERSONAL_WORKSPACE,
+  TEAM_NAME_KEY,
   teamIdFromPath,
   teamOpenCount,
   writeWorkspace,
@@ -72,12 +73,19 @@ function AsksIcon() {
   );
 }
 
-/** Every dashboard screen now renders inside Hark UI's AppFrame. */
-export function usesAppFrame(pathname: string): boolean {
-  return pathname === "/dashboard" || pathname.startsWith("/dashboard/");
-}
+const INLINE_PHONE_PERSONAL_ROUTES = new Set([
+  "/dashboard",
+  "/dashboard/setup",
+  "/dashboard/setup/webhook",
+  "/dashboard/setup/agent",
+  "/dashboard/setup/app",
+  "/dashboard/devices",
+]);
 
-const TEAM_NAME_KEY = "hark.ui.team-names";
+function hasInlinePhoneStrip(path: string, isTeam: boolean, base: string): boolean {
+  if (isTeam) return path === base || path === `${base}/people`;
+  return INLINE_PHONE_PERSONAL_ROUTES.has(path);
+}
 
 function knownTeamName(teamId: string): string | null {
   try {
@@ -179,15 +187,20 @@ export function AppFrame({ data, children }: { data: DashboardData | null; child
   const { pathname } = useLocation();
   const teamId = teamIdFromPath(pathname);
   const isTeam = Boolean(teamId);
-  const teams = data && Array.isArray(data.teams) ? data.teams : [];
-  if (teams.length > 0) rememberTeamNames(teams);
+  const teamList = data && Array.isArray(data.teams) ? data.teams : null;
+  const teams = teamList ?? [];
+  useEffect(() => {
+    if (teamList && teamList.length > 0) rememberTeamNames(teamList);
+  }, [teamList]);
   const team = teamId ? (teams.find((item) => item.id === teamId) ?? null) : null;
   const teamName = teamId ? (team?.name ?? knownTeamName(teamId)) : null;
   const base = teamId ? `/dashboard/teams/${encodeURIComponent(teamId)}` : "/dashboard";
   const count = data && teamId ? teamOpenCount(data, teamId) : { open: 0, triggered: 0 };
   const openAsks = data?.openAskCount ?? 0;
   const noPhone = data?.devices != null && !data.devices.some((device) => device.active);
+  const signedOutPhone = noPhone && (data?.devices?.length ?? 0) > 0;
   const path = pathname.replace(/\/+$/, "");
+  const showSidebarPhoneCard = noPhone && !hasInlinePhoneStrip(path, isTeam, base);
 
   const item = (to: string, label: string, icon: ReactNode, trailing?: ReactNode, end = false) => (
     <SidebarItem key={to}>
@@ -262,16 +275,23 @@ export function AppFrame({ data, children }: { data: DashboardData | null; child
         </SidebarNav>
       )}
       <SidebarSpacer />
-      {noPhone ? (
+      {showSidebarPhoneCard ? (
         <Card className="mb-3">
-          <CardTitle>Get Hark on your iPhone</CardTitle>
+          <CardTitle>
+            {signedOutPhone ? "Sign in on your iPhone" : "Get Hark on your iPhone"}
+          </CardTitle>
           <CardText>
-            {isTeam
-              ? "Pages ring your iPhone. None is signed in yet."
-              : "Notifications arrive on your iPhone. None is signed in yet."}
+            {signedOutPhone
+              ? "Your iPhone is signed out. Open Hark and sign in again."
+              : isTeam
+                ? "Pages ring your iPhone. None is signed in yet."
+                : "Notifications arrive on your iPhone. None is signed in yet."}
           </CardText>
-          <Link className={buttonStyles({ size: "sm" }, "mt-3")} to="/dashboard/setup">
-            Get the app
+          <Link
+            className={buttonStyles({ size: "sm" }, "mt-3")}
+            to={signedOutPhone ? "/dashboard/devices" : "/dashboard/setup"}
+          >
+            {signedOutPhone ? "View devices" : "Get the app"}
           </Link>
         </Card>
       ) : null}

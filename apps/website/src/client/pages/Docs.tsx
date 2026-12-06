@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+import { useLocation } from "react-router";
 import { DOC_CONTENT, DOCS_TITLE } from "../../shared/docs/content";
 import { DocsSidebar } from "../components/DocsSidebar";
 import { SiteFooter, SiteHeader } from "../components/SiteChrome";
@@ -7,6 +9,20 @@ import { DocSectionView } from "./docs/blocks";
 const DOCS_FRAME = "mx-auto w-full max-w-[66rem] px-6";
 
 export function Docs() {
+  const { hash } = useLocation();
+
+  useEffect(() => {
+    if (!hash) return;
+    let id: string;
+    try {
+      id = decodeURIComponent(hash.slice(1));
+    } catch {
+      return;
+    }
+    if (!id) return;
+    document.getElementById(id)?.scrollIntoView({ behavior: "auto" });
+  }, [hash]);
+
   return (
     /* `hark-docs` scopes the smooth anchor scrolling in index.css to this page. */
     <div className="hark-docs flex min-h-dvh flex-col">

@@ -84,6 +84,7 @@ export function SegmentedControl<T extends string>({
               chosen ? "text-fg" : "text-fg-muted hover:text-fg",
             )}
             data-chosen={chosen ? "" : undefined}
+            data-focus="inset"
             key={option.value}
           >
             <input

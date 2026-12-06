@@ -15,10 +15,10 @@ export function McpClientsSection({
   onChange,
 }: {
   /** Called with the list after it loads and after a disconnect. */
-  onChange?: (clients: OAuthClientGrantDto[]) => void;
+  onChange?: React.Dispatch<React.SetStateAction<OAuthClientGrantDto[] | null>>;
 }) {
   const [clients, setClients] = useState<OAuthClientGrantDto[] | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
   const { confirm, dialog } = useConfirm();
 
@@ -45,17 +45,22 @@ export function McpClientsSection({
       destructive: true,
     });
     if (!confirmed) return;
-    setBusyId(client.clientId);
+    setBusyIds((current) => new Set(current).add(client.clientId));
     setError(null);
     try {
       await oauthApi.revokeClient(client.clientId);
-      const next = (clients ?? []).filter((item) => item.clientId !== client.clientId);
-      setClients(next);
-      onChange?.(next);
+      const without = (current: OAuthClientGrantDto[] | null) =>
+        (current ?? []).filter((item) => item.clientId !== client.clientId);
+      setClients(without);
+      onChange?.(without);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not disconnect this client");
     } finally {
-      setBusyId(null);
+      setBusyIds((current) => {
+        const next = new Set(current);
+        next.delete(client.clientId);
+        return next;
+      });
     }
   };
 
@@ -107,7 +112,7 @@ export function McpClientsSection({
               </div>
               <Button
                 className="shrink-0"
-                loading={busyId === client.clientId}
+                loading={busyIds.has(client.clientId)}
                 onClick={() => void disconnect(client)}
                 size="sm"
                 variant="danger"

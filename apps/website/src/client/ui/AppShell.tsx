@@ -1,10 +1,12 @@
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLocation } from "react-router";
 import { cn } from "./cn";
 import { useModalFocus } from "./focus";
 import { IconButton } from "./IconButton";
 import { SidebarIcon } from "./icons";
 
 const COLLAPSED_KEY = "hark.ui.sidebar";
+const DESKTOP_QUERY = "(min-width: 1024px)";
 
 function readCollapsed(): boolean {
   try {
@@ -12,6 +14,11 @@ function readCollapsed(): boolean {
   } catch {
     return false;
   }
+}
+
+function readIsDesktop(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
+  return window.matchMedia(DESKTOP_QUERY).matches;
 }
 
 /**
@@ -36,6 +43,11 @@ export function AppShell({
 }) {
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [sheet, setSheet] = useState(false);
+  const [isDesktop, setIsDesktop] = useState(readIsDesktop);
+  const { pathname, hash } = useLocation();
+  const mainRef = useRef<HTMLElement>(null);
+  const prevPathRef = useRef(pathname);
+  const closeSheet = useCallback(() => setSheet(false), []);
 
   // The document takes the shell's colour, font and focus ring while a screen of this system is on it.
   useLayoutEffect(() => {
@@ -46,8 +58,30 @@ export function AppShell({
     };
   }, []);
 
+  // Close the mobile sheet automatically when resizing up to desktop so focus is never trapped.
+  useEffect(() => {
+    const mq = window.matchMedia(DESKTOP_QUERY);
+    const sync = () => {
+      setIsDesktop(mq.matches);
+      if (mq.matches) setSheet(false);
+    };
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  // Close the mobile drawer and reset main scroll position on route changes (including Back/Forward).
+  useEffect(() => {
+    if (prevPathRef.current === pathname) return;
+    prevPathRef.current = pathname;
+    setSheet(false);
+    if (mainRef.current && !hash) {
+      mainRef.current.scrollTop = 0;
+    }
+  }, [pathname, hash]);
+
   const toggle = useCallback(() => {
-    if (window.matchMedia("(min-width: 1024px)").matches) {
+    if (window.matchMedia(DESKTOP_QUERY).matches) {
       setCollapsed((value) => {
         try {
           window.localStorage.setItem(COLLAPSED_KEY, value ? "open" : "closed");
@@ -57,9 +91,11 @@ export function AppShell({
         return !value;
       });
     } else {
-      setSheet(true);
+      setSheet((value) => !value);
     }
   }, []);
+
+  const sidebarExpanded = isDesktop ? !collapsed : sheet;
 
   return (
     <div
@@ -78,9 +114,11 @@ export function AppShell({
 
       <aside
         aria-label="Sidebar"
-        className={cn("hidden min-w-0 overflow-hidden lg:block", collapsed && "invisible")}
+        className={cn("hidden min-h-0 min-w-0 overflow-hidden lg:block", collapsed && "invisible")}
       >
-        <div className="flex h-full w-[280px] flex-col px-4 pt-4 pb-3">{sidebar}</div>
+        <div className="flex h-full w-[280px] flex-col overflow-y-auto overscroll-contain px-4 pt-4 pb-3 [scrollbar-width:thin] [scrollbar-color:var(--ui-edge-strong)_transparent]">
+          {sidebar}
+        </div>
       </aside>
 
       <div className="flex min-h-0 min-w-0 flex-col lg:py-2 lg:pr-2">
@@ -92,9 +130,9 @@ export function AppShell({
         >
           <header className="flex h-14 shrink-0 items-center gap-2 px-4 lg:px-6">
             <IconButton
-              aria-expanded={sheet || undefined}
+              aria-expanded={sidebarExpanded}
               icon={<SidebarIcon />}
-              label={collapsed ? "Show the sidebar" : "Hide the sidebar"}
+              label={sidebarExpanded ? "Hide the sidebar" : "Show the sidebar"}
               onClick={toggle}
               size="sm"
             />
@@ -102,7 +140,9 @@ export function AppShell({
           </header>
           <main
             className="scroll-area min-h-0 flex-1 px-4 pb-8 lg:px-8"
+            data-focus="container"
             id="app-main"
+            ref={mainRef}
             tabIndex={-1}
           >
             {children}
@@ -110,7 +150,7 @@ export function AppShell({
         </div>
       </div>
 
-      {sheet ? <SidebarSheet onClose={() => setSheet(false)}>{sidebar}</SidebarSheet> : null}
+      {sheet ? <SidebarSheet onClose={closeSheet}>{sidebar}</SidebarSheet> : null}
     </div>
   );
 }
@@ -118,15 +158,10 @@ export function AppShell({
 /** The sidebar over the page, below 1024px. It closes on Escape, on a press outside and on navigation. */
 function SidebarSheet({ children, onClose }: { children: ReactNode; onClose: () => void }) {
   const panel = useRef<HTMLDivElement>(null);
-  useModalFocus(panel);
+  useModalFocus(panel, { onEscape: onClose });
   useEffect(() => {
     panel.current?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, []);
 
   return (
     <div className="fixed inset-0 z-40 lg:hidden">
@@ -141,8 +176,8 @@ function SidebarSheet({ children, onClose }: { children: ReactNode; onClose: () 
       <div
         aria-label="Sidebar"
         aria-modal="true"
+        className="sheet-in absolute inset-y-0 left-0 flex w-[280px] max-w-[85vw] flex-col overflow-y-auto overscroll-contain border-r border-edge-strong bg-shell px-4 pt-4 pb-3 shadow-float outline-none [scrollbar-width:thin] [scrollbar-color:var(--ui-edge-strong)_transparent]"
         data-focus="container"
-        className="sheet-in absolute inset-y-0 left-0 flex w-[280px] max-w-[85vw] flex-col border-r border-edge-strong bg-shell px-4 pt-4 pb-3 shadow-float outline-none"
         onClick={(event) => {
           if ((event.target as HTMLElement).closest("a")) onClose();
         }}

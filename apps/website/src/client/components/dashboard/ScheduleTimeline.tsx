@@ -85,9 +85,12 @@ export function ScheduleTimeline({
     now >= from && now < to ? `${(((now - from) / (to - from)) * 100).toFixed(3)}%` : null;
 
   return (
-    <div>
-      <div aria-hidden="true">
-        <div className="rounded-control border border-edge bg-band py-2 sm:grid sm:grid-cols-[9.5rem_minmax(0,1fr)] sm:items-end sm:gap-x-3">
+    <div className="overflow-x-auto pb-1">
+      <div className={days > 7 ? "min-w-[38rem]" : "min-w-[19rem]"}>
+        <div
+          aria-hidden="true"
+          className="rounded-control border border-edge bg-band py-2 sm:grid sm:grid-cols-[9.5rem_minmax(0,1fr)] sm:items-end sm:gap-x-3"
+        >
           <span className="hidden pl-3 text-micro font-medium text-fg-muted sm:block">
             Schedule
           </span>
@@ -108,7 +111,7 @@ export function ScheduleTimeline({
                   day.today ? "text-fg" : "text-fg-muted",
                 )}
                 key={day.start}
-                style={{ gridColumn: day.column }}
+                style={{ gridColumn: day.column, gridRow: 1 }}
               >
                 <span>{weekday.format(day.start)}</span>
                 <span
@@ -136,13 +139,13 @@ export function ScheduleTimeline({
                   <div className="truncate text-micro text-fg-muted">{row.hint}</div>
                 ) : null}
               </div>
-              <div className="sunk relative h-9 rounded-control bg-pit">
+              <div aria-hidden="true" className="sunk relative h-9 rounded-control bg-pit">
                 <div className="absolute inset-0 grid" style={columns}>
                   {dayCells.map((day, index) => (
                     <span
                       className={index === 0 ? "" : "border-l border-edge"}
                       key={day.start}
-                      style={{ gridColumn: day.column }}
+                      style={{ gridColumn: day.column, gridRow: 1 }}
                     />
                   ))}
                 </div>
@@ -168,7 +171,7 @@ export function ScheduleTimeline({
                           segment.override && !row.quiet && "ring-2 ring-primary-fg/60 ring-inset",
                         )}
                         key={segment.key}
-                        style={{ gridColumn: `${start + 1} / ${end + 1}` }}
+                        style={{ gridColumn: `${start + 1} / ${end + 1}`, gridRow: 1 }}
                         title={`${segment.person.name}${segment.override ? " (override)" : ""}: ${formatDateTime(
                           new Date(segment.startsAt).toISOString(),
                         )} – ${formatDateTime(new Date(segment.endsAt).toISOString())}`}
@@ -195,28 +198,20 @@ export function ScheduleTimeline({
                   />
                 ) : null}
               </div>
+              <ul aria-label={`${row.name} shifts`} className="sr-only">
+                {row.segments.length === 0 ? <li>{row.empty ?? "Nobody"}</li> : null}
+                {row.segments.map((segment) => (
+                  <li key={segment.key}>
+                    {segment.person.name}
+                    {segment.override ? " (override)" : ""}:{" "}
+                    {formatDateTime(new Date(segment.startsAt).toISOString())} to{" "}
+                    {formatDateTime(new Date(segment.endsAt).toISOString())}
+                  </li>
+                ))}
+              </ul>
             </div>
           ))}
         </div>
-      </div>
-
-      <div className="sr-only">
-        {rows.map((row) => (
-          <div key={row.id}>
-            <p>{row.name}</p>
-            <ul>
-              {row.segments.length === 0 ? <li>{row.empty ?? "Nobody"}</li> : null}
-              {row.segments.map((segment) => (
-                <li key={segment.key}>
-                  {segment.person.name}
-                  {segment.override ? " (override)" : ""}:{" "}
-                  {formatDateTime(new Date(segment.startsAt).toISOString())} to{" "}
-                  {formatDateTime(new Date(segment.endsAt).toISOString())}
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
       </div>
     </div>
   );

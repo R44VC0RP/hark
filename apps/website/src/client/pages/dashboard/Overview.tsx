@@ -32,8 +32,8 @@ import { agentNames, byWhatIsNext, recipeProgress, useSetupFacts } from "./setup
  */
 export function DashboardHome() {
   const data = useDashboard();
-  const { teams } = data;
-  if (teams === null) {
+  const { teams, teamsError } = data;
+  if (teams === null && !teamsError) {
     return (
       <p className="text-small text-fg-muted" role="status">
         Loading…
@@ -60,14 +60,19 @@ export function DashboardHome() {
 function Overview() {
   const data = useDashboard();
   const facts = useSetupFacts(data);
-  const loaded =
+  const allLoaded =
     data.devices !== null &&
     data.services !== null &&
     data.apiTokens !== null &&
     data.apps !== null;
+  const loaded =
+    data.devices !== null ||
+    data.services !== null ||
+    data.apiTokens !== null ||
+    data.apps !== null;
   const recipes = recipeProgress(data, facts);
   const untouched =
-    loaded && (data.devices?.length ?? 0) === 0 && recipes.every((recipe) => recipe.done === 0);
+    allLoaded && (data.devices?.length ?? 0) === 0 && recipes.every((recipe) => recipe.done === 0);
   const unfinished = byWhatIsNext(recipes).filter((recipe) => recipe.done < recipe.total);
   const pages = openPages(data.oncall);
   const firstName = data.user.name?.trim().split(/\s+/)[0];
@@ -207,7 +212,7 @@ function StatusStrip() {
       <div className="min-w-0 flex-1">
         <p className="text-body font-medium text-fg tabular-nums">
           {warn
-            ? `${failures} ${failures === 1 ? "delivery" : "deliveries"} failed today`
+            ? `${failures} ${failures === 1 ? "delivery" : "deliveries"} failed in the last 24 hours`
             : "Everything's working"}
         </p>
         <p className="text-small text-pretty text-fg-muted tabular-nums">

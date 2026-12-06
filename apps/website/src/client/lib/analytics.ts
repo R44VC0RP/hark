@@ -41,6 +41,7 @@ const DYNAMIC_ROUTES: Array<[RegExp, string]> = [
 const STATIC_ROUTES = new Set([
   "/",
   "/dashboard",
+  "/dashboard/asks",
   "/dashboard/notifications",
   "/dashboard/agents",
   "/dashboard/apps",
@@ -56,6 +57,7 @@ const STATIC_ROUTES = new Set([
   "/privacy",
   "/terms",
   "/oauth/consent",
+  "/unsubscribe",
 ]);
 
 /**

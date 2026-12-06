@@ -16,6 +16,7 @@ import { useConfirm } from "../components/ConfirmDialog";
 import {
   Badge,
   EmptyState,
+  errorMessage,
   InlineCode,
   LIST_PANEL,
   PageHeader,
@@ -27,7 +28,7 @@ import { AppFrame } from "../components/dashboard/AppFrame";
 import { PhoneStrip } from "../components/dashboard/GetTheApp";
 import { UseAsSourceModal } from "../components/dashboard/UseAsSource";
 import { McpClientsSection } from "../components/McpClientsSection";
-import { api, isMissingRoute, type OncallMeResponse } from "../lib/api";
+import { ApiRequestError, api, isMissingRoute, type OncallMeResponse } from "../lib/api";
 import { useSession } from "../lib/auth";
 import {
   DashboardContext,
@@ -159,23 +160,30 @@ export function DashboardLayout() {
   );
 
   const refresh = useCallback(async () => {
-    try {
-      const [svc, dev, tokenState, activity, liveActivityState, appState] = await Promise.all([
-        api.listServices(),
-        api.listDevices(),
-        api.listApiTokens(),
-        api.listEvents(),
-        api.listLiveActivities(),
-        api.listApps(),
-      ]);
-      setServices(svc.services);
-      setApps(appState.apps);
-      setDevices(dev.devices);
-      setApiTokens(tokenState.tokens);
-      setEvents(activity.events);
-      setLiveActivities(liveActivityState.activities);
-    } catch {
-      setError("Could not load your dashboard data. Please refresh and try again.");
+    const [svc, dev, tokenState, activity, liveActivityState, appState] = await Promise.allSettled([
+      api.listServices(),
+      api.listDevices(),
+      api.listApiTokens(),
+      api.listEvents(),
+      api.listLiveActivities(),
+      api.listApps(),
+    ]);
+    if (svc.status === "fulfilled") setServices(svc.value.services);
+    if (dev.status === "fulfilled") setDevices(dev.value.devices);
+    if (tokenState.status === "fulfilled") setApiTokens(tokenState.value.tokens);
+    if (activity.status === "fulfilled") setEvents(activity.value.events);
+    if (liveActivityState.status === "fulfilled") {
+      setLiveActivities(liveActivityState.value.activities);
+    }
+    if (appState.status === "fulfilled") setApps(appState.value.apps);
+    const results = [svc, dev, tokenState, activity, liveActivityState, appState];
+    const failed = results.filter((result) => result.status === "rejected").length;
+    if (failed === 0) {
+      setError(null);
+    } else if (failed === results.length) {
+      setError("Could not load your dashboard data. Please try again.");
+    } else {
+      setError("Some dashboard data failed to load. Try again to reload the missing sections.");
     }
     try {
       setMcpClients((await oauthApi.listClients()).clients);
@@ -363,9 +371,27 @@ export function DashboardLayout() {
     <DashboardContext.Provider value={context}>
       <AppFrame data={context}>
         {error ? (
-          <p className="mb-4 text-small text-critical-fg" role="alert">
-            {error}
-          </p>
+          <div
+            className="mb-4 flex max-w-[56rem] flex-wrap items-center justify-between gap-2 rounded-control border border-critical/30 bg-band px-3.5 py-2.5 text-small text-critical-fg"
+            role="alert"
+          >
+            <p className="min-w-0 flex-1">{error}</p>
+            <Button onClick={() => void refresh()} size="sm" variant="secondary">
+              Try again
+            </Button>
+          </div>
+        ) : null}
+
+        {teamsError ? (
+          <div
+            className="mb-4 flex max-w-[56rem] flex-wrap items-center justify-between gap-2 rounded-control border border-critical/30 bg-band px-3.5 py-2.5 text-small text-critical-fg"
+            role="alert"
+          >
+            <p className="min-w-0 flex-1">{teamsError}</p>
+            <Button onClick={() => void refreshTeams()} size="sm" variant="secondary">
+              Try again
+            </Button>
+          </div>
         ) : null}
 
         {reveal ? (
@@ -1090,8 +1116,9 @@ function ActivityLog({
 
 function ServiceList({ services }: { services: ServiceDto[] | null }) {
   const { editService, revealRotated, refresh } = useDashboard();
-  const [busy, setBusy] = useState<{ id: string; kind: "rotate" | "remove" } | null>(null);
+  const [busyById, setBusyById] = useState<Record<string, "rotate" | "remove">>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const { confirm, dialog } = useConfirm();
 
   if (services === null) {
@@ -1109,6 +1136,17 @@ function ServiceList({ services }: { services: ServiceDto[] | null }) {
     );
   }
 
+  const setRowBusy = (id: string, kind: "rotate" | "remove" | null) => {
+    setBusyById((current) => {
+      if (kind === null) {
+        if (!(id in current)) return current;
+        const { [id]: _removed, ...rest } = current;
+        return rest;
+      }
+      return { ...current, [id]: kind };
+    });
+  };
+
   const rotate = async (svc: ServiceDto) => {
     const confirmed = await confirm({
       title: "Rotate webhook token",
@@ -1116,11 +1154,15 @@ function ServiceList({ services }: { services: ServiceDto[] | null }) {
       confirmLabel: "Rotate token",
     });
     if (!confirmed) return;
-    setBusy({ id: svc.id, kind: "rotate" });
+    setRowBusy(svc.id, "rotate");
+    setError(null);
     try {
       revealRotated(await api.rotateServiceToken(svc.id));
+    } catch (err) {
+      setError(errorMessage(err, `Could not rotate the token for “${svc.title}”`));
+      if (err instanceof ApiRequestError && err.status === 404) void refresh();
     } finally {
-      setBusy(null);
+      setRowBusy(svc.id, null);
     }
   };
 
@@ -1132,12 +1174,16 @@ function ServiceList({ services }: { services: ServiceDto[] | null }) {
       destructive: true,
     });
     if (!confirmed) return;
-    setBusy({ id: svc.id, kind: "remove" });
+    setRowBusy(svc.id, "remove");
+    setError(null);
     try {
       await api.deleteService(svc.id);
       void refresh();
+    } catch (err) {
+      setError(errorMessage(err, `Could not delete “${svc.title}”`));
+      if (err instanceof ApiRequestError && err.status === 404) void refresh();
     } finally {
-      setBusy(null);
+      setRowBusy(svc.id, null);
     }
   };
 
@@ -1179,6 +1225,11 @@ function ServiceList({ services }: { services: ServiceDto[] | null }) {
                   {new Date(svc.createdAt).toLocaleDateString()}
                 </p>
               )}
+              {!svc.webhookUrl ? (
+                <p className="mt-0.5 text-micro text-fg-muted">
+                  Legacy token — rotate once to make its URL copyable.
+                </p>
+              ) : null}
             </div>
             <div className="flex w-full flex-wrap gap-2 pl-12 sm:w-auto sm:shrink-0 sm:justify-end sm:pl-0">
               <Button
@@ -1193,20 +1244,24 @@ function ServiceList({ services }: { services: ServiceDto[] | null }) {
               >
                 <StableCopyLabel copied={copiedId === svc.id} label="Copy webhook" />
               </Button>
-              <Button disabled={busy?.id === svc.id} onClick={() => editService(svc)} size="sm">
+              <Button
+                disabled={Boolean(busyById[svc.id])}
+                onClick={() => editService(svc)}
+                size="sm"
+              >
                 Edit
               </Button>
               <Button
-                disabled={busy?.id === svc.id}
-                loading={busy?.id === svc.id && busy.kind === "rotate"}
+                disabled={Boolean(busyById[svc.id])}
+                loading={busyById[svc.id] === "rotate"}
                 onClick={() => void rotate(svc)}
                 size="sm"
               >
                 Rotate token
               </Button>
               <Button
-                disabled={busy?.id === svc.id}
-                loading={busy?.id === svc.id && busy.kind === "remove"}
+                disabled={Boolean(busyById[svc.id])}
+                loading={busyById[svc.id] === "remove"}
                 onClick={() => void remove(svc)}
                 size="sm"
                 variant="danger"
@@ -1217,6 +1272,7 @@ function ServiceList({ services }: { services: ServiceDto[] | null }) {
           </li>
         ))}
       </ul>
+      <FormError className="mt-3" message={error} />
       {dialog}
     </>
   );

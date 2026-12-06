@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { authClient } from "../../lib/auth";
 import { useDashboard, usePoll } from "../../lib/dashboard";
 import { buttonStyles, CheckIcon, cn, StatusDot } from "../../ui";
@@ -68,11 +68,11 @@ export function GetTheApp({ email }: { email: string | null }) {
     return (
       <div>
         <a
-          className={buttonStyles({ variant: "primary" })}
+          className={buttonStyles({ variant: "primary" }, "max-w-full min-w-0")}
           href={APP_STORE_URL}
           rel="noopener noreferrer"
         >
-          Get Hark on the App Store
+          <span className="min-w-0 truncate">Get Hark on the App Store</span>
         </a>
         <p className="mt-2.5 text-small text-pretty text-fg-muted">
           {sameAccountSentence(email, provider)}
@@ -103,13 +103,32 @@ export function GetTheApp({ email }: { email: string | null }) {
   );
 }
 
+/** Reminder shown when a previously registered iPhone is signed out (no App Store QR). */
+export function SignedOutPhoneHint({ email }: { email: string | null }) {
+  const provider = useSignInProvider(email !== null);
+  return (
+    <div className="space-y-1.5 text-small text-pretty text-fg-muted">
+      <p className="break-words">{sameAccountSentence(email, provider)}</p>
+      <p>
+        Reinstalling on a new phone?{" "}
+        <a className="link" href={APP_STORE_URL} rel="noopener noreferrer" target="_blank">
+          Get Hark on the App Store
+        </a>
+        .
+      </p>
+    </div>
+  );
+}
+
+const DEFAULT_PHONE_STRIP_TITLE = "Get Hark on your iPhone";
+
 /**
  * The iPhone every setup ends on. While none is signed in it shows how to get
  * the app and watches for the phone; once one is, it says which.
  */
 export function PhoneStrip({
   quietWhenReady = false,
-  title = "Get Hark on your iPhone",
+  title = DEFAULT_PHONE_STRIP_TITLE,
   reason = "Hark delivers to your iPhone, so every setup ends there.",
 }: {
   /** Render nothing once an iPhone is signed in. */
@@ -118,8 +137,10 @@ export function PhoneStrip({
   /** Why the phone matters on this screen. */
   reason?: string;
 }) {
+  const titleId = useId();
   const { devices, user, refreshDevices } = useDashboard();
   const phone = devices?.find((device) => device.active) ?? null;
+  const signedOut = devices !== null && devices.length > 0 && !phone;
   const waiting = devices !== null && !phone;
   usePoll(refreshDevices, waiting, 3000);
 
@@ -138,9 +159,11 @@ export function PhoneStrip({
       </div>
     );
   }
+  const heading =
+    signedOut && title === DEFAULT_PHONE_STRIP_TITLE ? "Sign in on your iPhone" : title;
   return (
     <section
-      aria-labelledby="phone-strip-title"
+      aria-labelledby={titleId}
       className="rounded-card border border-edge bg-band p-4 sm:p-5"
     >
       <div className="flex items-center gap-3">
@@ -148,22 +171,17 @@ export function PhoneStrip({
           <DevicesIcon />
         </span>
         <div className="min-w-0 flex-1">
-          <h2
-            className="flex items-center gap-2 text-body font-medium text-fg"
-            id="phone-strip-title"
-          >
-            <span className="truncate">{title}</span>
+          <h2 className="flex items-center gap-2 text-body font-medium text-fg" id={titleId}>
+            <span className="truncate">{heading}</span>
             <StatusDot tone="warning" />
           </h2>
           <p className="text-small text-fg-muted">
-            {devices.length > 0
-              ? "Your iPhone is signed out. Open Hark and sign in again."
-              : reason}
+            {signedOut ? "Your iPhone is signed out. Open Hark and sign in again." : reason}
           </p>
         </div>
       </div>
       <div className="mt-4 border-t border-edge pt-4">
-        <GetTheApp email={user.email} />
+        {signedOut ? <SignedOutPhoneHint email={user.email} /> : <GetTheApp email={user.email} />}
       </div>
       <Listening className="mt-4">Waiting for your iPhone to sign in…</Listening>
     </section>

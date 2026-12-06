@@ -64,16 +64,10 @@ export function ladderSteps(
         break;
       }
       case "oncall": {
-        const other =
-          step.groupId && step.groupId !== group.id
-            ? groups.find((item) => item.id === step.groupId)
-            : null;
-        const person = other ? (other.current?.person ?? null) : current;
-        const where = other
-          ? other.name
-          : step.groupId && step.groupId !== group.id
-            ? "another group"
-            : null;
+        const isOtherGroup = Boolean(step.groupId && step.groupId !== group.id);
+        const other = isOtherGroup ? groups.find((item) => item.id === step.groupId) : null;
+        const person = isOtherGroup ? (other?.current?.person ?? null) : current;
+        const where = other ? other.name : isOtherGroup ? "another group" : null;
         steps.push({
           ...base,
           title: where ? `Whoever is on call in ${where}` : "Whoever is on call, again",
@@ -207,14 +201,26 @@ export function EscalationLadder({
 }) {
   const steps = ladderSteps(group, groups, members, now);
   const rules = ladderRules(group);
-  const tracking = activeStep !== undefined;
+  const tracking = activeStep !== undefined && steps.length > 0;
+  const normalizedStep = tracking ? Math.max(0, activeStep) : 0;
+  const loops = group.escalation.length > 0 ? (group.escalationLoops ?? 0) : 0;
+  const maxLoopedStep = steps.length * (loops + 1) - 1;
+  const activeIndex = tracking
+    ? normalizedStep <= maxLoopedStep
+      ? normalizedStep % steps.length
+      : steps.length - 1
+    : -1;
+  const activeRound =
+    tracking && normalizedStep >= steps.length && normalizedStep <= maxLoopedStep
+      ? Math.floor(normalizedStep / steps.length) + 1
+      : 1;
   return (
     <div>
       <ol>
         {steps.map((step, index) => {
           const next = steps[index + 1];
-          const active = tracking && index === activeStep;
-          const passed = tracking && index < (activeStep ?? 0);
+          const active = tracking && index === activeIndex;
+          const passed = tracking && index < activeIndex;
           return (
             <li className="relative flex gap-3.5" key={step.number}>
               {next ? (
@@ -244,7 +250,13 @@ export function EscalationLadder({
                   <div className="min-w-0 pt-0.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="text-body font-medium text-fg">{step.title}</p>
-                      {active ? <Badge tone="info">This page is here</Badge> : null}
+                      {active ? (
+                        <Badge tone="info">
+                          {activeRound > 1
+                            ? `This page is here · round ${activeRound}`
+                            : "This page is here"}
+                        </Badge>
+                      ) : null}
                     </div>
                     {step.detail ? (
                       <p className="mt-0.5 text-small text-fg-muted">{step.detail}</p>

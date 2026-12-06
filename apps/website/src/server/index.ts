@@ -3,6 +3,15 @@ import { resolve } from "node:path";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { and, isNotNull, lt, or, sql } from "drizzle-orm";
+import type { Context, Next } from "hono";
+import {
+  absoluteUrl,
+  JOIN_SEO,
+  OAUTH_CONSENT_SEO,
+  PAGE_SEO,
+  type PageSeo,
+  UNSUBSCRIBE_SEO,
+} from "../shared/seo";
 import { app, setNotFoundPage } from "./app";
 import { db, sqlite } from "./db";
 import { runMigrations } from "./db/migrate";
@@ -103,12 +112,80 @@ setInterval(sweepUploads, ASK_UPLOAD_SWEEP_MS).unref();
 // In production the same process serves prerendered public pages and explicit
 // noindex shells for private application routes. Unknown paths remain real 404s
 // instead of becoming indexable soft-404 copies of the home page.
+function withCacheControl(response: Response, value: string): Response {
+  try {
+    response.headers.set("Cache-Control", value);
+    return response;
+  } catch {
+    const copy = new Response(response.body, response);
+    copy.headers.set("Cache-Control", value);
+    return copy;
+  }
+}
+
+function replaceDashboardShellSeo(html: string, seo: PageSeo): string {
+  return html.replace(/<!-- seo:start -->[\s\S]*?<!-- seo:end -->/, (block) =>
+    block
+      .replaceAll(PAGE_SEO.dashboard.title, seo.title)
+      .replaceAll(PAGE_SEO.dashboard.description, seo.description)
+      .replaceAll(absoluteUrl(PAGE_SEO.dashboard.path), absoluteUrl(seo.path)),
+  );
+}
+
 const clientDir = resolve(process.cwd(), "dist/client");
 if (existsSync(clientDir)) {
-  // HTML shells must revalidate so a deploy's new asset hashes are picked up;
-  // Vite's content-hashed /assets/* never change and can be cached for good.
-  const shell = (path: string) =>
-    serveStatic({ path, onFound: (_path, c) => c.header("Cache-Control", "no-cache") });
+  // Normalize case variants and trailing slashes on known SPA routes so they
+  // redirect instead of falling through to prerendered 404.html (and preserve
+  // case-sensitive invite codes / dashboard params and query strings).
+  const canonicalExactRoutes = new Set([
+    "/docs",
+    "/a/launched",
+    "/privacy",
+    "/terms",
+    "/dashboard",
+    "/join",
+    "/oauth/consent",
+    "/unsubscribe",
+    "/cli/authorize",
+  ]);
+  app.use("*", async (c, next) => {
+    if (c.req.method !== "GET" && c.req.method !== "HEAD") return next();
+    const rawPath = c.req.path;
+    if (rawPath === "/" || rawPath.startsWith("//")) return next();
+    const stripped = rawPath.replace(/\/+$/, "");
+    if (!stripped) return next();
+    const lower = stripped.toLowerCase();
+    const { search } = new URL(c.req.url);
+    if (canonicalExactRoutes.has(lower)) {
+      if (rawPath !== lower) return c.redirect(`${lower}${search}`, 301);
+      return next();
+    }
+    if (lower === "/pricing") return c.redirect("/", 301);
+    if (lower.startsWith("/dashboard/") && !rawPath.startsWith("/dashboard/")) {
+      return c.redirect(`/dashboard${rawPath.slice("/dashboard".length)}${search}`, 301);
+    }
+    const joinMatch = /^\/join\/([^/]+)\/*$/i.exec(rawPath);
+    if (joinMatch?.[1]) {
+      const canonicalJoin = `/join/${joinMatch[1]}`;
+      if (rawPath !== canonicalJoin) return c.redirect(`${canonicalJoin}${search}`, 301);
+    }
+    return next();
+  });
+
+  // @hono/node-server builds the Response before calling serveStatic's onFound,
+  // so Cache-Control must be written onto the returned 2xx Response instead.
+  // HTML shells revalidate so deploys pick up new asset hashes; Vite's
+  // content-hashed /assets/* never change and are cached immutably.
+  const shell = (path: string) => {
+    const handler = serveStatic({ path });
+    return async (c: Context, next: Next) => {
+      const res = await handler(c, next);
+      if (res instanceof Response && res.status >= 200 && res.status < 300) {
+        return withCacheControl(res, "no-cache");
+      }
+      return res;
+    };
+  };
   const documentRoutes = ["/", "/docs", "/a/launched", "/privacy", "/terms", "/dashboard"];
   for (const path of documentRoutes) {
     const file = path === "/" ? "index.html" : `${path.slice(1)}/index.html`;
@@ -116,17 +193,30 @@ if (existsSync(clientDir)) {
       app.get(path, shell(`./dist/client/${file}`));
     }
   }
-  // Client-routed private pages reuse the noindex dashboard shell.
+  // Client-routed private pages reuse the noindex dashboard shell with route-accurate metadata.
   if (existsSync(resolve(clientDir, "dashboard/index.html"))) {
-    // `/join` without a code shows the invite page's invalid-link state.
+    const dashboardShell = readFileSync(resolve(clientDir, "dashboard/index.html"), "utf8");
+    const inviteShell = replaceDashboardShellSeo(dashboardShell, JOIN_SEO);
+    const oauthConsentShell = replaceDashboardShellSeo(dashboardShell, OAUTH_CONSENT_SEO);
+    const unsubscribeShell = replaceDashboardShellSeo(dashboardShell, UNSUBSCRIBE_SEO);
+
     // Every dashboard screen is client-routed, so the shell answers them all.
-    const privateRoutes = ["/dashboard/*", "/join", "/oauth/consent", "/unsubscribe"];
-    for (const path of privateRoutes) {
-      app.get(path, shell("./dist/client/dashboard/index.html"));
-    }
+    app.get("/dashboard/*", shell("./dist/client/dashboard/index.html"));
+    // `/join` without a code shows the invite page's invalid-link state.
+    app.get("/join", (c) => {
+      c.header("Cache-Control", "no-cache");
+      return c.html(inviteShell);
+    });
+    app.get("/oauth/consent", (c) => {
+      c.header("Cache-Control", "no-cache");
+      return c.html(oauthConsentShell);
+    });
+    app.get("/unsubscribe", (c) => {
+      c.header("Cache-Control", "no-cache");
+      return c.html(unsubscribeShell);
+    });
     // An invite page also tells Safari on iPhone and iPad that Hark can open
     // it: the Smart App Banner hands the invite link to the app.
-    const inviteShell = readFileSync(resolve(clientDir, "dashboard/index.html"), "utf8");
     app.get("/join/:code", (c) => {
       const code = c.req.param("code");
       c.header("Cache-Control", "no-cache");
@@ -143,19 +233,33 @@ if (existsSync(clientDir)) {
   // status. It lives outside dist/client so it is never served with a 200.
   const notFoundPath = resolve(clientDir, "../404.html");
   if (existsSync(notFoundPath)) setNotFoundPage(readFileSync(notFoundPath, "utf8"));
-  app.use(
-    "*",
-    serveStatic({
-      root: "./dist/client",
-      onFound: (path, c) => {
-        if (c.req.path.startsWith("/assets/")) {
-          c.header("Cache-Control", "public, max-age=31536000, immutable");
-        } else if (path.endsWith(".html")) {
-          c.header("Cache-Control", "no-cache");
-        }
-      },
-    }),
-  );
+  const serveClientAssets = serveStatic({ root: "./dist/client" });
+  app.use("*", async (c, next) => {
+    const res = await serveClientAssets(c, next);
+    if (
+      !(res instanceof Response) ||
+      res.status < 200 ||
+      res.status >= 300 ||
+      res.headers.has("Cache-Control")
+    ) {
+      return res;
+    }
+    const contentType = res.headers.get("Content-Type") ?? "";
+    if (c.req.path.startsWith("/assets/")) {
+      return withCacheControl(res, "public, max-age=31536000, immutable");
+    }
+    if (c.req.path.startsWith("/fonts/")) {
+      return withCacheControl(res, "public, max-age=604800");
+    }
+    if (
+      c.req.path === "/ui-boot.js" ||
+      c.req.path === "/theme.js" ||
+      contentType.startsWith("text/html")
+    ) {
+      return withCacheControl(res, "no-cache");
+    }
+    return res;
+  });
 }
 
 const server = serve(
