@@ -101,10 +101,22 @@ export default function AppsScreen() {
 
   const scrollView = useRef<ScrollView>(null);
   const sectionOffsets = useRef(new Map<string, number>());
+  const scrolledTeam = useRef<string | null>(null);
+  const [highlightOffset, setHighlightOffset] = useState<{ teamId: string; y: number } | null>(
+    null,
+  );
   const headerHeight = useHeaderHeight();
   const headerHeightRef = useRef(headerHeight);
   headerHeightRef.current = headerHeight;
   const highlightReady = highlightTeam !== null && directory !== null;
+  const hasHighlightedTeam =
+    highlightTeam !== null && sections.teams.some((section) => section.team.id === highlightTeam);
+  const highlightY =
+    highlightTeam === null
+      ? undefined
+      : highlightOffset?.teamId === highlightTeam
+        ? highlightOffset.y
+        : sectionOffsets.current.get(highlightTeam);
 
   let content: ReactNode;
   if (directory === null) {
@@ -163,7 +175,16 @@ export default function AppsScreen() {
           <TeamSection
             highlighted={highlightReady && section.team.id === highlightTeam}
             key={section.team.id}
-            onLayout={(y) => sectionOffsets.current.set(section.team.id, y)}
+            onLayout={(y) => {
+              sectionOffsets.current.set(section.team.id, y);
+              if (section.team.id === highlightTeam) {
+                setHighlightOffset((current) =>
+                  current?.teamId === section.team.id && current.y === y
+                    ? current
+                    : { teamId: section.team.id, y },
+                );
+              }
+            }}
           >
             <Section
               bare={!geometry.list}
@@ -191,16 +212,21 @@ export default function AppsScreen() {
   // inset scroll view scrolls past its negative resting offset and tucks the
   // top sections under the navigation bar and stacked search field.
   useEffect(() => {
-    if (!highlightReady || !highlightTeam) return;
+    if (!highlightTeam) {
+      scrolledTeam.current = null;
+      return;
+    }
+    if (!highlightReady || !hasHighlightedTeam || scrolledTeam.current === highlightTeam) return;
+    if (highlightY === undefined) return;
     const timer = setTimeout(() => {
-      const y = sectionOffsets.current.get(highlightTeam);
-      if (y === undefined) return;
+      const y = sectionOffsets.current.get(highlightTeam) ?? highlightY;
+      scrolledTeam.current = highlightTeam;
       const target = y - headerHeightRef.current;
       if (target <= 120) return;
       scrollView.current?.scrollTo({ y: target, animated: true });
     }, 250);
     return () => clearTimeout(timer);
-  }, [highlightReady, highlightTeam]);
+  }, [hasHighlightedTeam, highlightReady, highlightTeam, highlightY]);
 
   // Nothing to search before the first app exists.
   const nothingToSearch = directory !== null && apps.length === 0 && !hasTeams;

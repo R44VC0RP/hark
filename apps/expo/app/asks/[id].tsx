@@ -206,9 +206,10 @@ function AskContent({
   useEffect(() => {
     if (item && openedOpen === null) setOpenedOpen(item.status === "pending");
   }, [item, openedOpen]);
+  const effectiveOpenedOpen = openedOpen ?? (item ? item.status === "pending" : null);
   const deviceId = useDeviceId();
   const closed = item ? closedReason(item, deviceId) : null;
-  const open = openedOpen === true && closed === null;
+  const open = effectiveOpenedOpen === true && closed === null;
   const [now, setNow] = useState(() => Date.now());
   const [sending, setSending] = useState<Sending>(null);
   const busy = useRef(false);
@@ -325,6 +326,13 @@ function AskContent({
 
   // The draft outlives the sheet (per request, like Reply): closing and
   // opening the same ask brings the note and its selection back.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const leaving = useRef(false);
   const hasDraft = open && noteText.length > 0;
   const anchor = useRef<View>(null);
@@ -361,6 +369,7 @@ function AskContent({
   /** Closes the sheet once (and the viewer over it, if any), deleting or keeping the draft. */
   const leave = useCallback(
     (choice: "delete" | "save", action?: NavigationAction) => {
+      if (busy.current) return;
       if (choice === "delete") saveAskDraft(id, { note: "", selected: [] });
       if (leaving.current) return;
       leaving.current = true;
@@ -386,6 +395,7 @@ function AskContent({
     return setLeaveGuard(route.key, {
       ask: async () => {
         if (leaving.current) return true;
+        if (busy.current) return false;
         const choice = await askAboutDraft();
         if (choice === "keep") return false;
         leave(choice);
@@ -402,6 +412,7 @@ function AskContent({
   }, [askAboutDraft, hasDraft, leave, route.key]);
 
   const close = () => {
+    if (busy.current) return;
     leaving.current = !hasDraft;
     router.back();
   };
@@ -483,12 +494,16 @@ function AskContent({
         if (settled) settleRequests([settled]);
         haptic.warning();
         saveAskDraft(id, { note: "", selected: [] });
-        await refresh();
-        const reason = settled ? closedFromOutcome(settled.outcome) : null;
-        Alert.alert(
-          "Answer Not Sent",
-          reason ? NOT_SENT[reason] : "It’s no longer waiting for an answer.",
-        );
+        if (mounted.current) {
+          await refresh();
+          const reason = settled ? closedFromOutcome(settled.outcome) : null;
+          if (mounted.current) {
+            Alert.alert(
+              "Answer Not Sent",
+              reason ? NOT_SENT[reason] : "It’s no longer waiting for an answer.",
+            );
+          }
+        }
         return;
       }
       // No list animation: this sheet is closing (DESIGN 3.9). The Inbox row
@@ -510,13 +525,17 @@ function AskContent({
         markInteractionHandled(item, given.action, given.text);
         AccessibilityInfo.announceForAccessibility(words);
       }
-      leaving.current = true;
-      router.back();
+      if (!leaving.current && mounted.current) {
+        leaving.current = true;
+        if (!closeSheetsFrom(route.key) && navigation.isFocused()) {
+          navigation.goBack();
+        }
+      }
     } catch (error) {
-      alertFailure("Couldn’t Send Answer", answerFailure(error));
+      if (mounted.current) alertFailure("Couldn’t Send Answer", answerFailure(error));
     } finally {
       busy.current = false;
-      setSending(null);
+      if (mounted.current) setSending(null);
     }
   };
 
@@ -573,27 +592,53 @@ function AskContent({
   // commit slot trailing and prominent, above the keyboard (DESIGN 3.12 rule 7,
   // like Reply). One opened after it closed only reads: Close trailing.
   const readOnly =
-    openedOpen === false || loaded === "missing" || loaded === "network" || loaded === "failed";
+    effectiveOpenedOpen === false ||
+    loaded === "missing" ||
+    loaded === "network" ||
+    loaded === "failed";
   return (
     <>
       {readOnly ? (
         <Stack.Toolbar placement="right">
-          <Stack.Toolbar.Button accessibilityLabel="Close" icon="xmark" onPress={close} />
+          <Stack.Toolbar.Button
+            accessibilityLabel="Close"
+            disabled={sending !== null}
+            icon="xmark"
+            onPress={close}
+          />
         </Stack.Toolbar>
       ) : (
         <Stack.Toolbar placement="left">
           {hasDraft ? (
             // With a note, Cancel asks from the button itself, like Reply's.
-            <Stack.Toolbar.Menu accessibilityLabel="Cancel" icon="xmark">
-              <Stack.Toolbar.MenuAction destructive icon="trash" onPress={() => leave("delete")}>
+            <Stack.Toolbar.Menu
+              accessibilityLabel="Cancel"
+              disabled={sending !== null}
+              icon="xmark"
+            >
+              <Stack.Toolbar.MenuAction
+                destructive
+                disabled={sending !== null}
+                icon="trash"
+                onPress={() => leave("delete")}
+              >
                 Delete Draft
               </Stack.Toolbar.MenuAction>
-              <Stack.Toolbar.MenuAction icon="tray.and.arrow.down" onPress={() => leave("save")}>
+              <Stack.Toolbar.MenuAction
+                disabled={sending !== null}
+                icon="tray.and.arrow.down"
+                onPress={() => leave("save")}
+              >
                 Save Draft
               </Stack.Toolbar.MenuAction>
             </Stack.Toolbar.Menu>
           ) : (
-            <Stack.Toolbar.Button accessibilityLabel="Cancel" icon="xmark" onPress={close} />
+            <Stack.Toolbar.Button
+              accessibilityLabel="Cancel"
+              disabled={sending !== null}
+              icon="xmark"
+              onPress={close}
+            />
           )}
         </Stack.Toolbar>
       )}
@@ -650,10 +695,10 @@ function AskContent({
         ) : (
           <>
             <Header
-              closed={openedOpen === true ? closed : null}
+              closed={effectiveOpenedOpen === true ? closed : null}
               item={item}
               now={now}
-              openedOpen={openedOpen !== false}
+              openedOpen={effectiveOpenedOpen !== false}
               stacked={stacked}
             />
             <AttachmentsSection attachments={ask.attachments} onOpen={openAttachment} />
@@ -683,7 +728,7 @@ function AskContent({
                 <SessionRow context={ask.context} sourceName={item.sourceName} />
               </Section>
             ) : null}
-            {openedOpen ? (
+            {effectiveOpenedOpen ? (
               <AnswerSection
                 binary={binary}
                 choose={choose}
@@ -699,7 +744,7 @@ function AskContent({
             ) : (
               <ClosedAnswer item={item} now={now} />
             )}
-            {openedOpen ? (
+            {effectiveOpenedOpen ? (
               <Section footer="Ask for More Context sends your note too.">
                 <ActionRow
                   accessibilityHint="Tells the agent you need more before you answer"
@@ -732,9 +777,11 @@ function useDeviceId(): string | null {
   const [deviceId, setDeviceId] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    void SecureStore.getItemAsync(DEVICE_ID_KEY).then((value) => {
-      if (live) setDeviceId(value);
-    });
+    void SecureStore.getItemAsync(DEVICE_ID_KEY)
+      .catch(() => null)
+      .then((value) => {
+        if (live) setDeviceId(value);
+      });
     return () => {
       live = false;
     };
@@ -887,7 +934,7 @@ function AnswerSection({
         multiline
         onChangeText={onNote}
         placeholder={reply ? "Write a reply" : "Add a note"}
-        placeholderTextColor={colors.placeholder}
+        placeholderTextColor={colors.secondaryLabel}
         ref={input}
         scrollEnabled={false}
         selectionColor={palette.accent}

@@ -1,4 +1,5 @@
 import type { CriticalAlertState } from "@hark/contracts";
+import * as Notifications from "expo-notifications";
 import { Stack } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useState } from "react";
@@ -10,6 +11,7 @@ import {
 } from "../src/lib/critical-alerts";
 import { deviceNoun, isPad } from "../src/lib/layout";
 import { backOr } from "../src/lib/navigation";
+import { type NotificationPermission, notificationPermission } from "../src/lib/setup";
 import { List } from "../src/ui/list";
 import { Text } from "../src/ui/text";
 import { colors, metrics, palette, radius, space } from "../src/ui/tokens";
@@ -39,29 +41,65 @@ function stateLine(state: CriticalAlertState): string | null {
 export default function CriticalAlertsSheet() {
   const enabled = criticalAlertsEnabled();
   const [state, setState] = useState<CriticalAlertState | null>(null);
+  const [notifications, setNotifications] = useState<NotificationPermission | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    const read = () => void readCriticalAlertState().then(setState);
+    let active = true;
+    const read = () => {
+      void Promise.all([readCriticalAlertState(), Notifications.getPermissionsAsync()]).then(
+        ([criticalState, permission]) => {
+          if (!active) return;
+          setState(criticalState);
+          setNotifications(notificationPermission(permission));
+        },
+      );
+    };
     read();
     // Back from iOS Settings: show what changed there.
     const appState = AppState.addEventListener("change", (next) => {
       if (next === "active") read();
     });
-    return () => appState.remove();
+    return () => {
+      active = false;
+      appState.remove();
+    };
   }, []);
 
   const allow = async () => {
     setBusy(true);
     try {
-      setState(await requestCriticalAlerts());
+      if (notifications === "undetermined") {
+        const base = await Notifications.requestPermissionsAsync({
+          ios: { allowAlert: true, allowBadge: true, allowSound: true },
+        });
+        const baseState = notificationPermission(base);
+        setNotifications(baseState);
+        if (baseState !== "granted") {
+          setState(await readCriticalAlertState());
+          return;
+        }
+      }
+      const next = await requestCriticalAlerts();
+      const permission = await Notifications.getPermissionsAsync();
+      setNotifications(notificationPermission(permission));
+      setState(next);
     } finally {
       setBusy(false);
     }
   };
 
-  const shown: CriticalAlertState | null = !enabled ? "unavailable" : state;
-  const line = shown ? stateLine(shown) : null;
+  const notificationsOff = enabled && notifications === "denied" && state !== "authorized";
+  const shown: CriticalAlertState | null = !enabled
+    ? "unavailable"
+    : notifications !== null
+      ? state
+      : null;
+  const line = notificationsOff
+    ? "Notifications are off. Turn them on in Settings › Notifications › Hark first, then come back to allow Critical Alerts."
+    : shown
+      ? stateLine(shown)
+      : null;
 
   return (
     <>
@@ -110,16 +148,7 @@ export default function CriticalAlertsSheet() {
       {shown ? (
         <Stack.Toolbar placement="bottom">
           <Stack.Toolbar.Spacer />
-          {shown === "notDetermined" ? (
-            <Stack.Toolbar.Button
-              disabled={busy}
-              onPress={() => void allow()}
-              tintColor={palette.accent}
-              variant="prominent"
-            >
-              Allow Critical Alerts
-            </Stack.Toolbar.Button>
-          ) : shown === "denied" ? (
+          {notificationsOff || shown === "denied" ? (
             <Stack.Toolbar.Button
               accessibilityHint="Opens Hark in the Settings app"
               onPress={() => void Linking.openSettings()}
@@ -127,6 +156,15 @@ export default function CriticalAlertsSheet() {
               variant="prominent"
             >
               Open Settings
+            </Stack.Toolbar.Button>
+          ) : shown === "notDetermined" ? (
+            <Stack.Toolbar.Button
+              disabled={busy}
+              onPress={() => void allow()}
+              tintColor={palette.accent}
+              variant="prominent"
+            >
+              Allow Critical Alerts
             </Stack.Toolbar.Button>
           ) : (
             <Stack.Toolbar.Button

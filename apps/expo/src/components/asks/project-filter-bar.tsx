@@ -113,7 +113,7 @@ function FilterCapsule({
       accessibilityLabel={`${label}, ${count} open`}
       accessibilityRole="tab"
       accessibilityState={{ selected }}
-      hitSlop={4}
+      hitSlop={{ top: 5, bottom: 5, left: 4, right: 4 }}
       onPress={onPress}
       style={({ pressed }) => [
         styles.capsule,
@@ -148,12 +148,14 @@ function FilterCapsule({
 const styles = StyleSheet.create({
   wrapper: {
     flexShrink: 0,
-    paddingBottom: space.s,
+    marginTop: -5,
+    paddingBottom: space.s - 5,
   },
   row: {
     flexDirection: "row",
     alignItems: "center",
     gap: space.xs,
+    paddingVertical: 5,
   },
   capsule: {
     flexDirection: "row",

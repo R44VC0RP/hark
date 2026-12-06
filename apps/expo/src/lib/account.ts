@@ -5,9 +5,11 @@ import * as SecureStore from "expo-secure-store";
 import { Alert, Platform } from "react-native";
 import { trackAppEvent, trackOnboardingCompleted } from "./analytics";
 import { api } from "./api";
+import { resetDirectory } from "./app-directory";
 import { authClient } from "./auth";
 import { readCriticalAlertState } from "./critical-alerts";
 import { alertFailure } from "./haptics";
+import { resetInboxCache } from "./inbox-cache";
 import {
   clearInteractionResponses,
   DEVICE_ID_KEY,
@@ -15,10 +17,11 @@ import {
   registerInteractionCategories,
 } from "./interactions";
 import { deviceNoun, isPad } from "./layout";
-import { refreshLiveActivityTokenSync } from "./live-activities";
+import { endLiveActivities, refreshLiveActivityTokenSync } from "./live-activities";
 import { leaveAppTo } from "./navigation";
 import { clearSetupChoices } from "./setup";
 import { PENDING_JOIN_CODE_KEY } from "./teams";
+import { clearAppCache } from "./web-apps";
 import { clearAllWebsiteData } from "./website-data";
 
 /**
@@ -32,6 +35,18 @@ export const EXPO_TOKEN_KEY = "hark.device.expoPushToken";
 /** This device's APNs token, when iOS gave one. */
 export const APNS_TOKEN_KEY = "hark.device.apnsToken";
 
+/** Incremented on sign-out/account deletion so an in-flight registration never writes back. */
+let authGeneration = 0;
+const registrationControllers = new Set<AbortController>();
+let signOutInFlight = false;
+let deleteInFlight = false;
+
+function invalidateRegistrations(): void {
+  authGeneration += 1;
+  for (const controller of registrationControllers) controller.abort();
+  registrationControllers.clear();
+}
+
 /**
  * Registers this device for pushes (or refreshes its registration): push
  * tokens, notification actions and Critical Alerts state, then stores what
@@ -39,6 +54,7 @@ export const APNS_TOKEN_KEY = "hark.device.apnsToken";
  * a set-up device runs it in the background. Throws when it fails.
  */
 export async function registerThisDevice(): Promise<void> {
+  const generation = authGeneration;
   void trackAppEvent("device_registration_started", { path: "/home" });
   try {
     if (!Device.isDevice) {
@@ -61,26 +77,42 @@ export async function registerThisDevice(): Promise<void> {
 
     await registerInteractionCategories();
     const criticalAlerts = await readCriticalAlertState().catch(() => undefined);
-    const registered = await api.registerDevice({
-      expoPushToken: expoToken,
-      ...(apns ? { apnsToken: apns } : {}),
-      platform: "ios",
-      deviceName: Device.deviceName ?? undefined,
-      interactionSchemaVersion: 1,
-      ...(!isPad && Number.parseFloat(String(Platform.Version)) >= 17
-        ? { liveActivityInteractionVersion: 1 as const }
-        : {}),
-      ...(criticalAlerts ? { criticalAlerts } : {}),
-    });
+    if (generation !== authGeneration) return;
+
+    const controller = new AbortController();
+    registrationControllers.add(controller);
+    let registered: { device: { id: string } };
+    try {
+      registered = await api.registerDevice(
+        {
+          expoPushToken: expoToken,
+          ...(apns ? { apnsToken: apns } : {}),
+          platform: "ios",
+          deviceName: Device.deviceName ?? undefined,
+          interactionSchemaVersion: 1,
+          ...(!isPad && Number.parseFloat(String(Platform.Version)) >= 17
+            ? { liveActivityInteractionVersion: 1 as const }
+            : {}),
+          ...(criticalAlerts ? { criticalAlerts } : {}),
+        },
+        { signal: controller.signal },
+      );
+    } finally {
+      registrationControllers.delete(controller);
+    }
+    if (generation !== authGeneration) return;
 
     const kc = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY };
     await SecureStore.setItemAsync(EXPO_TOKEN_KEY, expoToken, kc);
+    if (generation !== authGeneration) return;
     await SecureStore.setItemAsync(DEVICE_ID_KEY, registered.device.id, kc);
+    if (generation !== authGeneration) return;
     if (apns) {
       await SecureStore.setItemAsync(APNS_TOKEN_KEY, apns, kc);
     } else {
       await SecureStore.deleteItemAsync(APNS_TOKEN_KEY);
     }
+    if (generation !== authGeneration) return;
 
     void trackAppEvent("device_registration_completed", {
       path: "/home",
@@ -90,6 +122,7 @@ export async function registerThisDevice(): Promise<void> {
     void flushInteractionResponses();
     refreshLiveActivityTokenSync(registered.device.id);
   } catch (error) {
+    if (generation !== authGeneration) return;
     void trackAppEvent("device_registration_completed", { path: "/home", outcome: "failed" });
     throw error;
   }
@@ -119,29 +152,53 @@ async function unregisterPushToken(): Promise<void> {
  * Notifications), so the next account starts Set Up afresh.
  */
 async function clearDevice(): Promise<void> {
+  invalidateRegistrations();
   clearSetupChoices();
+  resetInboxCache();
+  resetDirectory();
+  clearAppCache();
   await Promise.all([
     SecureStore.deleteItemAsync(EXPO_TOKEN_KEY),
     SecureStore.deleteItemAsync(APNS_TOKEN_KEY),
     SecureStore.deleteItemAsync(DEVICE_ID_KEY),
     clearInteractionResponses(),
+    endLiveActivities(),
     Notifications.setBadgeCountAsync(0).catch(() => {}),
     clearAllWebsiteData(),
   ]);
 }
 
-async function signOut(): Promise<void> {
+async function signOut(onFailed?: () => void): Promise<void> {
+  if (signOutInFlight) return;
+  signOutInFlight = true;
+  invalidateRegistrations();
+  let unregistered = false;
   try {
-    await unregisterPushToken();
-  } catch {
-    // Best effort: the server also deactivates stale tokens.
+    try {
+      await unregisterPushToken();
+      unregistered = true;
+    } catch {
+      // Best effort: the server also deactivates stale tokens.
+    }
+    const result = await authClient.signOut();
+    if (result?.error) {
+      throw new Error(result.error.message ?? "Sign out was not completed.");
+    }
+    await clearDevice();
+    leaveAppTo("/");
+  } catch (error) {
+    if (unregistered) void registerThisDevice().catch(() => {});
+    onFailed?.();
+    alertFailure("Couldn’t Sign Out", error);
+  } finally {
+    signOutInFlight = false;
   }
-  await clearDevice();
-  await authClient.signOut().catch(() => {});
-  leaveAppTo("/");
 }
 
-async function deleteAccount(): Promise<void> {
+async function deleteAccount(onFailed?: () => void): Promise<void> {
+  if (deleteInFlight) return;
+  deleteInFlight = true;
+  invalidateRegistrations();
   try {
     // Device rows cascade on user deletion; never unregister first or a failed
     // deletion silently leaves the account active with broken notifications.
@@ -152,7 +209,10 @@ async function deleteAccount(): Promise<void> {
     await clearDevice();
     leaveAppTo("/");
   } catch (error) {
+    onFailed?.();
     alertFailure("Couldn’t Delete Account", error);
+  } finally {
+    deleteInFlight = false;
   }
 }
 
@@ -161,15 +221,15 @@ async function deleteAccount(): Promise<void> {
  * person confirms, so the screen can show progress while the device is
  * unregistered (a moment on a good network).
  */
-export function confirmSignOut(onSigningOut?: () => void): void {
+export function confirmSignOut(onSigningOut?: () => void, onSignOutFailed?: () => void): void {
   Alert.alert("Sign Out?", `This ${deviceNoun} will stop receiving notifications.`, [
     { text: "Cancel", style: "cancel" },
     {
       text: "Sign Out",
       style: "destructive",
       onPress: () => {
-        onSigningOut?.();
-        void signOut();
+        if (typeof onSigningOut === "function") onSigningOut();
+        void signOut(typeof onSignOutFailed === "function" ? onSignOutFailed : undefined);
       },
     },
   ]);
@@ -189,7 +249,11 @@ export function confirmSwitchAccount(code: string, email: string): void {
         text: "Sign Out",
         style: "destructive",
         onPress: () => {
-          void SecureStore.setItemAsync(PENDING_JOIN_CODE_KEY, code).then(() => signOut());
+          void SecureStore.setItemAsync(PENDING_JOIN_CODE_KEY, code).then(() =>
+            signOut(() => {
+              void SecureStore.deleteItemAsync(PENDING_JOIN_CODE_KEY).catch(() => {});
+            }),
+          );
         },
       },
     ],
@@ -197,13 +261,20 @@ export function confirmSwitchAccount(code: string, email: string): void {
 }
 
 /** Asks "Delete Account?" and permanently deletes the account. */
-export function confirmDeleteAccount(): void {
+export function confirmDeleteAccount(onDeleting?: () => void, onDeleteFailed?: () => void): void {
   Alert.alert(
     "Delete Account?",
     "This permanently deletes your services, activity history and registered devices. This can’t be undone.",
     [
       { text: "Cancel", style: "cancel" },
-      { text: "Delete Account", style: "destructive", onPress: () => void deleteAccount() },
+      {
+        text: "Delete Account",
+        style: "destructive",
+        onPress: () => {
+          if (typeof onDeleting === "function") onDeleting();
+          void deleteAccount(typeof onDeleteFailed === "function" ? onDeleteFailed : undefined);
+        },
+      },
     ],
   );
 }

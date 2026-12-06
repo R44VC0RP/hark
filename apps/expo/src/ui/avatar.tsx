@@ -18,13 +18,13 @@ interface ImageTileProps {
 }
 
 function ImageTile({ name, url, size, borderRadius }: ImageTileProps) {
-  const [failed, setFailed] = useState(false);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const frame = { width: size, height: size, borderRadius };
-  if (url && !failed) {
+  if (url && failedUrl !== url) {
     return (
       <Image
         accessibilityIgnoresInvertColors
-        onError={() => setFailed(true)}
+        onError={() => setFailedUrl(url)}
         source={{ uri: url }}
         style={[styles.image, frame]}
       />

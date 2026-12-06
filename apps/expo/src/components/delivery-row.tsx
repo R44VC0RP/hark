@@ -19,7 +19,9 @@ const DOT_RING = 2;
 function statusColor(status: string): ColorName {
   if (status === "accepted" || status === "delivered") return "accent";
   if (status === "failed") return "danger";
-  if (status === "partial" || status === "withdraw_partial") return "warning";
+  if (status === "partial" || status === "withdraw_partial" || status === "withdraw_processing") {
+    return "warning";
+  }
   return "placeholder";
 }
 
@@ -28,6 +30,7 @@ export function deliveryStatus(event: EventDto): string {
   if (event.status === "accepted" || event.status === "delivered") {
     return `Delivered to ${event.deliveredCount} ${event.deliveredCount === 1 ? "device" : "devices"}`;
   }
+  if (event.status === "withdraw_processing") return "Withdrawing…";
   if (event.status === "withdrawn") return "Withdrawal requested";
   if (event.status === "withdraw_partial") return "Withdrawal partially accepted";
   if (event.status === "partial") return "Partially delivered";

@@ -22,7 +22,7 @@ const associatedDomains = process.env.HARK_ASSOCIATED_DOMAINS === "1";
 export default ({ config: _config }: ConfigContext): ExpoConfig => ({
   name: "Hark",
   slug: "hark",
-  version: "1.4",
+  version: "1.4.1",
   icon: "./assets/icon.png",
   scheme: "hark",
   orientation: "portrait",
@@ -38,7 +38,13 @@ export default ({ config: _config }: ConfigContext): ExpoConfig => ({
     deploymentTarget: "26.0",
     usesAppleSignIn: true,
     ...(associatedDomains
-      ? { associatedDomains: ["applinks:hark.fyi", "applinks:hark.ryan.ceo"] }
+      ? {
+          associatedDomains: [
+            "applinks:hark.fyi",
+            "applinks:www.hark.fyi",
+            "applinks:hark.ryan.ceo",
+          ],
+        }
       : {}),
     icon: "./assets/icon.png",
     supportsTablet: true,
@@ -196,6 +202,7 @@ export default ({ config: _config }: ConfigContext): ExpoConfig => ({
         appleTeamId: process.env.APPLE_TEAM_ID ?? "9G68SMNHEU",
       },
     ],
+    "./plugins/with-ios-aps-environment",
   ],
   extra: {
     /** Read by the app to decide whether to offer the Critical Alerts prompt. */

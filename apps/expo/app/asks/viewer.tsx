@@ -120,6 +120,10 @@ export default function AttachmentViewer() {
   const start = attachment ? Math.max(0, media.indexOf(attachment)) : 0;
   const page = index ?? start;
   const current = media.length > 0 ? (media[page] ?? attachment) : attachment;
+  const effectiveImmersive = immersive && current?.kind !== "video";
+  useEffect(() => {
+    if (immersive && current?.kind === "video") setImmersive(false);
+  }, [current?.kind, immersive]);
   const title =
     media.length > 1
       ? `${page + 1} of ${media.length}`
@@ -131,12 +135,12 @@ export default function AttachmentViewer() {
     <>
       <Stack.Screen
         options={{
-          title: immersive ? "" : title,
+          title: effectiveImmersive ? "" : title,
           ...(media.length > 0 ? { scrollEdgeEffects: MEDIA_EDGES } : {}),
         }}
       />
-      <StatusBar animated style={immersive ? "light" : "dark"} />
-      {immersive ? null : (
+      <StatusBar animated style={effectiveImmersive ? "light" : "dark"} />
+      {effectiveImmersive ? null : (
         <Stack.Toolbar placement="left">
           <Stack.Toolbar.Button
             accessibilityLabel="Close"
@@ -145,7 +149,7 @@ export default function AttachmentViewer() {
           />
         </Stack.Toolbar>
       )}
-      {current?.path && !immersive ? (
+      {current?.path && !effectiveImmersive ? (
         <Stack.Toolbar placement="right">
           <Stack.Toolbar.Button
             accessibilityLabel="Share"
@@ -176,7 +180,7 @@ export default function AttachmentViewer() {
         </Centered>
       ) : media.length > 0 ? (
         <MediaPages
-          immersive={immersive}
+          immersive={effectiveImmersive}
           media={media}
           onPage={setIndex}
           onToggleChrome={() => setImmersive((value) => !value)}
@@ -253,6 +257,16 @@ function MediaPages({
 }) {
   const { width, height } = useWindowDimensions();
   const [active, setActive] = useState(start);
+  const listRef = useRef<FlatList<AskAttachmentDto>>(null);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const prevWidthRef = useRef(width);
+  useEffect(() => {
+    if (width === prevWidthRef.current) return;
+    prevWidthRef.current = width;
+    if (width <= 0) return;
+    listRef.current?.scrollToOffset({ offset: width * activeRef.current, animated: false });
+  }, [width]);
   const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ViewToken[] }) => {
     const first = viewableItems[0];
     if (first?.index != null) {
@@ -263,6 +277,7 @@ function MediaPages({
   return (
     <FlatList
       contentInsetAdjustmentBehavior="never"
+      ref={listRef}
       data={media}
       extraData={immersive}
       getItemLayout={(_, index) => ({ length: width, offset: width * index, index })}
@@ -422,17 +437,19 @@ function ImagePage({
         onPress={onPress}
         style={[styles.mediaBox, { width, height, paddingTop: box.top, paddingBottom: box.bottom }]}
       >
-        <Image
-          accessibilityIgnoresInvertColors
-          onError={() => setBroken(true)}
-          onLoad={(event) => {
-            const { width: w, height: h } = event.nativeEvent.source;
-            if (w > 0 && h > 0) setNatural({ width: w, height: h });
-          }}
-          resizeMode="contain"
-          source={{ uri: state.uri }}
-          style={[shown, natural && !immersive ? styles.outlined : null]}
-        />
+        <View pointerEvents="none">
+          <Image
+            accessibilityIgnoresInvertColors
+            onError={() => setBroken(true)}
+            onLoad={(event) => {
+              const { width: w, height: h } = event.nativeEvent.source;
+              if (w > 0 && h > 0) setNatural({ width: w, height: h });
+            }}
+            resizeMode="contain"
+            source={{ uri: state.uri }}
+            style={[shown, natural && !immersive ? styles.outlined : null]}
+          />
+        </View>
       </Pressable>
     </ScrollView>
   );
@@ -635,10 +652,13 @@ function TextPage({ attachment }: { attachment: AskAttachmentDto }) {
   const { state, retry } = useDownloadWhen(attachment, true);
   const [blocks, setBlocks] = useState<string[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const [readAttempt, setReadAttempt] = useState(0);
   const uri = state.status === "ready" ? state.uri : null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: readAttempt explicitly retries reading a cached file.
   useEffect(() => {
     if (!uri) return;
     let current = true;
+    setFailed(false);
     new File(uri).text().then(
       (value) => {
         if (current) setBlocks(textBlocks(value));
@@ -650,7 +670,7 @@ function TextPage({ attachment }: { attachment: AskAttachmentDto }) {
     return () => {
       current = false;
     };
-  }, [uri]);
+  }, [readAttempt, uri]);
   if (blocks !== null) {
     return (
       <FlatList
@@ -678,6 +698,7 @@ function TextPage({ attachment }: { attachment: AskAttachmentDto }) {
           message="The file couldn’t be read as text. Share it to open it elsewhere."
           onAction={() => {
             setFailed(false);
+            setReadAttempt((value) => value + 1);
             retry();
           }}
           symbol="exclamationmark.triangle"

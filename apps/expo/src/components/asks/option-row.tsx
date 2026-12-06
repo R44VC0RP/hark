@@ -88,7 +88,8 @@ export function OptionRow({
     <Cell
       accessibilityHint={recommended ? "Recommended" : undefined}
       accessibilityLabel={spoken(label, detail)}
-      accessibilityState={{ selected, disabled: Boolean(disabled) }}
+      accessibilityRole={multiple ? "checkbox" : "radio"}
+      accessibilityState={{ selected, checked: selected, disabled: Boolean(disabled) }}
       accessible
       disabled={disabled}
       minHeight={detail ? metrics.rowMinHeightSubtitle : metrics.rowMinHeight}

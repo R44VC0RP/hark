@@ -23,7 +23,9 @@ export function ShellLiveActivityStyle(
   const status = props.privacyMode === "private" ? "In progress" : props.status;
   const detail = props.privacyMode === "private" ? undefined : props.detail;
   const interaction = props.interaction;
-  const prompt = interaction ? interaction.prompt : (detail ?? status);
+  const isPending = interaction?.state === "pending";
+  const prompt = isPending && interaction ? interaction.prompt : status;
+  const comment = isPending ? "# reply required to continue" : detail ? `# ${detail}` : undefined;
   const previewInteraction = props.labInteractionPreview === true;
   const harkInteractionId =
     environment.harkInteractionId ??
@@ -35,7 +37,7 @@ export function ShellLiveActivityStyle(
   const harkInteractionDeliveryId =
     environment.harkInteractionDeliveryId ?? (previewInteraction ? "lab-delivery" : undefined);
   const canRespond =
-    interaction?.state === "pending" &&
+    isPending &&
     harkInteractionId !== undefined &&
     harkInteractionCredential !== undefined &&
     harkInteractionDeviceId !== undefined &&
@@ -127,15 +129,17 @@ export function ShellLiveActivityStyle(
         </Text>
         <Spacer />
       </HStack>
-      <Text
-        modifiers={[
-          font({ size: 11, design: "monospaced" }),
-          foregroundStyle("#4E5C52"),
-          lineLimit(1),
-        ]}
-      >
-        # reply required to continue
-      </Text>
+      {comment ? (
+        <Text
+          modifiers={[
+            font({ size: 11, design: "monospaced" }),
+            foregroundStyle("#4E5C52"),
+            lineLimit(1),
+          ]}
+        >
+          {comment}
+        </Text>
+      ) : null}
       {actions}
     </VStack>
   );

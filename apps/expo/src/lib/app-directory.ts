@@ -4,7 +4,7 @@ import * as Notifications from "expo-notifications";
 import { usePathname } from "expo-router";
 import { useEffect, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
-import { api, type OncallMeDto } from "./api";
+import { ApiError, api, type OncallMeDto } from "./api";
 import { isLater } from "./asks";
 import {
   previewApps,
@@ -47,6 +47,8 @@ let queued: Promise<Directory> | null = null;
 let lastRefreshAt = 0;
 /** Loads started so far; numbers each load. */
 let loadsStarted = 0;
+/** Incremented on reset so in-flight loads from a prior account are ignored. */
+let directoryGeneration = 0;
 const listeners = new Set<() => void>();
 
 /**
@@ -81,6 +83,19 @@ function subscribe(listener: () => void) {
 
 function notify() {
   for (const listener of listeners) listener();
+}
+
+/** Clears cached directory state on sign-out or account deletion. */
+export function resetDirectory(): void {
+  directoryGeneration += 1;
+  current = null;
+  currentJson = "";
+  failed = false;
+  inflight = null;
+  queued = null;
+  lastRefreshAt = 0;
+  unreadChanges.clear();
+  notify();
 }
 
 /** Publishes a snapshot; an identical one keeps the old object, so nothing re-renders. */
@@ -128,18 +143,22 @@ export function publishInboxCounts(counts: { unread: number; waiting: number }):
  * so the badges never wait for the next poll.
  */
 export function changeUnreadCount<T>(delta: number, request: Promise<T>): Promise<T> {
+  const generation = directoryGeneration;
   const change: UnreadChange = { delta, includedFrom: Number.POSITIVE_INFINITY };
   unreadChanges.add(change);
   shiftUnread(delta);
   return request.then(
     (result) => {
+      if (generation !== directoryGeneration) return result;
       change.includedFrom = loadsStarted + 1;
       void refreshDirectory().catch(() => {});
       return result;
     },
     (error: unknown) => {
-      unreadChanges.delete(change);
-      shiftUnread(-delta);
+      if (generation === directoryGeneration) {
+        unreadChanges.delete(change);
+        shiftUnread(-delta);
+      }
       throw error;
     },
   );
@@ -188,10 +207,12 @@ async function loadDirectory(
     api.listPendingInteractions().catch(() => null),
     api.listInboxProjects().catch(() => null),
     // Older servers 404 here; team sections and on-call stay hidden.
-    api.listTeams().catch(() => null),
+    api.listTeams().catch((error: unknown) => {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
+    }),
     api.getMyOncall().catch(() => null),
   ]);
-  cacheApps(appResult.apps);
   return {
     directory: {
       apps: appResult.apps,
@@ -215,13 +236,18 @@ async function loadDirectory(
 export function refreshDirectory(): Promise<Directory> {
   if (queued) return queued;
   if (inflight) {
-    queued = inflight
+    const generation = directoryGeneration;
+    const next = inflight
       .catch(() => undefined)
       .then(() => {
-        queued = null;
+        if (queued === next) queued = null;
+        if (generation !== directoryGeneration) {
+          throw new Error("Directory reset");
+        }
         return startLoad();
       });
-    return queued;
+    queued = next;
+    return next;
   }
   return startLoad();
 }
@@ -229,8 +255,11 @@ export function refreshDirectory(): Promise<Directory> {
 function startLoad(): Promise<Directory> {
   lastRefreshAt = Date.now();
   const loadNumber = ++loadsStarted;
+  const generation = directoryGeneration;
   const task = loadDirectory(simulatorPreview)
     .then(({ directory: loaded, countsLoaded }) => {
+      if (generation !== directoryGeneration) return loaded;
+      cacheApps(loaded.apps);
       for (const change of unreadChanges) {
         if (change.includedFrom <= loadNumber) unreadChanges.delete(change);
       }
@@ -244,14 +273,14 @@ function startLoad(): Promise<Directory> {
       return directory;
     })
     .catch((error: unknown) => {
-      if (!failed) {
+      if (generation === directoryGeneration && !failed) {
         failed = true;
         notify();
       }
       throw error;
     })
     .finally(() => {
-      inflight = null;
+      if (inflight === task) inflight = null;
     });
   inflight = task;
   return task;

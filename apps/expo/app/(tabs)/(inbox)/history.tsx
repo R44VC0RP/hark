@@ -92,7 +92,14 @@ export default function HistoryScreen() {
       }
       if (!sequence.isCurrent(token)) return;
       page.current = pageIndex;
-      setItems((current) => (pageIndex === 0 ? result.items : [...current, ...result.items]));
+      setItems((current) => {
+        if (pageIndex === 0) return result.items;
+        const known = new Set(current.map((item) => `${item.kind}-${item.id}`));
+        return [
+          ...current,
+          ...result.items.filter((item) => !known.has(`${item.kind}-${item.id}`)),
+        ];
+      });
       setTotal(result.total);
       setStatus("idle");
     },
@@ -135,6 +142,7 @@ export default function HistoryScreen() {
 
   const choose = (value: Filter) => {
     if (value === filter) return;
+    setStatus("loading");
     setItems([]);
     setTotal(0);
     setFilter(value);

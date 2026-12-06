@@ -65,10 +65,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   listDevices: () => request<{ devices: DeviceDto[] }>("/api/devices"),
-  registerDevice: (input: DeviceRegisterInput) =>
+  registerDevice: (input: DeviceRegisterInput, options?: Pick<RequestInit, "signal">) =>
     request<{ device: { id: string } }>("/api/devices", {
       method: "POST",
       body: JSON.stringify(input),
+      ...options,
     }),
   reportAlertSettings: (input: DeviceAlertSettingsInput) =>
     request<{ device: DeviceDto }>("/api/devices/alert-settings", {
@@ -121,15 +122,25 @@ export const api = {
   listActiveActivities: () => request<{ activities: InboxLiveActivityDto[] }>("/api/activities"),
   listActivityFeed: (filter: "all" | InboxActivityKind, page: number) =>
     request<InboxActivityPageDto>(`/api/activity-feed?filter=${filter}&page=${page}`),
-  respondToInteraction: (id: string, input: InteractionResponseInput) =>
+  respondToInteraction: (
+    id: string,
+    input: InteractionResponseInput,
+    options?: Pick<RequestInit, "signal">,
+  ) =>
     request<{ interaction: InteractionDto }>(`/api/interactions/${id}/respond`, {
       method: "POST",
       body: JSON.stringify(input),
+      ...options,
     }),
-  respondToInteractionWithToken: (id: string, input: InteractionCredentialResponseInput) =>
+  respondToInteractionWithToken: (
+    id: string,
+    input: InteractionCredentialResponseInput,
+    options?: Pick<RequestInit, "signal">,
+  ) =>
     request<{ ok: true; status: string }>(`/api/interaction-responses/${id}/respond`, {
       method: "POST",
       body: JSON.stringify(input),
+      ...options,
     }),
   // Project inbox endpoints. Older or self-hosted servers 404 on these; the
   // app treats that as "no project inbox" and keeps the legacy behavior.
@@ -281,10 +292,11 @@ export const api = {
     }),
   getPage: (id: string) => request<{ page: OncallPageDto }>(`/api/pages/${encodeURIComponent(id)}`),
   /** 409 when someone else acknowledged first. */
-  acknowledgePage: (id: string) =>
+  acknowledgePage: (id: string, options?: Pick<RequestInit, "signal">) =>
     request<{ page: OncallPageDto }>(`/api/pages/${encodeURIComponent(id)}/acknowledge`, {
       method: "POST",
       body: JSON.stringify({}),
+      ...options,
     }),
   escalatePage: (id: string) =>
     request<{ page: OncallPageDto }>(`/api/pages/${encodeURIComponent(id)}/escalate`, {
@@ -297,10 +309,14 @@ export const api = {
       body: JSON.stringify(note ? { note } : {}),
     }),
   /** Lock-screen acknowledge with the push's one-shot token; needs no session. */
-  acknowledgePageWithToken: (id: string, responseToken: string) =>
+  acknowledgePageWithToken: (
+    id: string,
+    responseToken: string,
+    options?: Pick<RequestInit, "signal">,
+  ) =>
     request<{ ok: true; status: string }>(
       `/api/page-responses/${encodeURIComponent(id)}/acknowledge`,
-      { method: "POST", body: JSON.stringify({ responseToken }) },
+      { method: "POST", body: JSON.stringify({ responseToken }), ...options },
     ),
 };
 

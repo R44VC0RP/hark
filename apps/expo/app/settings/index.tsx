@@ -50,36 +50,52 @@ export default function SettingsScreen() {
   const [registered, setRegistered] = useState<boolean | null>(null);
   const [liveActivitiesCapable, setLiveActivitiesCapable] = useState<boolean | null>(null);
   const [appIcon, setAppIcon] = useState(() => appIconLabel(getAppIconName()));
-  // Shown on the row from the confirmation until the sheet leaves.
+  // Shown on the row from the confirmation until the sheet leaves (or fails).
   const [signingOut, setSigningOut] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   // At accessibility sizes on iPhone the avatar goes above the name, like `Row`'s
   // symbols, and the address breaks after "@" instead of inside a word.
   const above = useLeadingAbove();
   const breakable = useBreakable();
 
   const checkPermission = useCallback(() => {
-    void Notifications.getPermissionsAsync().then((permission) =>
-      setNotificationsAllowed(permission.granted),
-    );
+    void Notifications.getPermissionsAsync()
+      .then((permission) => setNotificationsAllowed(permission.granted))
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
+    let mounted = true;
     checkPermission();
     void Promise.all([
-      SecureStore.getItemAsync(DEVICE_ID_KEY),
-      api.listDevices().catch(() => ({ devices: [] })),
-    ]).then(([deviceId, result]) => {
-      setRegistered(Boolean(deviceId));
-      setLiveActivitiesCapable(
-        result.devices.find((registeredDevice) => registeredDevice.id === deviceId)
-          ?.liveActivitiesCapable ?? false,
-      );
-    });
+      SecureStore.getItemAsync(DEVICE_ID_KEY).catch(() => undefined),
+      api.listDevices().catch(() => null),
+    ])
+      .then(([deviceId, result]) => {
+        if (!mounted || deviceId === undefined) return;
+        setRegistered(Boolean(deviceId));
+        if (!deviceId) {
+          setLiveActivitiesCapable(false);
+          return;
+        }
+        if (result === null) {
+          setLiveActivitiesCapable(null);
+          return;
+        }
+        setLiveActivitiesCapable(
+          result.devices.find((registeredDevice) => registeredDevice.id === deviceId)
+            ?.liveActivitiesCapable ?? false,
+        );
+      })
+      .catch(() => {});
     // Back from the Settings app, where notifications may have been turned on.
     const appState = AppState.addEventListener("change", (state) => {
       if (state === "active") checkPermission();
     });
-    return () => appState.remove();
+    return () => {
+      mounted = false;
+      appState.remove();
+    };
   }, [checkPermission]);
 
   // Back from App Icon: show the icon chosen there.
@@ -185,11 +201,27 @@ export default function SettingsScreen() {
           <ActionRow
             accessibilityState={{ busy: signingOut }}
             destructive
-            disabled={signingOut}
-            onPress={() => confirmSignOut(() => setSigningOut(true))}
+            disabled={signingOut || deleting}
+            onPress={() =>
+              confirmSignOut(
+                () => setSigningOut(true),
+                () => setSigningOut(false),
+              )
+            }
             title={signingOut ? "Signing Out…" : "Sign Out"}
           />
-          <ActionRow destructive onPress={confirmDeleteAccount} title="Delete Account" />
+          <ActionRow
+            accessibilityState={{ busy: deleting }}
+            destructive
+            disabled={signingOut || deleting}
+            onPress={() =>
+              confirmDeleteAccount(
+                () => setDeleting(true),
+                () => setDeleting(false),
+              )
+            }
+            title={deleting ? "Deleting Account…" : "Delete Account"}
+          />
         </Section>
 
         <Text align="center" color="tertiaryLabel" style={styles.version} variant="footnote">

@@ -1,5 +1,14 @@
 import { type SFSymbol, SymbolView } from "expo-symbols";
-import { Fragment, memo, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  Fragment,
+  memo,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   AccessibilityInfo,
   type LayoutChangeEvent,
@@ -49,10 +58,81 @@ const HEADINGS: Record<number, { variant: TextVariant; weight?: "600" }> = {
 };
 
 type Tone = "label" | "secondaryLabel";
+type HorizontalTouchCallback = (active: boolean) => void;
 
-export const Markdown = memo(function Markdown({ source }: { source: string }) {
+const HorizontalTouchContext = createContext<HorizontalTouchCallback | undefined>(undefined);
+
+/**
+ * Tracks touch/drag state on horizontal code-block and table `ScrollView`s so an
+ * enclosing swipe gesture (such as `DeckCard`) yields horizontal drags to them.
+ */
+function useHorizontalTouchGuard() {
+  const onHorizontalTouchChange = useContext(HorizontalTouchContext);
+  const callbackRef = useRef(onHorizontalTouchChange);
+  callbackRef.current = onHorizontalTouchChange;
+  const stateRef = useRef({ touching: false, dragging: false, active: false });
+
+  const sync = () => {
+    const state = stateRef.current;
+    const next = state.touching || state.dragging;
+    if (next === state.active) return;
+    state.active = next;
+    callbackRef.current?.(next);
+  };
+
+  useEffect(
+    () => () => {
+      if (stateRef.current.active) {
+        stateRef.current.touching = false;
+        stateRef.current.dragging = false;
+        stateRef.current.active = false;
+        callbackRef.current?.(false);
+      }
+    },
+    [],
+  );
+
+  return {
+    onTouchStart: () => {
+      stateRef.current.touching = true;
+      sync();
+    },
+    onTouchEnd: () => {
+      stateRef.current.touching = false;
+      sync();
+    },
+    onTouchCancel: () => {
+      stateRef.current.touching = false;
+      sync();
+    },
+    onScrollBeginDrag: () => {
+      stateRef.current.dragging = true;
+      sync();
+    },
+    onScrollEndDrag: () => {
+      stateRef.current.dragging = false;
+      sync();
+    },
+    onMomentumScrollEnd: () => {
+      stateRef.current.dragging = false;
+      sync();
+    },
+  };
+}
+
+export const Markdown = memo(function Markdown({
+  source,
+  onHorizontalTouchChange,
+}: {
+  source: string;
+  onHorizontalTouchChange?: HorizontalTouchCallback;
+}) {
   const blocks = useMemo(() => markdownBlocks(source), [source]);
-  return <Blocks blocks={blocks} tone="label" />;
+  return (
+    <HorizontalTouchContext.Provider value={onHorizontalTouchChange}>
+      <Blocks blocks={blocks} tone="label" />
+    </HorizontalTouchContext.Provider>
+  );
 });
 
 /**
@@ -273,6 +353,7 @@ function itemText(item: ListItem): string {
 
 function CodeBlock({ code, lang }: { code: string; lang: string | null }) {
   const flash = useFlashWhenWider();
+  const horizontalTouch = useHorizontalTouchGuard();
   const copy = clipboard
     ? () => {
         clipboard.setString(code);
@@ -302,6 +383,12 @@ function CodeBlock({ code, lang }: { code: string; lang: string | null }) {
         horizontal
         onContentSizeChange={flash.onContentSizeChange}
         onLayout={flash.onLayout}
+        onMomentumScrollEnd={horizontalTouch.onMomentumScrollEnd}
+        onScrollBeginDrag={horizontalTouch.onScrollBeginDrag}
+        onScrollEndDrag={horizontalTouch.onScrollEndDrag}
+        onTouchCancel={horizontalTouch.onTouchCancel}
+        onTouchEnd={horizontalTouch.onTouchEnd}
+        onTouchStart={horizontalTouch.onTouchStart}
         ref={flash.ref}
       >
         <Text selectable style={styles.codeText} variant="callout">
@@ -385,6 +472,7 @@ export function columnWidths(
 function TableView({ table, tone }: { table: Extract<Block, { type: "table" }>; tone: Tone }) {
   const scale = useFontScale();
   const flash = useFlashWhenWider();
+  const horizontalTouch = useHorizontalTouchGuard();
   const [available, setAvailable] = useState(0);
   const cells = useMemo(
     () => [
@@ -403,6 +491,12 @@ function TableView({ table, tone }: { table: Extract<Block, { type: "table" }>; 
         setAvailable(Math.floor(event.nativeEvent.layout.width));
         flash.onLayout(event);
       }}
+      onMomentumScrollEnd={horizontalTouch.onMomentumScrollEnd}
+      onScrollBeginDrag={horizontalTouch.onScrollBeginDrag}
+      onScrollEndDrag={horizontalTouch.onScrollEndDrag}
+      onTouchCancel={horizontalTouch.onTouchCancel}
+      onTouchEnd={horizontalTouch.onTouchEnd}
+      onTouchStart={horizontalTouch.onTouchStart}
       ref={flash.ref}
       style={styles.table}
     >

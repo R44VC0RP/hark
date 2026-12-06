@@ -23,7 +23,9 @@ export function VerdictLiveActivityStyle(
   const status = props.privacyMode === "private" ? "In progress" : props.status;
   const detail = props.privacyMode === "private" ? undefined : props.detail;
   const interaction = props.interaction;
-  const prompt = interaction ? interaction.prompt : (detail ?? status);
+  const isPending = interaction?.state === "pending";
+  const header = isPending ? "\u201CHark\u201D requests approval" : status;
+  const prompt = isPending && interaction ? interaction.prompt : detail;
   const previewInteraction = props.labInteractionPreview === true;
   const harkInteractionId =
     environment.harkInteractionId ??
@@ -35,7 +37,7 @@ export function VerdictLiveActivityStyle(
   const harkInteractionDeliveryId =
     environment.harkInteractionDeliveryId ?? (previewInteraction ? "lab-delivery" : undefined);
   const canRespond =
-    interaction?.state === "pending" &&
+    isPending &&
     harkInteractionId !== undefined &&
     harkInteractionCredential !== undefined &&
     harkInteractionDeviceId !== undefined &&
@@ -113,14 +115,16 @@ export function VerdictLiveActivityStyle(
           foregroundStyle("#FFFFFF"),
         ]}
       >
-        {"\u201CHark\u201D requests approval"}
+        {header}
       </Text>
-      <Text
-        modifiers={[font({ textStyle: "subheadline" }), foregroundStyle("#EBEBF5"), lineLimit(2)]}
-      >
-        {prompt}
-      </Text>
-      <Divider />
+      {prompt ? (
+        <Text
+          modifiers={[font({ textStyle: "subheadline" }), foregroundStyle("#EBEBF5"), lineLimit(2)]}
+        >
+          {prompt}
+        </Text>
+      ) : null}
+      {actions ? <Divider /> : null}
       {actions}
     </VStack>
   );

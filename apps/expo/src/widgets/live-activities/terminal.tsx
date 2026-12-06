@@ -82,15 +82,6 @@ export function TerminalLiveActivityStyle(
           ]}
         />
       </HStack>
-      <Text
-        modifiers={[
-          font({ size: 15, weight: "semibold", design: "monospaced" }),
-          foregroundStyle(primary),
-          lineLimit(1),
-        ]}
-      >
-        {title}
-      </Text>
       <HStack spacing={6}>
         <Text
           modifiers={[
@@ -143,7 +134,14 @@ export function TerminalLiveActivityStyle(
   );
 
   const bannerSmall = (
-    <HStack spacing={6} modifiers={[padding({ all: 10 }), accessibilityElement("combine")]}>
+    <HStack
+      spacing={6}
+      modifiers={[
+        padding({ all: 10 }),
+        activityBackgroundTint("#0B1512"),
+        accessibilityElement("combine"),
+      ]}
+    >
       <Text
         modifiers={[
           font({ size: 12, weight: "semibold", design: "monospaced" }),

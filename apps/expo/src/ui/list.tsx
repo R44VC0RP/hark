@@ -440,8 +440,40 @@ export interface RowProps extends Omit<CellProps, "children"> {
   value?: string;
   /** Extra trailing content (a badge, a button) before the chevron. */
   trailing?: ReactNode;
+  /** Spoken label for `trailing`. Defaults to `accessibilityLabel` or text found in `trailing`. */
+  trailingLabel?: string;
   /** Navigable rows end with a chevron. */
   chevron?: boolean;
+}
+
+function trailingAccessibilityLabel(node: ReactNode): string | undefined {
+  if (node == null || typeof node === "boolean") return undefined;
+  if (typeof node === "string" || typeof node === "number") {
+    const text = String(node).trim();
+    return text || undefined;
+  }
+  if (Array.isArray(node)) {
+    const text = spoken(...node.map(trailingAccessibilityLabel));
+    return text || undefined;
+  }
+  if (!isValidElement(node)) return undefined;
+  const props = node.props as {
+    accessibilityElementsHidden?: boolean;
+    importantForAccessibility?: string;
+    accessibilityLabel?: string;
+    children?: ReactNode;
+  };
+  if (
+    props.accessibilityElementsHidden ||
+    props.importantForAccessibility === "no-hide-descendants"
+  ) {
+    return undefined;
+  }
+  if (typeof props.accessibilityLabel === "string") {
+    const label = props.accessibilityLabel.trim();
+    if (label) return label;
+  }
+  return trailingAccessibilityLabel(props.children);
 }
 
 /**
@@ -465,6 +497,7 @@ export function Row({
   leadingWidth,
   value,
   trailing,
+  trailingLabel,
   chevron,
   accessibilityLabel,
   ...props
@@ -490,7 +523,10 @@ export function Row({
   ) : null;
   return (
     <Cell
-      accessibilityLabel={accessibilityLabel ?? spoken(title, subtitle, value)}
+      accessibilityLabel={
+        accessibilityLabel ??
+        spoken(title, subtitle, value, trailingLabel ?? trailingAccessibilityLabel(trailing))
+      }
       accessible
       minHeight={subtitle ? metrics.rowMinHeightSubtitle : metrics.rowMinHeight}
       separatorInset={
@@ -589,15 +625,19 @@ export interface LabeledRowProps extends Omit<CellProps, "children"> {
 /** A label with its value on the trailing edge ("Received", "Mar 3, 9:41 AM"). */
 export function LabeledRow({ label, value, selectable, ...props }: LabeledRowProps) {
   const stacked = useStackedRows();
+  const measure = useTextMeasure();
   const breakable = useBreakable();
+  const textCap = measure ? styles.measureWidth : null;
   return (
     <Cell accessibilityLabel={spoken(label, value)} accessible {...props}>
       <View style={[styles.labeled, stacked && styles.labeledStacked]}>
-        <Text variant="body">{breakable(label)}</Text>
+        <Text style={textCap} variant="body">
+          {breakable(label)}
+        </Text>
         <Text
           color="secondaryLabel"
           selectable={selectable}
-          style={stacked ? null : styles.labeledValue}
+          style={stacked ? null : [styles.labeledValue, textCap]}
           variant="body"
         >
           {/* A copy of a selectable value must be the value itself. */}
@@ -672,6 +712,7 @@ export function ActionRow({
   const symbolSize = useRowSymbol();
   // Like `Row`: at accessibility sizes on iPhone widths the symbol goes above the title.
   const above = useLeadingAbove();
+  const measure = useTextMeasure();
   const breakable = useBreakable();
   const symbolView = symbol ? (
     <View style={above ? styles.leadingStacked : [styles.leading, { width: symbolSize.column }]}>
@@ -679,7 +720,7 @@ export function ActionRow({
     </View>
   ) : null;
   const label = (
-    <Text color={tint} style={above ? null : styles.copy} variant="body">
+    <Text color={tint} style={above ? null : [styles.copy, measure]} variant="body">
       {breakable(title)}
     </Text>
   );
@@ -697,7 +738,7 @@ export function ActionRow({
       {...props}
     >
       {above && symbolView ? (
-        <View style={styles.copy}>
+        <View style={[styles.copy, measure]}>
           {symbolView}
           {label}
         </View>
@@ -796,6 +837,9 @@ const styles = StyleSheet.create({
   measure: {
     maxWidth: metrics.measureWidth,
     marginRight: "auto",
+  },
+  measureWidth: {
+    maxWidth: metrics.measureWidth,
   },
   value: {
     flexShrink: 1,

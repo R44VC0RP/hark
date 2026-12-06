@@ -28,6 +28,18 @@ import { claimedPageId, joinCodeFromUrl, pagePushData } from "./teams";
 export const DEVICE_ID_KEY = "hark.device.serverId";
 const RETRY_QUEUE_KEY = "hark.interaction.responseQueue.v1";
 const MAX_QUEUED_RESPONSES = 20;
+/** Per-request timeout while draining background queues so one stalled socket cannot block the rest. */
+const QUEUE_REQUEST_TIMEOUT_MS = 15_000;
+
+async function withFlushTimeout<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), QUEUE_REQUEST_TIMEOUT_MS);
+  try {
+    return await run(controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * An answer as the app sends it, without the device and the digest: the
@@ -252,11 +264,15 @@ export async function flushInteractionResponses(): Promise<void> {
               completed.add(response.interactionId);
               continue;
             }
-            await api.respondToInteractionWithToken(response.interactionId, credential);
+            await withFlushTimeout((signal) =>
+              api.respondToInteractionWithToken(response.interactionId, credential, { signal }),
+            );
           } else {
             if (!getCookie()) continue;
             const input: InteractionResponseInput = { ...response.input, deviceId };
-            await api.respondToInteraction(response.interactionId, input);
+            await withFlushTimeout((signal) =>
+              api.respondToInteraction(response.interactionId, input, { signal }),
+            );
           }
           completed.add(response.interactionId);
           delivered.add(response.interactionId);
@@ -264,7 +280,10 @@ export async function flushInteractionResponses(): Promise<void> {
           if (isTerminalApiError(error)) completed.add(response.interactionId);
         }
       }
-      if (completed.size === 0) return;
+      if (completed.size === 0) {
+        if (flushRequested) continue;
+        return;
+      }
       await withQueueLock(async () => {
         const current = await readQueue();
         await writeQueue(current.filter((response) => !completed.has(response.interactionId)));
@@ -363,35 +382,53 @@ async function writePageAckQueue(queue: QueuedPageAck[]): Promise<void> {
 }
 
 /** Sends queued page acknowledgements; 400/404/409 (e.g. already claimed) are final. */
-async function flushPageAcks(): Promise<void> {
+async function flushPageAcks(): Promise<number> {
   const queue = await withQueueLock(readPageAckQueue);
-  if (queue.length === 0) return;
+  if (queue.length === 0) return 0;
   const completed = new Set<string>();
   for (const ack of queue) {
     try {
-      if (ack.responseToken) {
-        await api.acknowledgePageWithToken(ack.pageId, ack.responseToken);
+      const { responseToken } = ack;
+      if (responseToken) {
+        await withFlushTimeout((signal) =>
+          api.acknowledgePageWithToken(ack.pageId, responseToken, { signal }),
+        );
       } else {
         if (!getCookie()) continue;
-        await api.acknowledgePage(ack.pageId);
+        await withFlushTimeout((signal) => api.acknowledgePage(ack.pageId, { signal }));
       }
       completed.add(ack.pageId);
     } catch (error) {
       if (isTerminalApiError(error)) completed.add(ack.pageId);
     }
   }
-  if (completed.size === 0) return;
+  if (completed.size === 0) return 0;
   await withQueueLock(async () => {
     const current = await readPageAckQueue();
     await writePageAckQueue(current.filter((ack) => !completed.has(ack.pageId)));
   });
+  return completed.size;
 }
 
 let pageFlush: Promise<void> | null = null;
+let pageFlushRequested = false;
 
 export async function flushPageAcknowledgements(): Promise<void> {
-  if (pageFlush) return pageFlush;
-  const task = flushPageAcks();
+  if (pageFlush) {
+    pageFlushRequested = true;
+    return pageFlush;
+  }
+  const task = (async () => {
+    while (true) {
+      pageFlushRequested = false;
+      const completed = await flushPageAcks();
+      if (completed === 0) {
+        if (pageFlushRequested) continue;
+        return;
+      }
+      // Continue immediately so acknowledgements enqueued during this pass cannot be stranded.
+    }
+  })();
   pageFlush = task;
   try {
     await task;
@@ -401,6 +438,7 @@ export async function flushPageAcknowledgements(): Promise<void> {
 }
 
 export async function submitPageAcknowledgement(ack: QueuedPageAck): Promise<void> {
+  pageFlushRequested = true;
   await withQueueLock(async () => {
     const queue = await readPageAckQueue();
     if (queue.some((item) => item.pageId === ack.pageId)) return;

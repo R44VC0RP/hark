@@ -28,6 +28,7 @@ export const ProjectRow = memo(function ProjectRow({
   const measure = useTextMeasure();
   const unread = item.unreadCount > 0;
   const preview = item.latestPreview ?? "No notifications yet";
+  const date = item.latestAt ? formatListDate(item.latestAt, now) : null;
   const count = item.unreadCount > 99 ? "99+" : String(item.unreadCount);
   return (
     <Link
@@ -42,6 +43,7 @@ export const ProjectRow = memo(function ProjectRow({
         accessibilityLabel={spoken(
           unread ? `${item.name}, ${item.unreadCount} unread` : item.name,
           preview,
+          date,
         )}
         accessibilityRole="button"
         accessible
@@ -58,9 +60,9 @@ export const ProjectRow = memo(function ProjectRow({
           </Text>
         </View>
         <View style={styles.trailing}>
-          {item.latestAt ? (
+          {date ? (
             <Text color="tertiaryLabel" tabular variant="footnote">
-              {formatListDate(item.latestAt, now)}
+              {date}
             </Text>
           ) : null}
           {unread ? (

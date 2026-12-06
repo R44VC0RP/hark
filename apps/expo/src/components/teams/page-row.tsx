@@ -42,15 +42,18 @@ export function LeadingDot({
 }
 
 /**
- * "Needs a responder" while open ("Test · rings only you" for a person's
+ * "Needs a responder" while open ("Test, rings only you" for a person's
  * own test page), "Acknowledged by Ana" once someone is on it.
  */
 export function pageStateText(page: OncallPageDto): string {
-  if (page.status === "triggered") return page.test ? "Test · rings only you" : "Needs a responder";
+  if (page.status === "triggered") return page.test ? "Test, rings only you" : "Needs a responder";
   if (page.status === "acknowledged" && page.acknowledgedBy) {
     return `Acknowledged by ${page.acknowledgedBy.name}`;
   }
-  if (page.status === "resolved" && page.resolvedBy) return `Resolved by ${page.resolvedBy.name}`;
+  if (page.status === "resolved") {
+    if (page.resolvedVia) return `Resolved by ${page.resolvedVia}`;
+    if (page.resolvedBy) return `Resolved by ${page.resolvedBy.name}`;
+  }
   return pageStatusLabel(page);
 }
 
@@ -99,9 +102,13 @@ export const PageRow = memo(function PageRow({ page, now }: { page: OncallPageDt
             {page.title}
           </Text>
           <FactLine facts={[page.groupName, ago]} />
-          <Text color="secondaryLabel" variant="subheadline">
-            {state}
-          </Text>
+          {open && page.test ? (
+            <FactLine facts={["Test", "rings only you"]} shrink={1} />
+          ) : (
+            <Text color="secondaryLabel" variant="subheadline">
+              {state}
+            </Text>
+          )}
         </View>
         <View style={styles.chevron}>
           <Chevron />

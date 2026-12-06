@@ -266,3 +266,8 @@ export function cacheApps(apps: AppDto[]): void {
 export function cachedApp(id: string): AppDto | undefined {
   return cache.get(id);
 }
+
+/** Clears cached web-app metadata on sign-out or account deletion. */
+export function clearAppCache(): void {
+  cache.clear();
+}

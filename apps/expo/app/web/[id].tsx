@@ -12,6 +12,7 @@ import { HoldHint } from "../../src/components/web/hold-hint";
 import { LaunchErrorView, SigningInView } from "../../src/components/web/launch-state";
 import { WebBarItems, type WebChrome, webHeaderOptions } from "../../src/components/web/web-header";
 import { ApiError, api } from "../../src/lib/api";
+import { alertFailure } from "../../src/lib/haptics";
 import { isHttpUrl, openExternalLink } from "../../src/lib/inbox-body";
 import { previewApps } from "../../src/lib/inbox-preview";
 import { onKeyCommand } from "../../src/lib/key-commands";
@@ -250,15 +251,20 @@ export default function WebAppScreen() {
           text: "Stop Signing In",
           style: "destructive",
           onPress: () => {
-            const done = () => close();
-            if (simulatorPreview) return done();
-            void Promise.all([
-              api
-                .revokeApp(app.id)
-                .then((result) => cacheApps([result.app]))
-                .catch(() => {}),
-              clearWebsiteDataForOrigin(app.origin),
-            ]).finally(done);
+            if (simulatorPreview) {
+              close();
+              return;
+            }
+            void (async () => {
+              try {
+                const result = await api.revokeApp(app.id);
+                cacheApps([result.app]);
+                await clearWebsiteDataForOrigin(app.origin);
+                close();
+              } catch (cause) {
+                alertFailure("Couldn’t Stop Signing In", cause);
+              }
+            })();
           },
         },
       ],
@@ -489,7 +495,7 @@ export default function WebAppScreen() {
           style={[styles.webView, { backgroundColor: stripColor }]}
           webviewDebuggingEnabled={__DEV__}
         />
-        {chrome === "bar" ? null : <HoldHint top={insets.top} />}
+        {chrome === "bar" || !pageLoaded ? null : <HoldHint top={insets.top} />}
         {pageLoaded ? null : (
           <View style={styles.cover}>
             <StatusBar style="dark" />

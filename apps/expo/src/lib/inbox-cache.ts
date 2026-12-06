@@ -101,10 +101,24 @@ const drafts = new Map<string, string>();
 const askDrafts = new Map<string, AskDraft>();
 let handled: ReadonlySet<string> = new Set();
 let settled: ReadonlyMap<string, SettledRequest> = new Map();
+let cacheGeneration = 0;
 const listeners = new Set<() => void>();
 
 function notify() {
   for (const listener of listeners) listener();
+}
+
+/** Clears all in-memory inbox state on sign-out or account deletion. */
+export function resetInboxCache(): void {
+  cacheGeneration += 1;
+  interactions.clear();
+  queuedAnswers.clear();
+  drafts.clear();
+  askDrafts.clear();
+  lateAttempts.clear();
+  handled = new Set();
+  settled = new Map();
+  notify();
 }
 
 /** Called by the Inbox right before it opens the Reply sheet. */
@@ -187,12 +201,13 @@ function resettle(request: SettledRequest): void {
  * back; else the row says how it closed (answered here or on another
  * device, expired, withdrawn).
  */
-async function settleRefused(given: GivenAnswer): Promise<void> {
+async function settleRefused(given: GivenAnswer, generation = cacheGeneration): Promise<void> {
   const { interaction } = given;
   const open = await api.listPendingInteractions().then(
     (result) => result.interactions,
     () => null,
   );
+  if (generation !== cacheGeneration) return;
   if (open?.some((item) => item.id === interaction.id)) {
     handled = new Set([...handled].filter((id) => id !== interaction.id));
     settled = new Map([...settled].filter(([id]) => id !== interaction.id));
@@ -200,7 +215,7 @@ async function settleRefused(given: GivenAnswer): Promise<void> {
     return;
   }
   const [closed] = await outcomesOf([interaction], Date.now());
-  if (!closed) return;
+  if (generation !== cacheGeneration || !closed) return;
   // An earlier attempt may have reached the server after all (one that
   // timed out, lost its response, or was out when the app was closed or
   // killed), and the queue's retry was then refused as already answered:
@@ -223,7 +238,8 @@ const lateAttempts = new Map<string, Promise<boolean>>();
 const LATE_ATTEMPT_WAIT_MS = 30_000;
 
 /** A late first attempt arrived: the answer counted, so the queued retry isn't needed. */
-function lateAttemptArrived(id: string): void {
+function lateAttemptArrived(id: string, generation: number): void {
+  if (generation !== cacheGeneration) return;
   lateAttempts.delete(id);
   void removeQueuedAnswer(id).catch(() => {});
   const queued = queuedAnswers.get(id);
@@ -233,6 +249,7 @@ function lateAttemptArrived(id: string): void {
 }
 
 onQueuedResponseDone((id, delivered) => {
+  const generation = cacheGeneration;
   const queued = queuedAnswers.get(id);
   if (!queued) return;
   queuedAnswers.delete(id);
@@ -251,7 +268,11 @@ onQueuedResponseDone((id, delivered) => {
         new Promise<boolean>((resolve) => setTimeout(() => resolve(false), LATE_ATTEMPT_WAIT_MS)),
       ])
     : Promise.resolve(false);
-  void arrived.then((yes) => (yes ? resettle(answered(queued)) : settleRefused(queued)));
+  void arrived.then((yes) => {
+    if (generation !== cacheGeneration) return;
+    if (yes) resettle(answered(queued));
+    else void settleRefused(queued, generation);
+  });
 });
 
 /**
@@ -265,10 +286,12 @@ onQueuedResponseDone((id, delivered) => {
  * loads.
  */
 export async function showQueuedAnswers(open: readonly InboxInteractionDto[]): Promise<void> {
+  const generation = cacheGeneration;
   const byId = new Map(open.map((item) => [item.id, item]));
   let found = false;
   const orphans: GivenAnswer[] = [];
   await visitQueuedAnswers((answers) => {
+    if (generation !== cacheGeneration) return;
     const waiting = new Set(answers.map((item) => item.interactionId));
     for (const { interactionId, input } of answers) {
       const interaction = byId.get(interactionId);
@@ -290,8 +313,9 @@ export async function showQueuedAnswers(open: readonly InboxInteractionDto[]): P
       orphans.push(queued);
     }
   });
+  if (generation !== cacheGeneration) return;
   if (found) void flushInteractionResponses();
-  for (const orphan of orphans) void settleRefused(orphan);
+  for (const orphan of orphans) void settleRefused(orphan, generation);
 }
 
 /**
@@ -435,6 +459,7 @@ export async function sendAnswer(
   if (!deviceId) throw new Error("This device isn’t registered with Hark.");
   const input = { ...answer, actionDigest: interaction.actionDigest };
   await saveAnswerBeforeSending(interaction.id, input);
+  const generation = cacheGeneration;
   const attempt = api.respondToInteraction(interaction.id, { ...input, deviceId });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const wait = new Promise<"slow">((resolve) => {
@@ -454,7 +479,7 @@ export async function sendAnswer(
       ),
     );
     attempt.then(
-      () => lateAttemptArrived(interaction.id),
+      () => lateAttemptArrived(interaction.id, generation),
       () => {},
     );
     leaveAnswerToQueue(interaction.id);

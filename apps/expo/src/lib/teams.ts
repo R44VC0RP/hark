@@ -104,11 +104,18 @@ export function pageStatusLabel(page: Pick<OncallPageDto, "status">): string {
 export function escalationLabel(
   page: Pick<
     OncallPageDto,
-    "status" | "escalationStep" | "nextEscalationAt" | "acknowledgedBy" | "resolvedBy" | "test"
+    | "status"
+    | "escalationStep"
+    | "nextEscalationAt"
+    | "acknowledgedBy"
+    | "resolvedBy"
+    | "resolvedVia"
+    | "test"
   >,
   now = Date.now(),
 ): string {
   if (page.status === "resolved") {
+    if (page.resolvedVia) return `Resolved by ${page.resolvedVia}`;
     return page.resolvedBy ? `Resolved by ${page.resolvedBy.name}` : "Resolved";
   }
   if (page.status === "acknowledged") {
@@ -130,11 +137,13 @@ export function unbroken(text: string): string {
  * "Cal escalated to Ben", "Paged Ana again" (the policy started over),
  * "Acknowledged by Ben". No "level 1, loop 2" jargon (V-17).
  */
-export function timelineLabel(event: OncallPageEventDto): string {
+export function timelineLabel(event: OncallPageEventDto, resolvedVia?: string | null): string {
   // A name never breaks across lines (no-break spaces); a list wraps between names.
   const names = event.people.map((person) => unbroken(person.name)).join(", ");
   if (event.kind === "acknowledged") return `Acknowledged by ${names}`;
-  if (event.kind === "resolved") return `Resolved by ${names}`;
+  if (event.kind === "resolved") {
+    return resolvedVia ? `Resolved by ${resolvedVia}` : `Resolved by ${names}`;
+  }
   const who = names || "nobody";
   const again = event.loop ? " again" : "";
   if (event.escalatedBy) return `${event.escalatedBy.name} escalated to ${who}${again}`;

@@ -2,7 +2,14 @@ import type { EventDto } from "@hark/contracts";
 import { Stack } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Linking, Share, StyleSheet, View } from "react-native";
+import {
+  AccessibilityInfo,
+  ActivityIndicator,
+  Linking,
+  Share,
+  StyleSheet,
+  View,
+} from "react-native";
 import { api } from "../src/lib/api";
 import { formatClock } from "../src/lib/dates";
 import { haptic } from "../src/lib/haptics";
@@ -44,6 +51,7 @@ export default function ConnectServiceSheet() {
   const openedAt = useRef(Date.now());
   const [load, setLoad] = useState<LoadState>("loading");
   const [service, setService] = useState<Ready | null>(null);
+  const creatingRef = useRef(false);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [received, setReceived] = useState<EventDto | null>(null);
@@ -78,6 +86,9 @@ export default function ConnectServiceSheet() {
       if (hit && current) {
         setReceived(hit);
         haptic.success();
+        AccessibilityInfo.announceForAccessibility(
+          `Received. “${hit.body}” arrived at ${formatClock(hit.createdAt)}.`,
+        );
       }
     };
     void check();
@@ -89,6 +100,8 @@ export default function ConnectServiceSheet() {
   }, [service, received]);
 
   const create = async () => {
+    if (creatingRef.current) return;
+    creatingRef.current = true;
     setCreating(true);
     setCreateError(null);
     try {
@@ -99,6 +112,7 @@ export default function ConnectServiceSheet() {
       haptic.error();
       setCreateError(cause instanceof Error ? cause.message : "Couldn’t create a webhook URL.");
     } finally {
+      creatingRef.current = false;
       setCreating(false);
     }
   };
@@ -145,7 +159,6 @@ export default function ConnectServiceSheet() {
                 <Section>
                   {received ? (
                     <Row
-                      accessibilityLiveRegion="polite"
                       subtitle={`“${received.body}” arrived at ${formatClock(received.createdAt)}.`}
                       symbol="checkmark.circle.fill"
                       symbolColor="accent"

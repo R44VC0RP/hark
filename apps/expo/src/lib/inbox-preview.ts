@@ -312,8 +312,8 @@ export const previewInvite: TeamInvitePreviewDto = {
 function nextMondayNine(from: number): Date {
   const date = new Date(from);
   date.setHours(9, 0, 0, 0);
-  const days = (8 - date.getDay()) % 7 || 7;
-  date.setDate(date.getDate() + days);
+  const days = (8 - date.getDay()) % 7;
+  date.setDate(date.getDate() + (days === 0 && date.getTime() <= from ? 7 : days));
   return date;
 }
 

@@ -57,6 +57,7 @@ type Failure = "not_found" | "network" | "other";
  */
 export default function NotificationDetailScreen() {
   const { data: session, isPending: sessionPending } = useSession();
+  const userId = session?.user.id ?? null;
   const router = useRouter();
   const previewed = useIsPreview();
   // A touch-and-hold preview also prefetches this screen as a hidden,
@@ -82,8 +83,11 @@ export default function NotificationDetailScreen() {
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
   const loadedHidden = useRef(false);
+  const loadToken = useRef(0);
+  const readMutationToken = useRef(0);
 
   const load = useCallback(async () => {
+    const token = ++loadToken.current;
     if (simulatorPreview) {
       setNotification(previewNotificationDetail(compositeId));
       setLoading(false);
@@ -93,9 +97,11 @@ export default function NotificationDetailScreen() {
     setFailure(null);
     try {
       const result = await api.getInboxNotification(compositeId);
+      if (token !== loadToken.current) return;
       loadedHidden.current = !focusedRef.current;
       setNotification(result.notification);
     } catch (error) {
+      if (token !== loadToken.current) return;
       const kind = classifyNotificationDetailFailure(error);
       if (kind === "not_found") {
         // A modern server confirmed the notification is gone.
@@ -109,16 +115,16 @@ export default function NotificationDetailScreen() {
         setFailure(isNetworkError(error) ? "network" : "other");
       }
     } finally {
-      setLoading(false);
+      if (token === loadToken.current) setLoading(false);
     }
   }, [compositeId, router]);
 
   useEffect(() => {
-    if (!session && !simulatorPreview) return;
+    if (!userId && !simulatorPreview) return;
     // Never show the previous notification while another one loads.
     setNotification((current) => (current && current.id !== compositeId ? null : current));
     void load();
-  }, [compositeId, load, session]);
+  }, [compositeId, load, userId]);
 
   useEffect(() => {
     if (!focused || previewed || !loadedHidden.current) return;
@@ -137,6 +143,7 @@ export default function NotificationDetailScreen() {
     if (previewed || !focused || !unreadOnArrival || markedOnOpen.current === compositeId) return;
     if (simulatorPreview) return;
     markedOnOpen.current = compositeId;
+    const token = ++readMutationToken.current;
     const sameNotification = (current: InboxNotificationDetailDto | null) =>
       current !== null && current.id === compositeId;
     setNotification((current) =>
@@ -146,11 +153,13 @@ export default function NotificationDetailScreen() {
     );
     void changeUnreadCount(-1, api.markNotificationRead(compositeId))
       .then((marked) => {
+        if (token !== readMutationToken.current) return;
         setNotification((current) =>
           sameNotification(current) && current ? { ...current, readAt: marked.readAt } : current,
         );
       })
       .catch(() => {
+        if (token !== readMutationToken.current) return;
         // It stays unread; the next open retries (not this one, so a failing
         // server is never asked in a loop).
         setNotification((current) =>
@@ -161,23 +170,34 @@ export default function NotificationDetailScreen() {
 
   const toggleRead = async () => {
     if (!notification || togglingRead) return;
+    const targetId = notification.id;
+    const markRead = notification.readAt === null;
     // Whatever happens next is the person's choice, not the automatic mark.
-    markedOnOpen.current = notification.id;
+    markedOnOpen.current = targetId;
+    const token = ++readMutationToken.current;
     setTogglingRead(true);
     try {
-      if (notification.readAt === null) {
+      if (markRead) {
         const marked = simulatorPreview
           ? { readAt: new Date().toISOString() }
-          : await changeUnreadCount(-1, api.markNotificationRead(notification.id));
-        setNotification({ ...notification, readAt: marked.readAt });
+          : await changeUnreadCount(-1, api.markNotificationRead(targetId));
+        if (token !== readMutationToken.current) return;
+        setNotification((current) =>
+          current && current.id === targetId ? { ...current, readAt: marked.readAt } : current,
+        );
       } else {
         if (!simulatorPreview) {
-          await changeUnreadCount(1, api.markNotificationUnread(notification.id));
+          await changeUnreadCount(1, api.markNotificationUnread(targetId));
         }
-        setNotification({ ...notification, readAt: null });
+        if (token !== readMutationToken.current) return;
+        setNotification((current) =>
+          current && current.id === targetId ? { ...current, readAt: null } : current,
+        );
       }
     } catch (error) {
-      alertFailure("Couldn’t Update Notification", error);
+      if (token === readMutationToken.current) {
+        alertFailure("Couldn’t Update Notification", error);
+      }
     } finally {
       setTogglingRead(false);
     }

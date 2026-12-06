@@ -16,15 +16,23 @@ function randomId(): string {
   return Crypto.randomUUID().replaceAll("-", "");
 }
 
+const KEYCHAIN_OPTIONS: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
+};
+
 async function getInstallationId(): Promise<string> {
   if (!installationId) {
-    installationId = (async () => {
-      const existing = await SecureStore.getItemAsync(INSTALLATION_ID_KEY);
+    const pending = (async () => {
+      const existing = await SecureStore.getItemAsync(INSTALLATION_ID_KEY, KEYCHAIN_OPTIONS);
       if (existing) return existing;
       const created = randomId();
-      await SecureStore.setItemAsync(INSTALLATION_ID_KEY, created);
+      await SecureStore.setItemAsync(INSTALLATION_ID_KEY, created, KEYCHAIN_OPTIONS);
       return created;
-    })();
+    })().catch((error: unknown) => {
+      if (installationId === pending) installationId = undefined;
+      throw error;
+    });
+    installationId = pending;
   }
   return installationId;
 }

@@ -80,7 +80,7 @@ function withoutOrphan(text: string): string {
 export function LoadingState() {
   return (
     <View style={styles.loading}>
-      <ActivityIndicator accessibilityLabel="Loading" />
+      <ActivityIndicator accessible accessibilityLabel="Loading" accessibilityRole="progressbar" />
     </View>
   );
 }

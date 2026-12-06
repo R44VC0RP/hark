@@ -1,4 +1,5 @@
 import Intents
+import UIKit
 import UserNotifications
 
 /// Rewrites incoming Hark pushes into iOS communication notifications.
@@ -162,7 +163,16 @@ final class NotificationService: UNNotificationServiceExtension {
       return
     }
     AvatarDownload.start(url) { data in
-      completion(data.map { INImage(imageData: $0) })
+      completion(
+        data.flatMap { bytes in
+          // UIImage(data:) validates image container headers lazily without
+          // decompressing the full bitmap into the 24 MB extension heap.
+          guard let image = UIImage(data: bytes), image.size.width > 0, image.size.height > 0 else {
+            return nil
+          }
+          return INImage(imageData: bytes)
+        }
+      )
     }
   }
 

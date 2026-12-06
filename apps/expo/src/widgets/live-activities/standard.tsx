@@ -106,7 +106,14 @@ export function StandardLiveActivityStyle(
   );
 
   const bannerSmall = (
-    <HStack spacing={8} modifiers={[padding({ all: 10 }), accessibilityElement("combine")]}>
+    <HStack
+      spacing={8}
+      modifiers={[
+        padding({ all: 10 }),
+        activityBackgroundTint("#0B1512"),
+        accessibilityElement("combine"),
+      ]}
+    >
       <Image systemName={symbol} color={accent} size={18} />
       <Text
         modifiers={[

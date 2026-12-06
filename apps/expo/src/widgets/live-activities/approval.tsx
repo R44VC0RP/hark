@@ -167,8 +167,8 @@ export function ApprovalLiveActivityStyle(
   const banner = interaction ? (
     <VStack
       alignment="leading"
-      spacing={9}
-      modifiers={[padding({ horizontal: 16, vertical: 14 }), activityBackgroundTint("#0B1512")]}
+      spacing={6}
+      modifiers={[padding({ horizontal: 16, vertical: 10 }), activityBackgroundTint("#0B1512")]}
     >
       <HStack spacing={8}>
         <Image
@@ -197,7 +197,11 @@ export function ApprovalLiveActivityStyle(
         </Text>
       </HStack>
       <Text
-        modifiers={[font({ textStyle: "subheadline" }), foregroundStyle(secondary), lineLimit(2)]}
+        modifiers={[
+          font({ textStyle: "subheadline" }),
+          foregroundStyle(secondary),
+          lineLimit(canRespond ? 1 : 2),
+        ]}
       >
         {interaction.state === "pending" ? interaction.prompt : (detail ?? status)}
       </Text>
@@ -212,7 +216,11 @@ export function ApprovalLiveActivityStyle(
       modifiers={[padding({ all: 10 }), activityBackgroundTint("#0B1512")]}
     >
       <HStack spacing={7}>
-        <Image systemName="sparkles" color={accent} size={15} />
+        <Image
+          systemName={interaction.state === "pending" ? "sparkles" : symbol}
+          color={accent}
+          size={15}
+        />
         <Text
           modifiers={[
             font({ textStyle: "subheadline", weight: "semibold" }),
@@ -224,7 +232,7 @@ export function ApprovalLiveActivityStyle(
         </Text>
       </HStack>
       <Text modifiers={[font({ textStyle: "caption" }), foregroundStyle(secondary), lineLimit(1)]}>
-        {interaction.prompt}
+        {interaction.state === "pending" ? interaction.prompt : (detail ?? status)}
       </Text>
     </VStack>
   ) : null;

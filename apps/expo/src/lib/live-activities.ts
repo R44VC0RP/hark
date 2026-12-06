@@ -133,6 +133,19 @@ export function startLiveActivityTokenSync(): () => void {
   };
 }
 
+/** Ends every active Live Activity immediately (sign-out and account deletion). */
+export async function endLiveActivities(): Promise<void> {
+  if (Platform.OS !== "ios") return;
+  resetInstanceSubscriptions();
+  let instances: ReturnType<typeof HarkAgentActivity.getInstances>;
+  try {
+    instances = HarkAgentActivity.getInstances();
+  } catch {
+    return;
+  }
+  await Promise.all(instances.map((instance) => instance.end("immediate").catch(() => {})));
+}
+
 /** Re-subscribing makes the native module emit its current push-to-start token after registration. */
 export function refreshLiveActivityTokenSync(knownDeviceId: string): void {
   if (Platform.OS !== "ios") return;

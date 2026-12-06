@@ -139,9 +139,9 @@ export function formatUpcoming(value: DateInput, now = Date.now(), locale?: stri
 }
 
 /**
- * The wall clock in `timeZone` at `instant`, as a local timestamp of this
- * device (so it compares with `Date#setHours`). Parses a fixed en-US string:
- * Hermes on iOS has no real `formatToParts`.
+ * The wall clock in `timeZone` at `instant`, encoded via `Date.UTC` so the
+ * device's own DST transitions never skip or double-map a wall-clock hour.
+ * Parses a fixed en-US string: Hermes on iOS has no real `formatToParts`.
  */
 function wallClockIn(instant: number, timeZone: string): number {
   const text = new Date(instant).toLocaleString("en-US", {
@@ -158,7 +158,7 @@ function wallClockIn(instant: number, timeZone: string): number {
   if (hour === undefined || minute === undefined) throw new Error(text);
   const pm = /pm/i.test(text);
   const hours = /am|pm/i.test(text) ? (hour % 12) + (pm ? 12 : 0) : hour % 24;
-  return new Date(year, month - 1, day, hours, minute).getTime();
+  return Date.UTC(year, month - 1, day, hours, minute);
 }
 
 /**
@@ -173,16 +173,24 @@ export function formatHandoffClock(
   locale?: string,
 ): string {
   const [hours = 0, minutes = 0] = handoffAt.split(":").map(Number);
-  const wanted = new Date(now);
-  wanted.setHours(hours, minutes, 0, 0);
-  let instant = wanted.getTime();
+  const local = new Date(now);
+  const wantedUtc = Date.UTC(
+    local.getFullYear(),
+    local.getMonth(),
+    local.getDate(),
+    hours,
+    minutes,
+  );
+  let instant = wantedUtc;
   try {
     // Two steps settle a guess that lands across a daylight-saving change.
     for (let step = 0; step < 2; step += 1) {
-      instant += wanted.getTime() - wallClockIn(instant, timeZone);
+      instant += wantedUtc - wallClockIn(instant, timeZone);
     }
   } catch {
-    instant = wanted.getTime();
+    const fallback = new Date(now);
+    fallback.setHours(hours, minutes, 0, 0);
+    instant = fallback.getTime();
   }
   return formatClock(instant, locale);
 }

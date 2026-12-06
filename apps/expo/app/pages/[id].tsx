@@ -347,10 +347,10 @@ export default function PageSheet() {
     // You did it yourself, on another device: the sheet now shows it, and
     // "someone else is on it" would be wrong (P2-04).
     const by = latest?.status === "resolved" ? latest.resolvedBy : latest?.acknowledgedBy;
-    if (by && by.userId === viewerRef.current) return;
+    if (by && !latest?.resolvedVia && by.userId === viewerRef.current) return;
     haptic.warning();
     if (latest?.status === "resolved") {
-      const who = latest.resolvedBy?.name;
+      const who = latest.resolvedVia || latest.resolvedBy?.name;
       Alert.alert(
         who ? `Already Resolved by ${who}` : "Already Resolved",
         "This page is closed for everyone.",
@@ -432,15 +432,18 @@ export default function PageSheet() {
 
   const resolve = () => {
     if (!page || busy) return;
-    Alert.prompt(
-      "Resolve Page",
-      "Add an optional note for the team.",
+    Alert.alert(
+      "Resolve This Page?",
+      page.test
+        ? "Closes this test page."
+        : page.status === "triggered"
+          ? "Closes the page for everyone and stops escalation."
+          : "Closes the page for everyone.",
       [
         { text: "Cancel", style: "cancel" },
         {
           text: "Resolve",
-
-          onPress: (note?: string) => {
+          onPress: () => {
             setBusy("resolve");
             void (async () => {
               try {
@@ -453,7 +456,7 @@ export default function PageSheet() {
                       nextEscalationAt: null,
                       ringing: [],
                     }
-                  : (await api.resolvePage(page.id, note?.trim() || undefined)).page;
+                  : (await api.resolvePage(page.id)).page;
                 haptic.success();
                 apply(next);
               } catch (cause) {
@@ -466,7 +469,6 @@ export default function PageSheet() {
           },
         },
       ],
-      "plain-text",
     );
   };
 
@@ -643,6 +645,7 @@ export default function PageSheet() {
                     event={event}
                     key={`${event.at}-${event.kind}-${event.people.map((person) => person.userId).join(",")}`}
                     now={now}
+                    resolvedVia={page.resolvedVia}
                   />
                 ))}
               </Section>
@@ -706,7 +709,7 @@ export default function PageSheet() {
               >
                 {labelFold ? <Stack.Toolbar.Label>More</Stack.Toolbar.Label> : null}
                 <Stack.Toolbar.MenuAction disabled={busy !== null} onPress={resolve}>
-                  Resolve…
+                  Resolve
                 </Stack.Toolbar.MenuAction>
                 {page.test ? null : (
                   <Stack.Toolbar.MenuAction disabled={busy !== null} onPress={() => escalate(page)}>
@@ -764,7 +767,15 @@ function BottomInset({ onChange }: { onChange: (bottom: number) => void }) {
 }
 
 /** One line of the page's history: who was paged, claimed or resolved it, and when. */
-function TimelineRow({ event, now }: { event: OncallPageEventDto; now: number }) {
+function TimelineRow({
+  event,
+  now,
+  resolvedVia,
+}: {
+  event: OncallPageEventDto;
+  now: number;
+  resolvedVia?: string | null;
+}) {
   // On compact widths the time goes under the label: once it carries a date
   // ("Nov 17 at 10:32 PM") a trailing time squeezed the label into two lines.
   const accessibilitySize = useStackedRows();
@@ -772,7 +783,7 @@ function TimelineRow({ event, now }: { event: OncallPageEventDto; now: number })
   const stacked = accessibilitySize || !regular;
   // "Acknowledged" broke as "Acknowledg / ed" at AX5 on a 375-pt iPhone (SS-02).
   const breakable = useBreakable();
-  const label = timelineLabel(event);
+  const label = timelineLabel(event, resolvedVia);
   const time = formatDateTime(event.at, now);
   return (
     <Cell

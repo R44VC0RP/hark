@@ -9,7 +9,7 @@ import type {
 } from "@hark/contracts";
 import * as Device from "expo-device";
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Alert, Share, StyleSheet, View } from "react-native";
 import { FactLine } from "../../../../src/components/teams/fact-line";
 import { InviteRow } from "../../../../src/components/teams/invite-row";
@@ -51,6 +51,8 @@ import { Text } from "../../../../src/ui/text";
 import { colors, metrics, radius, space } from "../../../../src/ui/tokens";
 
 const simulatorPreview = __DEV__ && !Device.isDevice;
+/** Pending-invite expiry and handoff labels advance once a minute. */
+const TICK_MS = 60_000;
 const AVATAR = 60;
 const CAPSULE = 22;
 
@@ -68,11 +70,12 @@ function groupSubtitle(
   viewerId: string | undefined,
   stacked: boolean,
   wrap: boolean,
+  now: number,
 ) {
   const open = stacked && group.openPageCount > 0 ? `\n${group.openPageCount} open` : "";
   if (!group.current) return `Nobody on call${open}`;
   const who = group.current.person.userId === viewerId ? "You" : group.current.person.name;
-  const until = `until ${formatUpcoming(group.current.endsAt)}`;
+  const until = `until ${formatUpcoming(group.current.endsAt, now)}`;
   return `${who} ${wrap ? until : unbroken(until)}${open}`;
 }
 
@@ -102,11 +105,17 @@ export default function TeamScreen() {
   const [failure, setFailure] = useState<LoadFailure | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [inviting, setInviting] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
 
   const load = useCallback(async () => {
     if (simulatorPreview) {
       const preview = previewTeams.find((item) => item.id === id);
       if (!preview) {
+        setTeam(null);
+        setMembers([]);
+        setInvites([]);
+        setGroups(null);
+        setOpenPages([]);
         setFailure("missing");
         return;
       }
@@ -140,13 +149,16 @@ export default function TeamScreen() {
       setOpenPages(pageResult?.pages ?? []);
       setFailure(null);
     } catch (cause) {
-      setFailure(
-        cause instanceof ApiError && cause.status === 404
-          ? "missing"
-          : isNetworkError(cause)
-            ? "network"
-            : "other",
-      );
+      if (cause instanceof ApiError && cause.status === 404) {
+        setTeam(null);
+        setMembers([]);
+        setInvites([]);
+        setGroups(null);
+        setOpenPages([]);
+        setFailure("missing");
+      } else {
+        setFailure(isNetworkError(cause) ? "network" : "other");
+      }
     }
   }, [id]);
 
@@ -160,6 +172,11 @@ export default function TeamScreen() {
     }, [load]),
   );
 
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), TICK_MS);
+    return () => clearInterval(timer);
+  }, []);
+
   const onRefresh = async () => {
     setRefreshing(true);
     await Promise.all([load(), refreshDirectory().catch(() => {})]);
@@ -171,8 +188,7 @@ export default function TeamScreen() {
   const admin = canManageTeam(team?.role);
   const owner = team?.role === "owner";
   const pendingInvites = invites.filter(
-    (invite) =>
-      !invite.acceptedAt && !invite.revokedAt && Date.parse(invite.expiresAt) > Date.now(),
+    (invite) => !invite.acceptedAt && !invite.revokedAt && Date.parse(invite.expiresAt) > now,
   );
 
   const invite = (role: "member" | "admin") => {
@@ -198,7 +214,6 @@ export default function TeamScreen() {
         setInviting(false);
         await Share.share({
           message: `Join ${team.name} on Hark: ${result.url}`,
-          url: result.url,
         });
       } catch (cause) {
         alertFailure("Couldn’t Create Invite", cause);
@@ -475,7 +490,7 @@ export default function TeamScreen() {
                         params: { team: team.id, name: team.name },
                       })
                     }
-                    subtitle={groupSubtitle(group, viewerId, stacked, stacked || largeText)}
+                    subtitle={groupSubtitle(group, viewerId, stacked, stacked || largeText, now)}
                     subtitleLines={largeText ? 4 : 2}
                     symbol="bell"
                     title={group.name}
@@ -533,8 +548,11 @@ export default function TeamScreen() {
             ) : null}
 
             <Section>
-              <ActionRow destructive onPress={leave} title="Leave Team" />
-              {owner ? <ActionRow destructive onPress={deleteTeam} title="Delete Team" /> : null}
+              {owner ? (
+                <ActionRow destructive onPress={deleteTeam} title="Delete Team" />
+              ) : (
+                <ActionRow destructive onPress={leave} title="Leave Team" />
+              )}
             </Section>
           </>
         )}

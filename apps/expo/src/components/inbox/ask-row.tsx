@@ -201,7 +201,11 @@ export const AskRow = memo(function AskRow({
     <View>
       {metaLine}
       {result && wide ? (
-        <View importantForAccessibility="no-hide-descendants" style={styles.noteOverlay}>
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={styles.noteOverlay}
+        >
           <Text color="secondaryLabel" numberOfLines={1} variant="footnote">
             {result.note}
           </Text>
@@ -366,7 +370,11 @@ function OutcomeBlock({
   stacked,
 }: ReturnType<typeof outcomeLine> & { scale: number; stacked: boolean }) {
   return (
-    <View importantForAccessibility="no-hide-descendants" style={styles.block}>
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={styles.block}
+    >
       <View style={styles.blockAnswer}>
         <SymbolView
           name={symbol}
@@ -403,7 +411,11 @@ function OutcomeLine({
   scale,
 }: ReturnType<typeof outcomeLine> & { scale: number }) {
   return (
-    <View importantForAccessibility="no-hide-descendants" style={styles.answer}>
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={styles.answer}
+    >
       <SymbolView
         name={symbol}
         size={Math.round(17 * scale)}

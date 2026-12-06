@@ -2,7 +2,12 @@ import type { AppDto } from "@hark/contracts";
 import { usePathname, useRootNavigationState } from "expo-router";
 import { useEffect, useRef } from "react";
 import { type Directory, useDirectory } from "../lib/app-directory";
-import { type KeyCommand, onKeyCommand, setKeyCommands } from "../lib/key-commands";
+import {
+  clearKeyCommands,
+  type KeyCommand,
+  onKeyCommand,
+  setKeyCommands,
+} from "../lib/key-commands";
 import { escapeTopSheet, goTo, openWebApp, SHEET_ROUTES } from "../lib/navigation";
 import { groupAppsByTeam } from "../lib/teams";
 
@@ -62,6 +67,9 @@ export function KeyboardShortcuts() {
     }
     setKeyCommands(commands);
   }, [appKey, inWebApp, sheetOnTop]);
+
+  // Clear native shortcuts on unmount (e.g. sign-out) without thrashing on route updates.
+  useEffect(() => () => clearKeyCommands(), []);
 
   // Read at key-press time; the subscriptions below only change with the apps.
   const pathRef = useRef(pathname);

@@ -1,5 +1,6 @@
 import type { AppDto } from "@hark/contracts";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { ActivityIndicator, ScrollView, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { spoken } from "../../ui/a11y";
 import { Button } from "../../ui/button";
 import { Text } from "../../ui/text";
@@ -47,9 +48,23 @@ export function LaunchErrorView({
   onRetry?: () => void;
   onClose: () => void;
 }) {
+  const insets = useSafeAreaInsets();
   const title = `Couldn’t Open ${app?.name ?? "This App"}`;
   return (
-    <View style={styles.screen}>
+    <ScrollView
+      alwaysBounceVertical={false}
+      contentContainerStyle={[
+        styles.errorContent,
+        {
+          paddingTop: space.l,
+          paddingBottom: Math.max(insets.bottom, space.l),
+          paddingLeft: space.xxl + insets.left,
+          paddingRight: space.xxl + insets.right,
+        },
+      ]}
+      contentInsetAdjustmentBehavior="automatic"
+      style={styles.scroll}
+    >
       <View style={styles.column}>
         <View accessibilityLabel={spoken(title, message)} accessible style={styles.copy}>
           {app ? <AppIcon iconUrl={app.iconUrl} name={app.name} size={56} /> : null}
@@ -72,7 +87,7 @@ export function LaunchErrorView({
           />
         </View>
       </View>
-    </View>
+    </ScrollView>
   );
 }
 
@@ -83,6 +98,15 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingHorizontal: space.xxl,
     backgroundColor: colors.background,
+  },
+  scroll: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  errorContent: {
+    flexGrow: 1,
+    alignItems: "center",
+    justifyContent: "center",
   },
   column: {
     width: "100%",

@@ -32,6 +32,7 @@ import {
   normalizeReadThroughToken,
   projectSummaryUnread,
 } from "../../../../src/lib/project-inbox";
+import { Button } from "../../../../src/ui/button";
 import {
   EmptyState,
   ErrorState,
@@ -77,6 +78,7 @@ export default function ProjectScreen() {
   const [openAskCount, setOpenAskCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [moreFailed, setMoreFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [markingAll, setMarkingAll] = useState(false);
   const [loadFailure, setLoadFailure] = useState<LoadFailure | null>(null);
@@ -88,11 +90,13 @@ export default function ProjectScreen() {
   const loadedOnce = useRef(false);
 
   const loadFirstPage = useCallback(
-    async (unread: boolean) => {
+    async (unread: boolean): Promise<boolean> => {
       // One token guards both requests, so overlapping loads (focus refresh
       // racing pull-to-refresh or a filter change) cannot interleave stale
       // pages or summaries into fresher state.
       const token = ++loadToken.current;
+      setLoadingMore(false);
+      setMoreFailed(false);
       if (simulatorPreview) {
         const filtered = unread
           ? previewNotifications.filter((item) => item.readAt === null)
@@ -114,7 +118,7 @@ export default function ProjectScreen() {
           ).length,
         );
         setLoadFailure(null);
-        return;
+        return true;
       }
       try {
         const [page, projects, asks] = await Promise.all([
@@ -123,7 +127,7 @@ export default function ProjectScreen() {
           api.listInboxProjects().catch(() => null),
           api.listAsks({ status: "pending", project: projectParam, limit: 1 }).catch(() => null),
         ]);
-        if (token !== loadToken.current) return;
+        if (token !== loadToken.current) return false;
         setItems(page.items);
         setReadThrough(normalizeReadThroughToken(page.readThroughToken));
         setNextCursor(page.nextCursor);
@@ -133,10 +137,12 @@ export default function ProjectScreen() {
           setOpenAskCount(matched ? matched.openCount : asks.asks.length);
         }
         setLoadFailure(null);
+        return true;
       } catch (error) {
-        if (token !== loadToken.current) return;
+        if (token !== loadToken.current) return false;
         // Rows already on screen stay; only an empty list shows the failure.
         setLoadFailure(isNetworkError(error) ? "network" : "other");
+        return true;
       }
     },
     [projectParam],
@@ -149,15 +155,32 @@ export default function ProjectScreen() {
     useCallback(() => {
       if (!session && !simulatorPreview) return;
       if (!loadedOnce.current) setLoading(true);
-      void loadFirstPage(unreadOnly).finally(() => {
+      void loadFirstPage(unreadOnly).then((applied) => {
+        if (!applied) return;
         loadedOnce.current = true;
         setLoading(false);
       });
     }, [loadFirstPage, session, unreadOnly]),
   );
 
-  const loadMore = async () => {
+  const applyUnreadFilter = (next: boolean) => {
+    if (next === unreadOnly) return;
+    setLoading(true);
+    setItems([]);
+    setNextCursor(null);
+    setReadThrough(null);
+    setLoadFailure(null);
+    setLoadingMore(false);
+    setMoreFailed(false);
+    setUnreadOnly(next);
+  };
+
+  // A failed page waits for Try Again instead of retrying on every scroll.
+  const loadMore = async (isRetry = false) => {
     if (!nextCursor || loadingMore || simulatorPreview) return;
+    if (moreFailed && !isRetry) return;
+    const token = loadToken.current;
+    setMoreFailed(false);
     setLoadingMore(true);
     try {
       const page = await api.listInboxNotifications({
@@ -166,15 +189,17 @@ export default function ProjectScreen() {
         cursor: nextCursor,
         limit: PAGE_SIZE,
       });
+      if (token !== loadToken.current) return;
       setItems((current) => {
         const known = new Set(current.map((item) => item.id));
         return [...current, ...page.items.filter((item) => !known.has(item.id))];
       });
       setNextCursor(page.nextCursor);
     } catch {
-      // Keep the loaded slice; reaching the end again retries.
+      if (token !== loadToken.current) return;
+      setMoreFailed(true);
     } finally {
-      setLoadingMore(false);
+      if (token === loadToken.current) setLoadingMore(false);
     }
   };
 
@@ -250,7 +275,9 @@ export default function ProjectScreen() {
 
   const retry = () => {
     setLoading(true);
-    void loadFirstPage(unreadOnly).finally(() => setLoading(false));
+    void loadFirstPage(unreadOnly).then((applied) => {
+      if (applied) setLoading(false);
+    });
   };
 
   const unreadCount = loadedUnreadCount(items);
@@ -295,7 +322,7 @@ export default function ProjectScreen() {
               ? "line.3.horizontal.decrease.circle.fill"
               : "line.3.horizontal.decrease.circle"
           }
-          onPress={() => setUnreadOnly((on) => !on)}
+          onPress={() => applyUnreadFilter(!unreadOnly)}
           selected={unreadOnly}
         />
         <Stack.Toolbar.Menu accessibilityLabel="More" hidden={emptyProject} icon="ellipsis">
@@ -350,7 +377,11 @@ export default function ProjectScreen() {
                 </Pressable>
               ) : null}
               {unreadOnly ? (
-                <FilterLine label="Unread" margin={margin} onShowAll={() => setUnreadOnly(false)} />
+                <FilterLine
+                  label="Unread"
+                  margin={margin}
+                  onShowAll={() => applyUnreadFilter(false)}
+                />
               ) : null}
             </View>
           ) : null
@@ -382,6 +413,13 @@ export default function ProjectScreen() {
           loadingMore ? (
             <View style={styles.footer}>
               <ActivityIndicator accessibilityLabel="Loading more" />
+            </View>
+          ) : moreFailed ? (
+            <View style={styles.footer}>
+              <Text align="center" color="secondaryLabel" variant="footnote">
+                Couldn’t load more notifications.
+              </Text>
+              <Button onPress={() => void loadMore(true)} title="Try Again" variant="plain" />
             </View>
           ) : null
         }
@@ -444,6 +482,7 @@ const styles = StyleSheet.create({
   },
   footer: {
     alignItems: "center",
+    gap: space.xs,
     paddingVertical: space.l,
   },
 });

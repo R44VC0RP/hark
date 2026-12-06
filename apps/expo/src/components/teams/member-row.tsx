@@ -114,12 +114,17 @@ export const MemberRow = memo(function MemberRow({
         <View style={[styles.copy, measure, above && styles.copyStacked]}>
           <Text numberOfLines={stacked ? undefined : 1} variant="body">
             {breakable(member.name)}
-            {self ? (
+            {self && !stacked ? (
               <Text color="secondaryLabel" variant="body">
                 {" · You"}
               </Text>
             ) : null}
           </Text>
+          {self && stacked ? (
+            <Text color="secondaryLabel" variant="subheadline">
+              You
+            </Text>
+          ) : null}
           <Text
             color="secondaryLabel"
             numberOfLines={stacked ? undefined : 1}

@@ -14,7 +14,7 @@ import {
 } from "expo-router";
 import * as SecureStore from "expo-secure-store";
 import * as SplashScreen from "expo-splash-screen";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppState, Settings } from "react-native";
 import { trackAppEvent } from "../src/lib/analytics";
 import { useSession } from "../src/lib/auth";
@@ -66,7 +66,7 @@ Notifications.setNotificationHandler({
 });
 
 export default function RootLayout() {
-  const { data: session } = useSession();
+  const { data: session, isPending: sessionPending } = useSession();
   const pathname = usePathname();
   const segments = useSegments();
   // Analytics gets the route pattern (`/join/:code`), never invite codes or
@@ -82,11 +82,19 @@ export default function RootLayout() {
   });
 
   const navigatorReady = fontsLoaded || Boolean(fontError);
+  const [splashTimedOut, setSplashTimedOut] = useState(false);
   useNavigationForLinks();
   const largeText = useLargeText();
   useEffect(() => {
-    if (navigatorReady) void SplashScreen.hideAsync();
-  }, [navigatorReady]);
+    if (!navigatorReady || !sessionPending) return;
+    const timer = setTimeout(() => setSplashTimedOut(true), 1500);
+    return () => clearTimeout(timer);
+  }, [navigatorReady, sessionPending]);
+  useEffect(() => {
+    if (navigatorReady && (!sessionPending || splashTimedOut)) {
+      void SplashScreen.hideAsync();
+    }
+  }, [navigatorReady, sessionPending, splashTimedOut]);
 
   useEffect(() => {
     void trackAppEvent("app_open");

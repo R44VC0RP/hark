@@ -12,6 +12,7 @@ import { alertFailure, haptic } from "../../src/lib/haptics";
 import { previewApps, previewViewer } from "../../src/lib/inbox-preview";
 import { leaveSheetThenPush } from "../../src/lib/navigation";
 import { cacheApps, cachedApp, hostOf } from "../../src/lib/web-apps";
+import { clearWebsiteDataForOrigin } from "../../src/lib/website-data";
 import { spoken } from "../../src/ui/a11y";
 import { Button } from "../../src/ui/button";
 import { EmptyState, ErrorState, isNetworkError, LoadingState } from "../../src/ui/empty-state";
@@ -137,15 +138,16 @@ export default function AppInfoSheet() {
               changed({ ...app, consentedAt: null });
               return;
             }
-            void api
-              .revokeApp(app.id)
-              .then((result) => {
+            void (async () => {
+              try {
+                const result = await api.revokeApp(app.id);
+                await clearWebsiteDataForOrigin(app.origin);
                 haptic.success();
                 changed(result.app);
-              })
-              .catch((cause: unknown) => {
+              } catch (cause) {
                 alertFailure("Couldn’t Stop Signing In", cause);
-              });
+              }
+            })();
           },
         },
       ],
@@ -328,11 +330,13 @@ export default function AppInfoSheet() {
             >
               <LabeledRow label="Hark ID" value="Always" />
               <SwitchRow
+                disabled={saving}
                 onValueChange={(value) => void updateSharing({ shareName: value })}
                 title="Name"
                 value={app.shareName}
               />
               <SwitchRow
+                disabled={saving}
                 onValueChange={(value) => void updateSharing({ shareEmail: value })}
                 title="Email"
                 value={app.shareEmail}

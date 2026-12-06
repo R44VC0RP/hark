@@ -36,6 +36,7 @@ import {
 import { binaryAnswers, formatFileSize, isMedia, readableText, sendWords } from "../../lib/asks";
 import { formatTimeLeft, spokenTime } from "../../lib/dates";
 import { linkDestinationLabel, openExternalLink } from "../../lib/inbox-body";
+import { askDraft, saveAskDraft } from "../../lib/inbox-cache";
 import type { InteractionAnswer } from "../../lib/interactions";
 import { spoken } from "../../ui/a11y";
 import { StatusDot } from "../../ui/status-dot";
@@ -59,6 +60,16 @@ const MEDIA_INSET = space.s;
 const MEDIA_RADIUS = CARD_RADIUS - MEDIA_INSET;
 
 export type SwipeExitDirection = "right" | "left" | "down" | "send";
+
+export interface DeckCardDraft {
+  selectedOptions: string[];
+  replyText: string;
+  noteOpen: boolean;
+  noteText: string;
+  bodyExpanded: boolean;
+  mediaIndex: number;
+  muted: boolean;
+}
 
 export interface DeckCardHandle {
   /** Animates the card out, then invokes `onComplete`. */
@@ -99,6 +110,10 @@ export interface DeckCardProps {
   onAnswer: (item: InboxInteractionDto, answer: InteractionAnswer, label: string) => void;
   /** Invoked when the user skips this ask to the back of the stack. */
   onSkip: (item: InboxInteractionDto) => void;
+  /** Restored in-deck draft across stack promotions, skips, and Undo. */
+  initialDraft?: DeckCardDraft;
+  /** Saves draft changes in the deck screen so remounts preserve typed text and choices. */
+  onDraftChange?: (askId: string, draft: DeckCardDraft) => void;
   /** Opens an attachment in the full-screen `asks/viewer` modal. */
   onOpenAttachment: (item: InboxInteractionDto, attachment: AskAttachmentDto) => void;
   ref?: Ref<DeckCardHandle>;
@@ -156,6 +171,8 @@ export function DeckCard({
   appActive,
   isPreview,
   reduceMotion,
+  initialDraft,
+  onDraftChange,
   onAnswer,
   onSkip,
   onOpenAttachment,
@@ -184,39 +201,139 @@ export function DeckCard({
   const timeLeftLabel = formatTimeLeft(item.expiresAt, now);
   const urgentExpiry = minutesLeft <= 15;
 
-  // Per-card local interaction state (never preselected for safety).
-  const [selectedOptions, setSelectedOptions] = useState<string[]>([]);
-  const [replyText, setReplyText] = useState("");
-  const [noteOpen, setNoteOpen] = useState(false);
-  const [noteText, setNoteText] = useState("");
-  const [bodyExpanded, setBodyExpanded] = useState(false);
-  const [mediaIndex, setMediaIndex] = useState(0);
+  // Per-card local interaction state (never preselected for safety; hydrated from saved drafts on remount).
+  const cachedDraftRef = useRef(initialDraft ? null : askDraft(item.id));
+  const [selectedOptions, setSelectedOptions] = useState<string[]>(
+    () =>
+      initialDraft?.selectedOptions ?? (isChoice ? (cachedDraftRef.current?.selected ?? []) : []),
+  );
+  const [replyText, setReplyText] = useState(
+    () => initialDraft?.replyText ?? (isReply ? (cachedDraftRef.current?.note ?? "") : ""),
+  );
+  const [noteText, setNoteText] = useState(
+    () => initialDraft?.noteText ?? (!isReply ? (cachedDraftRef.current?.note ?? "") : ""),
+  );
+  const [noteOpen, setNoteOpen] = useState(
+    () => initialDraft?.noteOpen ?? (!isReply && Boolean(cachedDraftRef.current?.note.trim())),
+  );
+  const [bodyExpanded, setBodyExpanded] = useState(() => initialDraft?.bodyExpanded ?? false);
+  const [mediaIndex, setMediaIndex] = useState(() =>
+    initialDraft && media.length > 0
+      ? Math.max(0, Math.min(media.length - 1, initialDraft.mediaIndex))
+      : 0,
+  );
   const [mediaWidth, setMediaWidth] = useState(0);
-  const [muted, setMuted] = useState(true);
+  const [muted, setMuted] = useState(() => initialDraft?.muted ?? true);
+  const [inputFocused, setInputFocused] = useState(false);
+  const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState(0);
+  const [measuredActionHeight, setMeasuredActionHeight] = useState(0);
 
+  const mediaListRef = useRef<FlatList<AskAttachmentDto>>(null);
+  const mediaIndexRef = useRef(mediaIndex);
+  mediaIndexRef.current = mediaIndex;
+  const prevMediaWidthRef = useRef(0);
   const mediaTouchingRef = useRef(false);
+  const bodyHorizontalTouchingRef = useRef(false);
   const bodyScrollYRef = useRef(0);
   const inputFocusedRef = useRef(false);
+  const autoFocusNoteRef = useRef(false);
+  const didMountDraftRef = useRef(false);
   const leavingRef = useRef(false);
   const crossedZoneRef = useRef<"right" | "left" | "down" | null>(null);
 
-  // Reset leaving guard whenever this card becomes the active top card (including after Undo).
+  // Persist draft edits so stack-position remounts (skip, promotion, Undo) and full-sheet handoff keep them.
+  useEffect(() => {
+    if (!didMountDraftRef.current) {
+      didMountDraftRef.current = true;
+      return;
+    }
+    onDraftChange?.(item.id, {
+      selectedOptions,
+      replyText,
+      noteOpen,
+      noteText,
+      bodyExpanded,
+      mediaIndex,
+      muted,
+    });
+    saveAskDraft(
+      item.id,
+      isReply ? { note: replyText, selected: [] } : { note: noteText, selected: selectedOptions },
+    );
+  }, [
+    bodyExpanded,
+    isReply,
+    item.id,
+    mediaIndex,
+    muted,
+    noteOpen,
+    noteText,
+    onDraftChange,
+    replyText,
+    selectedOptions,
+  ]);
+
+  // Re-snap carousel offset when card width changes (iPad rotation / Split View resize).
+  useEffect(() => {
+    if (mediaWidth <= 0) return;
+    const prev = prevMediaWidthRef.current;
+    prevMediaWidthRef.current = mediaWidth;
+    if (prev > 0 && prev !== mediaWidth) {
+      mediaListRef.current?.scrollToOffset({
+        offset: mediaWidth * mediaIndexRef.current,
+        animated: false,
+      });
+    }
+  }, [mediaWidth]);
+
+  // Reset gesture guards whenever this card becomes the active top card (including after Undo).
   useEffect(() => {
     if (!isTopCard) return;
     leavingRef.current = false;
     crossedZoneRef.current = null;
+    mediaTouchingRef.current = false;
+    bodyHorizontalTouchingRef.current = false;
   }, [isTopCard]);
 
-  // Compute balanced media stage height so header, prompt, and thumb bar remain visible.
+  const handleMarkdownHorizontalTouch = useCallback((active: boolean) => {
+    bodyHorizontalTouchingRef.current = active;
+  }, []);
+
+  const activeMedia = media[mediaIndex] ?? media[0] ?? null;
+  const activeCaption = activeMedia?.caption ? readableText(activeMedia.caption) : null;
+
+  // Compute balanced media stage height, collapsing/capping when deckHeight shrinks or an input is focused
+  // so the reply/note field and thumb bar stay visible on compact iPhones and iPad landscape.
   const mediaHeight = useMemo(() => {
+    if (inputFocused) return 0;
     const cap = regular ? 340 : 250;
     const min = regular ? 200 : 164;
     if (deckHeight > 0) {
       const ratio = isChoice ? 0.3 : regular ? 0.42 : 0.37;
-      return Math.min(Math.max(Math.round(deckHeight * ratio), min), cap);
+      const preferred = Math.min(Math.max(Math.round(deckHeight * ratio), min), cap);
+      const headerAllowance = measuredHeaderHeight > 0 ? measuredHeaderHeight : 40;
+      const actionAllowance =
+        measuredActionHeight > 0 ? measuredActionHeight : isReply ? 148 : noteOpen ? 140 : 106;
+      const mediaChrome = space.xs + (media.length > 1 ? 14 : 0) + (activeCaption ? 36 : 0);
+      const minBodyAllowance = 68;
+      const maxAllowed =
+        deckHeight - headerAllowance - actionAllowance - minBodyAllowance - mediaChrome;
+      if (maxAllowed < 72) return 0;
+      return Math.max(0, Math.min(preferred, Math.floor(maxAllowed)));
     }
     return regular ? 280 : 210;
-  }, [deckHeight, isChoice, regular]);
+  }, [
+    activeCaption,
+    deckHeight,
+    inputFocused,
+    isChoice,
+    isReply,
+    measuredActionHeight,
+    measuredHeaderHeight,
+    media.length,
+    noteOpen,
+    regular,
+  ]);
 
   const animateOut = useCallback(
     (direction: SwipeExitDirection, onComplete: () => void) => {
@@ -361,8 +478,14 @@ export function DeckCard({
           if (!state.isTopCard || leavingRef.current || inputFocusedRef.current) return false;
           const absX = Math.abs(gesture.dx);
           const absY = Math.abs(gesture.dy);
-          // Let multi-image/video FlatList own horizontal touches inside the media stage.
-          if (state.hasMultiMedia && mediaTouchingRef.current && absX >= absY) return false;
+          // Let multi-image/video FlatList or Markdown code blocks/tables own horizontal touches.
+          if (
+            ((state.hasMultiMedia && mediaTouchingRef.current) ||
+              bodyHorizontalTouchingRef.current) &&
+            absX >= absY
+          ) {
+            return false;
+          }
           // Horizontal answer swipe (approval / yes_no only).
           if (state.canHorizontalSwipe && absX > 14 && absX > absY * 1.35) {
             return true;
@@ -397,6 +520,8 @@ export function DeckCard({
         },
         onPanResponderRelease: (_evt, gesture) => {
           const state = latestRef.current;
+          mediaTouchingRef.current = false;
+          bodyHorizontalTouchingRef.current = false;
           if (!state.isTopCard || leavingRef.current) return;
           crossedZoneRef.current = null;
           const fastRight =
@@ -440,6 +565,7 @@ export function DeckCard({
           const state = latestRef.current;
           crossedZoneRef.current = null;
           mediaTouchingRef.current = false;
+          bodyHorizontalTouchingRef.current = false;
           if (leavingRef.current) return;
           Animated.spring(state.pan, {
             toValue: { x: 0, y: 0 },
@@ -589,15 +715,14 @@ export function DeckCard({
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       mediaTouchingRef.current = false;
       if (mediaWidth <= 0) return;
-      const next = Math.round(event.nativeEvent.contentOffset.x / mediaWidth);
+      const offsetX = event.nativeEvent.targetContentOffset?.x ?? event.nativeEvent.contentOffset.x;
+      const next = Math.round(offsetX / mediaWidth);
       const clamped = Math.max(0, Math.min(media.length - 1, next));
       setMediaIndex(clamped);
     },
     [media.length, mediaWidth],
   );
 
-  const activeMedia = media[mediaIndex] ?? media[0] ?? null;
-  const activeCaption = activeMedia?.caption ? readableText(activeMedia.caption) : null;
   const choiceSend = isChoice ? sendWords(item, selectedOptions, "") : null;
   const zIndex = 3 - stackPosition;
 
@@ -613,7 +738,13 @@ export function DeckCard({
       <View style={styles.cardShadow}>
         <View style={styles.cardSurface}>
           {/* Header: priority dot + label, optional project badge, verified source, expiry */}
-          <View style={styles.header}>
+          <View
+            onLayout={(event) => {
+              const next = Math.round(event.nativeEvent.layout.height);
+              if (next > 0) setMeasuredHeaderHeight(next);
+            }}
+            style={styles.header}
+          >
             <View style={styles.headerLeft}>
               <View style={styles.priorityChip}>
                 <StatusDot color={priorityMeta.dot} size={7} />
@@ -664,7 +795,7 @@ export function DeckCard({
           </View>
 
           {/* Hero media carousel (images + inline muted looping videos) */}
-          {media.length > 0 ? (
+          {media.length > 0 && mediaHeight > 0 ? (
             <View style={styles.mediaSection}>
               <View
                 onLayout={onMediaLayout}
@@ -691,6 +822,9 @@ export function DeckCard({
                     })}
                     horizontal
                     initialNumToRender={2}
+                    initialScrollIndex={
+                      mediaIndex > 0 && mediaIndex < media.length ? mediaIndex : undefined
+                    }
                     keyExtractor={(att) => att.id}
                     maxToRenderPerBatch={2}
                     nestedScrollEnabled
@@ -698,10 +832,9 @@ export function DeckCard({
                     onScrollBeginDrag={() => {
                       if (media.length > 1) mediaTouchingRef.current = true;
                     }}
-                    onScrollEndDrag={() => {
-                      mediaTouchingRef.current = false;
-                    }}
+                    onScrollEndDrag={onMediaScrollEnd}
                     pagingEnabled
+                    ref={mediaListRef}
                     renderItem={({ item: att, index }) => (
                       <MediaSlide
                         active={isTopCard && index === mediaIndex}
@@ -798,7 +931,7 @@ export function DeckCard({
                 <View
                   style={collapsibleBody && !bodyExpanded ? styles.markdownCollapsed : undefined}
                 >
-                  <Markdown source={body} />
+                  <Markdown onHorizontalTouchChange={handleMarkdownHorizontalTouch} source={body} />
                 </View>
                 {collapsibleBody ? (
                   <Pressable
@@ -932,24 +1065,33 @@ export function DeckCard({
           </ScrollView>
 
           {/* Pinned thumb-zone action bar */}
-          <View style={styles.actionBar}>
+          <View
+            onLayout={(event) => {
+              const next = Math.round(event.nativeEvent.layout.height);
+              if (next > 0) setMeasuredActionHeight(next);
+            }}
+            style={styles.actionBar}
+          >
             {!isReply ? (
               noteOpen ? (
                 <View style={styles.noteInputRow}>
                   <TextInput
                     accessibilityLabel="Optional note"
-                    autoFocus
+                    autoFocus={isTopCard && autoFocusNoteRef.current}
                     maxLength={ASK_LIMITS.noteChars}
                     multiline
                     onBlur={() => {
+                      autoFocusNoteRef.current = false;
                       inputFocusedRef.current = false;
+                      setInputFocused(false);
                     }}
                     onChangeText={setNoteText}
                     onFocus={() => {
                       inputFocusedRef.current = true;
+                      setInputFocused(true);
                     }}
                     placeholder="Add a note for the agent…"
-                    placeholderTextColor={colors.placeholder}
+                    placeholderTextColor={colors.secondaryLabel}
                     style={styles.noteInput}
                     testID={isTopCard ? "deck-note-input" : undefined}
                     value={noteText}
@@ -959,9 +1101,11 @@ export function DeckCard({
                     accessibilityRole="button"
                     hitSlop={8}
                     onPress={() => {
+                      autoFocusNoteRef.current = false;
                       setNoteText("");
                       setNoteOpen(false);
                       inputFocusedRef.current = false;
+                      setInputFocused(false);
                     }}
                     style={styles.noteClose}
                   >
@@ -971,8 +1115,11 @@ export function DeckCard({
               ) : (
                 <Pressable
                   accessibilityRole="button"
-                  hitSlop={6}
-                  onPress={() => setNoteOpen(true)}
+                  hitSlop={12}
+                  onPress={() => {
+                    autoFocusNoteRef.current = true;
+                    setNoteOpen(true);
+                  }}
                   style={({ pressed }) => [styles.noteToggle, pressed && styles.noteTogglePressed]}
                   testID={isTopCard ? "deck-note-toggle" : undefined}
                 >
@@ -1106,13 +1253,15 @@ export function DeckCard({
                   multiline
                   onBlur={() => {
                     inputFocusedRef.current = false;
+                    setInputFocused(false);
                   }}
                   onChangeText={setReplyText}
                   onFocus={() => {
                     inputFocusedRef.current = true;
+                    setInputFocused(true);
                   }}
                   placeholder="Write a reply…"
-                  placeholderTextColor={colors.placeholder}
+                  placeholderTextColor={colors.secondaryLabel}
                   returnKeyType="default"
                   style={styles.replyInput}
                   testID={isTopCard ? "deck-reply-input" : undefined}
@@ -1164,6 +1313,8 @@ export function DeckCard({
           {isTopCard && binary ? (
             <>
               <Animated.View
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
                 pointerEvents="none"
                 style={[styles.stamp, styles.stampPositive, { opacity: positiveStampOpacity }]}
                 testID="deck-stamp-positive"
@@ -1180,6 +1331,8 @@ export function DeckCard({
                 </Text>
               </Animated.View>
               <Animated.View
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
                 pointerEvents="none"
                 style={[styles.stamp, styles.stampNegative, { opacity: negativeStampOpacity }]}
                 testID="deck-stamp-negative"
@@ -1200,6 +1353,8 @@ export function DeckCard({
 
           {isTopCard ? (
             <Animated.View
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
               pointerEvents="none"
               style={[styles.stamp, styles.stampSkip, { opacity: skipStampOpacity }]}
               testID="deck-stamp-skip"
@@ -1352,13 +1507,19 @@ function MediaSlide({
         style={StyleSheet.absoluteFill}
       >
         {isVideo ? (
-          <InlineVideoPlayer
-            height={height}
-            muted={muted}
-            playing={active && appActive}
-            uri={downloadState.uri}
-            width={width}
-          />
+          active || prewarm ? (
+            <InlineVideoPlayer
+              height={height}
+              muted={muted}
+              playing={active && appActive}
+              uri={downloadState.uri}
+              width={width}
+            />
+          ) : (
+            <View style={[styles.mediaVideoIdle, { width, height }]}>
+              <SymbolView name="play.fill" size={26} tintColor={palette.onAccent} />
+            </View>
+          )
         ) : (
           <Image
             accessibilityIgnoresInvertColors
@@ -1592,6 +1753,11 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: space.xs,
     padding: space.m,
+  },
+  mediaVideoIdle: {
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#111111",
   },
   counterPill: {
     position: "absolute",

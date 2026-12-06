@@ -39,6 +39,11 @@ export function setKeyCommands(commands: KeyCommand[]): void {
   native?.setCommands(commands);
 }
 
+/** Removes all installed shortcuts. */
+export function clearKeyCommands(): void {
+  setKeyCommands([]);
+}
+
 /** Runs `handler` whenever the shortcut with this id fires; returns the unsubscribe. */
 export function onKeyCommand(id: string, handler: () => void): () => void {
   const set = handlers.get(id) ?? new Set();

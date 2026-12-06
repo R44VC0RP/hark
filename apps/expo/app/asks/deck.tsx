@@ -18,6 +18,7 @@ import {
   AppState,
   Easing,
   findNodeHandle,
+  Keyboard,
   KeyboardAvoidingView,
   type LayoutChangeEvent,
   Platform,
@@ -27,7 +28,11 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { DeckCard, type DeckCardHandle } from "../../src/components/asks/deck-card";
+import {
+  DeckCard,
+  type DeckCardDraft,
+  type DeckCardHandle,
+} from "../../src/components/asks/deck-card";
 import {
   askProjectKey,
   askProjectLabel,
@@ -135,11 +140,14 @@ function previewDataset(
 function askProjectDisplay(
   ask: InboxInteractionDto,
   projects: readonly AskProjectSummaryDto[],
+  knownLabels: ReadonlyMap<string, string>,
 ): string | null {
   if (ask.projectName) return readableText(ask.projectName);
   if (ask.projectId) {
     const match = projects.find((entry) => entry.projectId === ask.projectId);
     if (match) return askProjectLabel(match);
+    const cached = knownLabels.get(ask.projectId);
+    if (cached) return cached;
   }
   return ask.projectId === null ? "Other" : null;
 }
@@ -179,6 +187,7 @@ export default function AsksDeckScreen() {
   const [loadFailure, setLoadFailure] = useState<LoadFailure | null>(null);
   const [answeredInFilter, setAnsweredInFilter] = useState(0);
   const [deckHeight, setDeckHeight] = useState(0);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [appActive, setAppActive] = useState(() => AppState.currentState === "active");
   const [focused, setFocused] = useState(true);
@@ -204,6 +213,34 @@ export default function AsksDeckScreen() {
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const selectedProjectRef = useRef<string | null>(selectedProject);
   selectedProjectRef.current = selectedProject;
+  const queueRef = useRef(queue);
+  queueRef.current = queue;
+  // Last known human-readable project names so clearing a project's final ask never flashes raw `prj_…`.
+  const projectLabelsRef = useRef(new Map<string, string>());
+  // In-deck per-ask drafts preserved across stack-position remounts (skip, promotion, Undo).
+  const cardDraftsRef = useRef(new Map<string, DeckCardDraft>());
+
+  const rememberProjectLabels = useCallback(
+    (
+      incomingProjects: readonly AskProjectSummaryDto[],
+      incomingAsks: readonly InboxInteractionDto[],
+    ) => {
+      const map = projectLabelsRef.current;
+      for (const project of incomingProjects) {
+        map.set(askProjectKey(project), askProjectLabel(project));
+      }
+      for (const ask of incomingAsks) {
+        if (ask.projectId && ask.projectName) {
+          map.set(ask.projectId, readableText(ask.projectName));
+        }
+      }
+    },
+    [],
+  );
+
+  const handleDraftChange = useCallback((askId: string, draft: DeckCardDraft) => {
+    cardDraftsRef.current.set(askId, draft);
+  }, []);
 
   const showNotice = useCallback((text: string, tone: "info" | "error" = "info", ms = 3500) => {
     if (!mountedRef.current) return;
@@ -242,6 +279,7 @@ export default function AsksDeckScreen() {
         const data = previewDataset(previewAnsweredRef.current, projectKey);
         if (seq !== loadSeqRef.current || !mountedRef.current) return;
         for (const ask of data.asks) rememberInteraction(ask, ask.projectName ?? null);
+        rememberProjectLabels(data.projects, data.asks);
         setProjects(data.projects);
         setQueue(mergeFetchedAsks(data.asks));
         setLoadFailure(null);
@@ -257,6 +295,7 @@ export default function AsksDeckScreen() {
         });
         if (seq !== loadSeqRef.current || !mountedRef.current) return;
         for (const ask of data.asks) rememberInteraction(ask, ask.projectName ?? null);
+        rememberProjectLabels(data.projects, data.asks);
         setProjects(data.projects);
         setQueue(mergeFetchedAsks(data.asks));
         setLoadFailure(null);
@@ -269,7 +308,7 @@ export default function AsksDeckScreen() {
         }
       }
     },
-    [mergeFetchedAsks, usePreview],
+    [mergeFetchedAsks, rememberProjectLabels, usePreview],
   );
 
   const commitEntry = useCallback(
@@ -284,6 +323,7 @@ export default function AsksDeckScreen() {
 
       if (usePreview) {
         previewAnsweredRef.current.add(entry.ask.id);
+        cardDraftsRef.current.delete(entry.ask.id);
         const text = answerText(entry.ask, {
           action: entry.answer.action,
           options: entry.answer.action === "choose" ? entry.answer.options : undefined,
@@ -310,6 +350,7 @@ export default function AsksDeckScreen() {
           action: entry.answer.action,
           options: entry.answer.action === "choose" ? entry.answer.options : undefined,
         });
+        cardDraftsRef.current.delete(entry.ask.id);
         markInteractionHandled(entry.ask, entry.answer.action, text);
         if (mountedRef.current) {
           void loadAsks(selectedProjectRef.current);
@@ -319,6 +360,7 @@ export default function AsksDeckScreen() {
           error instanceof ApiError &&
           (error.status === 404 || (error.status === 409 && /terminal/i.test(error.message)));
         if (alreadyClosed) {
+          cardDraftsRef.current.delete(entry.ask.id);
           if (mountedRef.current) {
             showNotice("Already answered or closed elsewhere.", "info");
             void loadAsks(selectedProjectRef.current);
@@ -400,14 +442,33 @@ export default function AsksDeckScreen() {
     return () => clearInterval(timer);
   }, []);
 
+  // Reclaim bottom card-stack overhang padding while the software keyboard is open.
+  useEffect(() => {
+    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    const onShow = Keyboard.addListener(showEvent, () => setKeyboardOpen(true));
+    const onHide = Keyboard.addListener(hideEvent, () => setKeyboardOpen(false));
+    return () => {
+      onShow.remove();
+      onHide.remove();
+    };
+  }, []);
+
   // Quietly drop asks closed elsewhere via silent push.
   useEffect(() => {
     return onAskClosed((closedId) => {
       if (pendingCommitRef.current?.ask.id === closedId) return;
+      cardDraftsRef.current.delete(closedId);
+      if (queueRef.current[0]?.id === closedId) {
+        pan.stopAnimation();
+        activeFade.stopAnimation();
+        pan.setValue({ x: 0, y: 0 });
+        activeFade.setValue(1);
+      }
       setQueue((current) => current.filter((item) => item.id !== closedId));
       void loadAsks(selectedProjectRef.current);
     });
-  }, [loadAsks]);
+  }, [activeFade, loadAsks, pan]);
 
   // Drive the 3-second countdown bar whenever a new toast appears.
   useEffect(() => {
@@ -479,12 +540,13 @@ export default function AsksDeckScreen() {
     [displayProjects, projects, selectedProject],
   );
 
+  const normalizedSelected = selectedProject?.trim().toLowerCase() ?? null;
   const activeProjectTitle = selectedProject
     ? activeProjectSummary
       ? askProjectLabel(activeProjectSummary)
-      : selectedProject === INBOX_UNFILED_PROJECT
+      : normalizedSelected === INBOX_UNFILED_PROJECT || normalizedSelected === "other"
         ? "Other"
-        : readableText(selectedProject)
+        : (projectLabelsRef.current.get(selectedProject) ?? readableText(selectedProject))
     : "All Projects";
 
   const nextProject = useMemo(
@@ -503,6 +565,8 @@ export default function AsksDeckScreen() {
       pan.setValue({ x: 0, y: 0 });
       activeFade.setValue(1);
       setNotice(null);
+      setLoadFailure(null);
+      setQueue([]);
       setAnsweredInFilter(0);
       setSelectedProject(projectKey);
       selectedProjectRef.current = projectKey;
@@ -578,12 +642,13 @@ export default function AsksDeckScreen() {
     (item: InboxInteractionDto) => {
       pan.setValue({ x: 0, y: 0 });
       activeFade.setValue(1);
+      if (queueRef.current.length <= 1) {
+        topCardRef.current?.reset();
+        showNotice("Only 1 ask left in this queue.", "info", 2000);
+        return;
+      }
       setQueue((current) => {
-        if (current.length <= 1) {
-          topCardRef.current?.reset();
-          showNotice("Only 1 ask left in this queue.", "info", 2000);
-          return current;
-        }
+        if (current.length <= 1) return current;
         const rest = current.filter((candidate) => candidate.id !== item.id);
         skippedOrderRef.current = [
           ...skippedOrderRef.current.filter((id) => id !== item.id),
@@ -781,7 +846,7 @@ export default function AsksDeckScreen() {
             styles.deckColumn,
             {
               paddingHorizontal: horizontalMargin,
-              paddingBottom: Math.max(insets.bottom, space.m) + 22,
+              paddingBottom: keyboardOpen ? space.xs : Math.max(insets.bottom, space.m) + 22,
             },
           ]}
         >
@@ -857,15 +922,17 @@ export default function AsksDeckScreen() {
                     activeFade={activeFade}
                     appActive={appActive && focused}
                     deckHeight={deckHeight}
+                    initialDraft={cardDraftsRef.current.get(ask.id)}
                     isPreview={usePreview}
                     item={ask}
                     key={`${ask.id}:${position}`}
                     now={now}
                     onAnswer={handleAnswer}
+                    onDraftChange={handleDraftChange}
                     onOpenAttachment={handleOpenAttachment}
                     onSkip={handleSkip}
                     pan={pan}
-                    projectLabel={askProjectDisplay(ask, projects)}
+                    projectLabel={askProjectDisplay(ask, projects, projectLabelsRef.current)}
                     reduceMotion={reduceMotion}
                     ref={position === 0 ? topCardRef : undefined}
                     regular={regular}
@@ -887,7 +954,7 @@ export default function AsksDeckScreen() {
           style={[
             styles.toastAnchor,
             {
-              top: Math.max(insets.top, space.m) + 4,
+              top: insets.top + space.xs + 52,
               paddingHorizontal: horizontalMargin,
             },
           ]}

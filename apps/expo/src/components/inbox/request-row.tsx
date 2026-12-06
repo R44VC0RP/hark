@@ -127,7 +127,11 @@ export const RequestRow = memo(function RequestRow({
     <View>
       {countdown}
       {result && wide ? (
-        <View importantForAccessibility="no-hide-descendants" style={styles.noteOverlay}>
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={styles.noteOverlay}
+        >
           <Text color="secondaryLabel" numberOfLines={1} variant="footnote">
             {result.note}
           </Text>
@@ -262,7 +266,11 @@ function OutcomeBlock({
   scale,
 }: ReturnType<typeof outcomeLine> & { scale: number }) {
   return (
-    <View importantForAccessibility="no-hide-descendants" style={styles.block}>
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={styles.block}
+    >
       <View style={styles.blockAnswer}>
         <SymbolView
           name={symbol}
@@ -298,6 +306,7 @@ function OutcomeLine({
 }: ReturnType<typeof outcomeLine> & { scale: number; trailing: boolean }) {
   return (
     <View
+      accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       style={[styles.answer, trailing && styles.answerTrailing]}
     >

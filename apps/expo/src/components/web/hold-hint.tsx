@@ -31,31 +31,35 @@ export function HoldHint({ top }: { top: number }) {
   useEffect(() => {
     let cancelled = false;
     const timers: ReturnType<typeof setTimeout>[] = [];
-    void SecureStore.getItemAsync(HINT_COUNT_KEY).then((value) => {
-      const count = Number(value ?? 0);
-      if (cancelled || count >= HINT_SHOWS) return;
-      void SecureStore.setItemAsync(HINT_COUNT_KEY, String(count + 1));
-      timers.push(
-        setTimeout(() => {
-          setPhase("shown");
-          Animated.timing(text, {
-            toValue: 1,
-            duration: FADE_S * 1000,
-            useNativeDriver: true,
-          }).start();
-        }, DELAY_MS),
-        setTimeout(() => {
-          setPhase("leaving");
-          Animated.timing(text, {
-            toValue: 0,
-            duration: FADE_S * 1000,
-            useNativeDriver: true,
-          }).start(({ finished }) => {
-            if (finished && !cancelled) setPhase("hidden");
-          });
-        }, DELAY_MS + VISIBLE_MS),
-      );
-    });
+    void SecureStore.getItemAsync(HINT_COUNT_KEY)
+      .then((value) => {
+        const count = Number(value ?? 0);
+        if (cancelled || count >= HINT_SHOWS) return;
+        timers.push(
+          setTimeout(() => {
+            if (cancelled) return;
+            void SecureStore.setItemAsync(HINT_COUNT_KEY, String(count + 1)).catch(() => {});
+            setPhase("shown");
+            Animated.timing(text, {
+              toValue: 1,
+              duration: FADE_S * 1000,
+              useNativeDriver: true,
+            }).start();
+          }, DELAY_MS),
+          setTimeout(() => {
+            if (cancelled) return;
+            setPhase("leaving");
+            Animated.timing(text, {
+              toValue: 0,
+              duration: FADE_S * 1000,
+              useNativeDriver: true,
+            }).start(({ finished }) => {
+              if (finished && !cancelled) setPhase("hidden");
+            });
+          }, DELAY_MS + VISIBLE_MS),
+        );
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
       for (const timer of timers) clearTimeout(timer);
@@ -103,6 +107,7 @@ const styles = StyleSheet.create({
     right: space.m,
     left: space.m,
     alignItems: "center",
+    zIndex: 6,
   },
   capsule: {
     minHeight: HEIGHT,

@@ -44,6 +44,7 @@ import {
   Row,
   Section,
   SwitchRow,
+  useLargeText,
   useStackedRows,
   useTextMeasure,
 } from "../../../src/ui/list";
@@ -97,6 +98,7 @@ export default function OncallScreen() {
   const { data: session } = useSession();
   const router = useRouter();
   const directory = useDirectory();
+  const largeText = useLargeText();
   const params = useLocalSearchParams<{ team?: string; name?: string; setup?: string }>();
   const teamId = typeof params.team === "string" && params.team ? params.team : null;
   const viewerId = simulatorPreview ? previewViewer.userId : session?.user.id;
@@ -110,7 +112,9 @@ export default function OncallScreen() {
   const [failure, setFailure] = useState<LoadFailure | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [settings, setSettings] = useState<OncallSettingsDto | null>(null);
-  const [critical, setCritical] = useState<CriticalAlertState | null>(null);
+  const [critical, setCritical] = useState<CriticalAlertState>(() =>
+    criticalAlertsEnabled() ? "notDetermined" : "unavailable",
+  );
   const [now, setNow] = useState(() => Date.now());
 
   const load = useCallback(async () => {
@@ -135,7 +139,9 @@ export default function OncallScreen() {
       setMe(mine);
       setSettings(mine.settings ?? null);
       // Keeps the server's copy current, e.g. after a change in iOS Settings.
-      void reportCriticalAlertState().then(setCritical);
+      void reportCriticalAlertState()
+        .then(setCritical)
+        .catch(() => {});
       if (team) setTeamName(team.team.name);
       setGroups(groupResult?.groups ?? null);
       setTeamPages(pageResult?.pages ?? null);
@@ -216,8 +222,13 @@ export default function OncallScreen() {
     [me, now],
   );
   const pages = useMemo(
-    () => sortPages((teamPages ?? me?.pages ?? []).filter((page) => page.status !== "resolved")),
-    [me, teamPages],
+    () =>
+      sortPages(
+        (teamId ? (teamPages ?? []) : (me?.pages ?? [])).filter(
+          (page) => page.status !== "resolved",
+        ),
+      ),
+    [me, teamId, teamPages],
   );
   const rotationTeams = (directory?.teams ?? []).filter((team) => team.oncallGroupCount > 0);
   const criticalEnabled = criticalAlertsEnabled();
@@ -393,6 +404,7 @@ export default function OncallScreen() {
                   <Row
                     key={`${item.groupId}-${item.startsAt}`}
                     subtitle={`${item.teamName}\n${formatUpcoming(item.startsAt, now)} – ${formatUpcoming(item.endsAt, now)}`}
+                    subtitleLines={largeText ? 4 : 2}
                     title={item.groupName}
                   />
                 ))}

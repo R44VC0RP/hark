@@ -2,6 +2,7 @@ import { expoClient } from "@better-auth/expo/client";
 import type { BetterAuthClientPlugin } from "better-auth";
 import { createAuthClient } from "better-auth/react";
 import * as SecureStore from "expo-secure-store";
+import { useMemo } from "react";
 import { AppState, Platform } from "react-native";
 
 /**
@@ -281,9 +282,24 @@ export function resolveSessionState(
 /** Typed wrapper around useSession (plugin cast above erases inference). */
 export function useSession(): { data: { user: SessionUser } | null; isPending: boolean } {
   const state = authClient.useSession() as unknown as RawSessionState;
-  if (state.data) return { data: state.data, isPending: false };
-  if (state.isPending) return { data: null, isPending: true };
-  const hasCookie = getCookie().includes("session_token=");
-  const cached = lastCookieReadLocked || (state.error && hasCookie) ? readCachedSession() : null;
-  return resolveSessionState(state, { locked: lastCookieReadLocked, hasCookie, cached });
+  let data: { user: SessionUser } | null;
+  let isPending: boolean;
+  if (state.data) {
+    data = state.data;
+    isPending = false;
+  } else if (state.isPending) {
+    data = null;
+    isPending = true;
+  } else {
+    const hasCookie = getCookie().includes("session_token=");
+    const cached = lastCookieReadLocked || (state.error && hasCookie) ? readCachedSession() : null;
+    const resolved = resolveSessionState(state, {
+      locked: lastCookieReadLocked,
+      hasCookie,
+      cached,
+    });
+    data = resolved.data;
+    isPending = resolved.isPending;
+  }
+  return useMemo(() => ({ data, isPending }), [data, isPending]);
 }

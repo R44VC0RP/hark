@@ -16,7 +16,8 @@ export const palette = {
   cell: "#FFFFFF",
   label: "#171713",
   secondaryLabel: "#6B6A63",
-  tertiaryLabel: "#85837B",
+  tertiaryLabel: "#6F6D66",
+  /** Non-text UI chrome only (chevrons, trailing glyphs, inactive dots). For `TextInput` `placeholderTextColor`, use `colors.secondaryLabel` or `colors.tertiaryLabel`. */
   placeholder: "#A3A199",
   separator: "#E7E5E0",
   fill: "#F0EEE9",
@@ -40,15 +41,16 @@ function withIncreasedContrast(light: string, increased: string): ColorValue {
   });
 }
 
-/** Semantic colours (3.2). `placeholder` is for non-text only. */
+/** Semantic colours (3.2). `placeholder` is for non-text only; input placeholders should use `secondaryLabel` or `tertiaryLabel`. */
 export const colors = {
   background: palette.background,
   groupedBackground: palette.groupedBackground,
   cell: palette.cell,
   label: withIncreasedContrast(palette.label, "#000000"),
   secondaryLabel: withIncreasedContrast(palette.secondaryLabel, "#4F4E48"),
-  tertiaryLabel: withIncreasedContrast(palette.tertiaryLabel, "#6B6A63"),
-  placeholder: withIncreasedContrast(palette.placeholder, "#85837B"),
+  tertiaryLabel: withIncreasedContrast(palette.tertiaryLabel, "#57564F"),
+  /** Non-text UI chrome only (chevrons, trailing glyphs, inactive dots). For `TextInput` `placeholderTextColor`, use `colors.secondaryLabel` or `colors.tertiaryLabel`. */
+  placeholder: withIncreasedContrast(palette.placeholder, palette.tertiaryLabel),
   separator: withIncreasedContrast(palette.separator, "#C9C6BE"),
   fill: withIncreasedContrast(palette.fill, "#E4E1DA"),
   fillPressed: withIncreasedContrast(palette.fillPressed, "#D9D6CE"),

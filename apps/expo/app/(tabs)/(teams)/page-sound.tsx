@@ -187,6 +187,12 @@ export default function PageSoundScreen() {
     }
   };
 
+  const volumeOptions = CRITICAL_VOLUMES.some((option) => volumeMatches(volume, option.value))
+    ? CRITICAL_VOLUMES
+    : [...CRITICAL_VOLUMES, { value: volume, label: `${Math.round(volume * 100)}%` }].sort(
+        (a, b) => a.value - b.value,
+      );
+
   return (
     <>
       <Stack.Screen options={{ title: "Alert Sound" }} />
@@ -247,13 +253,13 @@ export default function PageSoundScreen() {
               }
               title="Critical Volume"
             >
-              {CRITICAL_VOLUMES.map((option) => {
+              {volumeOptions.map((option) => {
                 const selected = volumeMatches(volume, option.value);
                 return (
                   <Row
                     accessibilityHint="Sets Critical Alert volume"
                     accessibilityState={{ selected }}
-                    key={option.label}
+                    key={option.value}
                     onPress={() => void chooseVolume(option.value)}
                     title={option.label}
                     trailing={

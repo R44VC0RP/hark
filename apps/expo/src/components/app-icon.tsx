@@ -18,13 +18,13 @@ export function AppIcon({
   iconUrl: string | null;
   size: number;
 }) {
-  const [failed, setFailed] = useState(false);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const frame = { width: size, height: size, borderRadius: size * 0.225 };
-  if (iconUrl && !failed) {
+  if (iconUrl && failedUrl !== iconUrl) {
     return (
       <Image
         accessibilityIgnoresInvertColors
-        onError={() => setFailed(true)}
+        onError={() => setFailedUrl(iconUrl)}
         source={{ uri: iconUrl }}
         style={[styles.tile, frame]}
       />

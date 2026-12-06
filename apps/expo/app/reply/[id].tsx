@@ -345,10 +345,11 @@ export default function ReplySheet() {
               accessibilityLabel="Reply"
               autoFocus
               editable={!sending}
+              maxLength={4_000}
               multiline
               onChangeText={edit}
               placeholder="Write a reply"
-              placeholderTextColor={colors.placeholder}
+              placeholderTextColor={colors.secondaryLabel}
               scrollEnabled={false}
               selectionColor={palette.accent}
               style={styles.input}

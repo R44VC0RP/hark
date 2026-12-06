@@ -67,10 +67,19 @@ export async function reportCriticalAlertState(): Promise<CriticalAlertState> {
 /** Shows the system Critical Alerts prompt (only when the build has the entitlement). */
 export async function requestCriticalAlerts(): Promise<CriticalAlertState> {
   if (!criticalAlertsEnabled()) return "unavailable";
-  await Notifications.requestPermissionsAsync({
+  const current = await Notifications.getPermissionsAsync();
+  if (!current.granted && !current.canAskAgain) {
+    // iOS suppresses the Critical Alerts prompt while base notifications are off;
+    // avoid marking ASKED_KEY so the state does not lock to "denied".
+    return reportCriticalAlertState();
+  }
+  const requested = await Notifications.requestPermissionsAsync({
     ios: { allowAlert: true, allowBadge: true, allowSound: true, allowCriticalAlerts: true },
   });
-  Settings.set({ [ASKED_KEY]: 1 });
+  const allows = requested.ios?.allowsCriticalAlerts;
+  if (requested.granted || (allows !== null && allows !== undefined)) {
+    Settings.set({ [ASKED_KEY]: 1 });
+  }
   // Earlier builds kept the flag in the keychain, where it outlived a reinstall.
   await SecureStore.deleteItemAsync(ASKED_KEY).catch(() => {});
   return reportCriticalAlertState();

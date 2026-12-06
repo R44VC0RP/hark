@@ -66,7 +66,10 @@ function signInError(error: unknown, provider: "Apple" | "Google"): string {
 function useSignedInRoute(signedIn: boolean): "/inbox" | "/home" | undefined {
   const [route, setRoute] = useState<"/inbox" | "/home">();
   useEffect(() => {
-    if (!signedIn) return;
+    if (!signedIn) {
+      setRoute(undefined);
+      return;
+    }
     if (simulatorPreview) {
       setRoute("/inbox");
       return;
@@ -92,24 +95,32 @@ function useSignedInRoute(signedIn: boolean): "/inbox" | "/home" | undefined {
  * app/_layout.tsx). `undefined` while it is being read, `null` without one
  * (or when its preview can't load: the join sheet explains after sign-in).
  */
-function usePendingInvite(signedOut: boolean): TeamInvitePreviewDto | null | undefined {
+function usePendingInvite(
+  status: "pending" | "signedOut" | "signedIn",
+): TeamInvitePreviewDto | null | undefined {
   const { invite: passed } = useLocalSearchParams<{ invite?: string }>();
   const [invite, setInvite] = useState<TeamInvitePreviewDto | null>();
   useEffect(() => {
-    if (!signedOut || simulatorPreview) {
+    if (status === "pending") {
+      setInvite(undefined);
+      return;
+    }
+    if (status === "signedIn" || simulatorPreview) {
       setInvite(null);
       return;
     }
     let current = true;
+    setInvite(undefined);
     void (async () => {
-      const code = passed || (await SecureStore.getItemAsync(PENDING_JOIN_CODE_KEY));
+      const code =
+        passed || (await SecureStore.getItemAsync(PENDING_JOIN_CODE_KEY).catch(() => null));
       const preview = code ? await api.previewTeamInvite(code).catch(() => null) : null;
       if (current) setInvite(preview);
     })();
     return () => {
       current = false;
     };
-  }, [signedOut, passed]);
+  }, [status, passed]);
   return invite;
 }
 
@@ -142,7 +153,7 @@ export default function SignInScreen() {
   }, [error]);
 
   const signedInRoute = useSignedInRoute(Boolean(session));
-  const invite = usePendingInvite(!isPending && !session);
+  const invite = usePendingInvite(isPending ? "pending" : session ? "signedIn" : "signedOut");
 
   // Keep the sign-in screen mounted until the native authorization code is
   // exchanged and its revocation token is safely stored server-side.

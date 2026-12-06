@@ -141,7 +141,7 @@ export default function PagingSetupSheet() {
               />
               {criticalAlertsEnabled() ? (
                 <CriticalAlertsStep
-                  blocked={!ready}
+                  blocked={readiness.notifications !== "granted"}
                   onChange={() => void refresh()}
                   state={readiness.critical}
                 />

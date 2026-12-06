@@ -24,6 +24,7 @@ import { api } from "../src/lib/api";
 import { refreshDirectory, useDirectory } from "../src/lib/app-directory";
 import { useSession } from "../src/lib/auth";
 import { criticalAlertsEnabled, readCriticalAlertState } from "../src/lib/critical-alerts";
+import { DEVICE_ID_KEY } from "../src/lib/interactions";
 import { deviceNoun, isPad } from "../src/lib/layout";
 import {
   continuedWithoutNotifications,
@@ -82,10 +83,14 @@ export default function SetUpScreen() {
   const [storageHydrated, setStorageHydrated] = useState(false);
   /** The teams were loaded for this account since Set Up opened (or failed to load). */
   const [teamsLoaded, setTeamsLoaded] = useState(false);
+  /** Holds the post-join redirect until the new team's paging setup is known. */
+  const [refreshingTeams, setRefreshingTeams] = useState(false);
   const [skipped, setSkipped] = useState(pagingSetupSkipped);
   /** Invites for this person's address; `null` until read. */
   const [invites, setInvites] = useState<PendingTeamInviteDto[] | null>(null);
   const [invitesDeferred, setInvitesDeferred] = useState(false);
+  /** Keeps Set Up visible after a 404 on the last invite so the error can be read. */
+  const [inviteError, setInviteError] = useState<string | null>(null);
   const autoRegistrationAttempted = useRef(false);
   const eventsJson = useRef("");
 
@@ -105,6 +110,7 @@ export default function SetUpScreen() {
       // Offline: Set Up goes on with what it knows (no paging steps).
     } finally {
       setTeamsLoaded(true);
+      setRefreshingTeams(false);
     }
   }, []);
 
@@ -133,9 +139,15 @@ export default function SetUpScreen() {
   }, [session, refreshTeams, refreshInvites]);
 
   useEffect(() => {
-    void SecureStore.getItemAsync(EXPO_TOKEN_KEY)
-      .then((storedExpoToken) => {
-        if (storedExpoToken) setRegistration("registered");
+    void Promise.all([
+      SecureStore.getItemAsync(EXPO_TOKEN_KEY),
+      SecureStore.getItemAsync(DEVICE_ID_KEY),
+    ])
+      .then(([storedExpoToken, storedDeviceId]) => {
+        if (storedExpoToken && storedDeviceId) setRegistration("registered");
+      })
+      .catch(() => {
+        // Keychain unavailable: stay idle so setup can retry registration.
       })
       .finally(() => setStorageHydrated(true));
   }, []);
@@ -235,7 +247,9 @@ export default function SetUpScreen() {
   if (permission === null || !storageHydrated || !teamsLoaded || invites === null) {
     return <View style={styles.pending} />;
   }
-  if (ready && !paging && offeredInvites.length === 0) return <Redirect href="/inbox" />;
+  if (ready && !paging && offeredInvites.length === 0 && !refreshingTeams && !inviteError) {
+    return <Redirect href="/inbox" />;
+  }
   if (permission === "denied" && continuedWithoutNotifications()) {
     return <Redirect href="/inbox" />;
   }
@@ -304,13 +318,14 @@ export default function SetUpScreen() {
           {headline}
         </Text>
 
-        {offeredInvites.length > 0 ? (
+        {offeredInvites.length > 0 || inviteError ? (
           <PendingInvites
             email={session?.user.email}
             invites={offeredInvites}
-            onChange={(rest, joined) => {
+            onChange={(rest, joined, removedError) => {
+              setInviteError(removedError ?? null);
               if (joined) {
-                setTeamsLoaded(false);
+                setRefreshingTeams(true);
                 void refreshTeams();
               }
               setInvites(rest);
@@ -366,10 +381,22 @@ export default function SetUpScreen() {
         {!paging && ready && offeredInvites.length > 0 ? (
           <Button
             accessibilityHint="Opens the Inbox. Invites stay open until they expire."
-            onPress={() => setInvitesDeferred(true)}
+            onPress={() => {
+              setInviteError(null);
+              setInvitesDeferred(true);
+            }}
             style={styles.finish}
             title="Not Now"
             variant="plain"
+          />
+        ) : !paging && ready && inviteError ? (
+          <Button
+            accessibilityHint="Opens the Inbox."
+            onPress={() => setInviteError(null)}
+            size="large"
+            style={styles.finish}
+            title="Continue"
+            variant="prominent"
           />
         ) : null}
         {paging && ready ? (
@@ -388,6 +415,7 @@ export default function SetUpScreen() {
               onPress={() => {
                 skipPagingSetup();
                 setSkipped(true);
+                setInviteError(null);
                 // Skipping leaves Set Up for the Inbox; open invites wait too.
                 setInvitesDeferred(true);
               }}

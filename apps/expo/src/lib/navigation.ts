@@ -202,13 +202,24 @@ interface TabLink {
   screen?: { name: string; params: Record<string, string> };
 }
 
+function safeDecodeURIComponent(text: string): string | null {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return null;
+  }
+}
+
 /** "a=1&b=two" → { a: "1", b: "two" } (React Native has no full URLSearchParams). */
 function queryParams(query: string): Record<string, string> {
   const params: Record<string, string> = {};
   for (const pair of query.split("&")) {
     if (!pair) continue;
     const [key = "", value = ""] = pair.split("=");
-    const decode = (text: string) => decodeURIComponent(text.replace(/\+/g, " "));
+    const decode = (text: string) => {
+      const spaced = text.replace(/\+/g, " ");
+      return safeDecodeURIComponent(spaced) ?? spaced;
+    };
     params[decode(key)] = decode(value);
   }
   return params;
@@ -223,7 +234,12 @@ function queryParams(query: string): Record<string, string> {
 function tabLinkOf(path: string): TabLink | null {
   const match = /^(?:[a-z][a-z0-9+.-]*:\/\/\/?)?\/*([^?#]*)(?:\?([^#]*))?/i.exec(path);
   if (!match) return null;
-  const segments = (match[1] ?? "").split("/").filter(Boolean).map(decodeURIComponent);
+  const segments: string[] = [];
+  for (const raw of (match[1] ?? "").split("/").filter(Boolean)) {
+    const decoded = safeDecodeURIComponent(raw);
+    if (decoded === null) return null;
+    segments.push(decoded);
+  }
   const query = queryParams(match[2] ?? "");
   const [first, second, third] = segments;
   if (third !== undefined) return null;

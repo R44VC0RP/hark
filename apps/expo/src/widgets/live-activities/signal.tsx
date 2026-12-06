@@ -24,7 +24,9 @@ export function SignalLiveActivityStyle(
   const status = props.privacyMode === "private" ? "In progress" : props.status;
   const detail = props.privacyMode === "private" ? undefined : props.detail;
   const interaction = props.interaction;
-  const prompt = interaction ? interaction.prompt : (detail ?? status);
+  const isPending = interaction?.state === "pending";
+  const header = isPending ? "Guarded action" : status;
+  const prompt = isPending && interaction ? interaction.prompt : (detail ?? status);
   const previewInteraction = props.labInteractionPreview === true;
   const harkInteractionId =
     environment.harkInteractionId ??
@@ -36,7 +38,7 @@ export function SignalLiveActivityStyle(
   const harkInteractionDeliveryId =
     environment.harkInteractionDeliveryId ?? (previewInteraction ? "lab-delivery" : undefined);
   const canRespond =
-    interaction?.state === "pending" &&
+    isPending &&
     harkInteractionId !== undefined &&
     harkInteractionCredential !== undefined &&
     harkInteractionDeviceId !== undefined &&
@@ -117,7 +119,7 @@ export function SignalLiveActivityStyle(
             foregroundStyle("#7D8087"),
           ]}
         >
-          Guarded action
+          {header}
         </Text>
         <Spacer />
       </HStack>

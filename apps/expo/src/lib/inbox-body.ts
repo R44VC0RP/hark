@@ -17,7 +17,43 @@ export interface BodySegment {
 // Conservative URL matcher: an explicit scheme followed by `://`. Trailing
 // punctuation that commonly ends a sentence is not treated as part of the URL.
 const URL_PATTERN = /\b[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s<>"'`]+/g;
-const TRAILING_PUNCTUATION = /[.,;:!?)\]}>]+$/;
+const TRAILING_PUNCTUATION = /[.,;:!?>]$/;
+const MATCHING_OPENER: Record<string, string> = {
+  ")": "(",
+  "]": "[",
+  "}": "{",
+};
+
+function countChar(text: string, target: string): number {
+  let count = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    if (text[index] === target) count += 1;
+  }
+  return count;
+}
+
+/** Strips trailing sentence punctuation while keeping balanced `()`, `[]`, and `{}`. */
+function trimTrailingPunctuation(raw: string): string {
+  let end = raw.length;
+  while (end > 0) {
+    const last = raw[end - 1];
+    if (!last) break;
+    if (TRAILING_PUNCTUATION.test(last)) {
+      end -= 1;
+      continue;
+    }
+    const opener = MATCHING_OPENER[last];
+    if (opener) {
+      const slice = raw.slice(0, end);
+      if (countChar(slice, last) > countChar(slice, opener)) {
+        end -= 1;
+        continue;
+      }
+    }
+    break;
+  }
+  return raw.slice(0, end);
+}
 
 /** Splits a plaintext body into text and validated link segments. */
 export function linkifyBody(body: string): BodySegment[] {
@@ -26,7 +62,7 @@ export function linkifyBody(body: string): BodySegment[] {
   for (const match of body.matchAll(URL_PATTERN)) {
     const raw = match[0];
     const index = match.index ?? 0;
-    const trimmed = raw.replace(TRAILING_PUNCTUATION, "");
+    const trimmed = trimTrailingPunctuation(raw);
     // Only linkify destinations that pass the shared tap-destination rules.
     if (!tapDestinationUrlSchema.safeParse(trimmed).success) continue;
     if (index > lastIndex) segments.push({ text: body.slice(lastIndex, index) });

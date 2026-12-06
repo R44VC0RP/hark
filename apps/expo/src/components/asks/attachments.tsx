@@ -137,12 +137,33 @@ export function cancelDownload(id: string, { reset = false }: { reset?: boolean 
 }
 
 function setState(id: string, state: DownloadState): void {
-  states.set(id, state);
+  if (state === IDLE) {
+    if (!states.has(id)) return;
+    states.delete(id);
+  } else {
+    states.set(id, state);
+  }
   for (const listener of listeners) listener();
+}
+
+function subscribeDownloads(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 function cachedFile(attachment: AskAttachmentDto): File {
   return new File(Paths.cache, ASK_CACHE_FOLDER, attachment.id, attachmentFileName(attachment));
+}
+
+/** True when a previously downloaded cache file is still on disk (e.g. not wiped on sign-out). */
+function hasCachedFile(uri: string): boolean {
+  try {
+    return new File(uri).exists;
+  } catch {
+    return false;
+  }
 }
 
 /** The downloaded copy, when there is a complete one. */
@@ -155,13 +176,25 @@ function cachedUri(attachment: AskAttachmentDto): string | null {
   }
 }
 
+/**
+ * Reconciles the in-memory map against the cache directory. Call only outside
+ * render (effects and imperative download/share actions) so `getSnapshot`
+ * never performs synchronous JSI disk stats or mutates `states`.
+ */
 function stateOf(attachment: AskAttachmentDto): DownloadState {
   const known = states.get(attachment.id);
-  if (known && known.status !== "idle") return known;
+  if (known) {
+    if (known.status === "ready") {
+      if (hasCachedFile(known.uri)) return known;
+      setState(attachment.id, IDLE);
+      return IDLE;
+    }
+    if (known.status !== "idle") return known;
+  }
   const uri = cachedUri(attachment);
   if (!uri) return IDLE;
   const ready: DownloadState = { status: "ready", uri };
-  states.set(attachment.id, ready);
+  setState(attachment.id, ready);
   return ready;
 }
 
@@ -253,15 +286,29 @@ export function downloadAttachment(attachment: AskAttachmentDto): Promise<string
 
 /** A download's state for this attachment, live. */
 export function useAttachmentDownload(attachment: AskAttachmentDto | null): DownloadState {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    () => (attachment ? stateOf(attachment) : IDLE),
+  const id = attachment?.id ?? null;
+  const name = attachment?.name ?? null;
+  const contentType = attachment?.contentType ?? null;
+  const size = attachment?.size ?? null;
+  const attachmentRef = useRef(attachment);
+  attachmentRef.current = attachment;
+  const state = useSyncExternalStore(subscribeDownloads, () =>
+    id ? (states.get(id) ?? IDLE) : IDLE,
   );
+  useEffect(() => {
+    const current = attachmentRef.current;
+    if (
+      !current ||
+      current.id !== id ||
+      current.name !== name ||
+      current.contentType !== contentType ||
+      current.size !== size
+    ) {
+      return;
+    }
+    stateOf(current);
+  }, [contentType, id, name, size]);
+  return state;
 }
 
 /** "Downloading… 42%" (SPEC 6.9). */
@@ -273,8 +320,8 @@ export function downloadingWords(state: DownloadState): string {
 /** An image attachment as an `Image` source: the downloaded copy, else the API with the cookie. */
 export function imageSource(attachment: AskAttachmentDto): ImageSourcePropType | null {
   if (!attachment.path) return null;
-  const local = stateOf(attachment);
-  if (local.status === "ready") return { uri: local.uri };
+  const local = states.get(attachment.id);
+  if (local?.status === "ready" && hasCachedFile(local.uri)) return { uri: local.uri };
   const cookie = getCookie();
   return { uri: attachmentUrl(attachment.path), headers: cookie ? { cookie } : {} };
 }
@@ -406,6 +453,9 @@ function useMediaPicture(attachment: AskAttachmentDto) {
     }
   }, [attachment.id, image]);
   const ready = download.status === "ready" ? download.uri : null;
+  useEffect(() => {
+    if (!ready) setBrokenUri(null);
+  }, [ready]);
   const gone =
     attachment.path === null || (download.status === "failed" && download.reason === "gone");
   const failed = !gone && (download.status === "failed" || (ready !== null && brokenUri === ready));
@@ -414,7 +464,14 @@ function useMediaPicture(attachment: AskAttachmentDto) {
     gone,
     failed,
     source: image && ready && !failed ? { uri: ready } : null,
-    onError: () => setBrokenUri(ready),
+    onError: () => {
+      if (ready && !hasCachedFile(ready)) {
+        stateOf(attachment);
+        void downloadAttachment(attachment).catch(() => {});
+        return;
+      }
+      setBrokenUri(ready);
+    },
   };
 }
 

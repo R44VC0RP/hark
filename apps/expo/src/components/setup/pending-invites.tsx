@@ -1,5 +1,5 @@
 import type { PendingTeamInviteDto } from "@hark/contracts";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ApiError, api } from "../../lib/api";
 import { haptic } from "../../lib/haptics";
 import { Section } from "../../ui/list";
@@ -22,26 +22,30 @@ export function PendingInvites({
 }: {
   invites: PendingTeamInviteDto[];
   email: string | null | undefined;
-  onChange: (invites: PendingTeamInviteDto[], joined: boolean) => void;
+  onChange: (invites: PendingTeamInviteDto[], joined: boolean, removedError?: string) => void;
   prominent?: boolean;
 }) {
   const [joining, setJoining] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const invitesRef = useRef(invites);
+  invitesRef.current = invites;
 
   const join = async (invite: PendingTeamInviteDto) => {
     if (joining) return;
     setJoining(invite.id);
     setError(null);
-    const rest = invites.filter((item) => item.id !== invite.id);
     try {
       await api.acceptPendingInvite(invite.id);
       haptic.success();
+      const rest = invitesRef.current.filter((item) => item.id !== invite.id);
       onChange(rest, true);
     } catch (cause) {
       haptic.error();
       if (cause instanceof ApiError && cause.status === 404) {
-        setError(`The invite to ${invite.teamName} was used, revoked or has expired.`);
-        onChange(rest, false);
+        const message = `The invite to ${invite.teamName} was used, revoked or has expired.`;
+        setError(message);
+        const rest = invitesRef.current.filter((item) => item.id !== invite.id);
+        onChange(rest, false, message);
       } else {
         setError(cause instanceof Error ? cause.message : "Couldn’t join this team.");
       }
