@@ -104,7 +104,7 @@ function Lab() {
                 detail:
                   params.detail ??
                   (isInteractive
-                    ? "harkctl requests approval to deploy to production"
+                    ? "sidetone requests approval to deploy to production"
                     : "Compiling packages/website-runtime on raven-cobra"),
               }),
           ...(isInteractive || params.progress === "none"

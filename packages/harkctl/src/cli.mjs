@@ -126,7 +126,7 @@ function resolveBodyFormat(options) {
   return explicit;
 }
 
-/** Flags only `harkctl ask …` takes (other commands keep rejecting them). */
+/** Flags only `sidetone ask …` takes (other commands keep rejecting them). */
 const ASK_VALUE_FLAGS = new Set([
   "prompt",
   "body-file",
@@ -272,12 +272,32 @@ export function parseArgs(argv) {
   return { positionals, options, separatorAt };
 }
 
-export function configPath(env = process.env) {
-  if (env.HARK_CONFIG) return env.HARK_CONFIG;
-  if (platform() === "win32") return join(env.APPDATA ?? homedir(), "hark", "config.json");
+function defaultConfigPath(appDir, env = process.env) {
+  if (platform() === "win32") return join(env.APPDATA ?? homedir(), appDir, "config.json");
   if (platform() === "darwin")
-    return join(homedir(), "Library", "Application Support", "hark", "config.json");
-  return join(env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "hark", "config.json");
+    return join(homedir(), "Library", "Application Support", appDir, "config.json");
+  return join(env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), appDir, "config.json");
+}
+
+export function configPath(env = process.env) {
+  if (env.SIDETONE_CONFIG) return env.SIDETONE_CONFIG;
+  if (env.HARK_CONFIG) return env.HARK_CONFIG;
+  return defaultConfigPath("sidetone", env);
+}
+
+export function legacyConfigPath(env = process.env) {
+  if (env.SIDETONE_CONFIG || env.HARK_CONFIG) return undefined;
+  return defaultConfigPath("hark", env);
+}
+
+export function resolveApiUrl(env = process.env) {
+  if (env.SIDETONE_API_URL !== undefined) {
+    return { value: env.SIDETONE_API_URL, name: "SIDETONE_API_URL" };
+  }
+  if (env.HARK_API_URL !== undefined) {
+    return { value: env.HARK_API_URL, name: "HARK_API_URL" };
+  }
+  return { value: undefined, name: "SIDETONE_API_URL" };
 }
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -302,27 +322,40 @@ export function assertApiUrl(value, label) {
 const normalizeApiUrl = (value) => String(value).replace(/\/+$/, "");
 
 export async function loadConfig(env = process.env) {
-  if (env.HARK_TOKEN) {
-    const apiUrl = env.HARK_API_URL ?? DEFAULT_API_URL;
-    assertApiUrl(apiUrl, "HARK_API_URL");
+  const apiUrlEnv = resolveApiUrl(env);
+  const envToken = env.SIDETONE_TOKEN || env.HARK_TOKEN;
+  if (envToken) {
+    const apiUrl = apiUrlEnv.value ?? DEFAULT_API_URL;
+    assertApiUrl(apiUrl, apiUrlEnv.name);
     return {
-      token: env.HARK_TOKEN,
+      token: envToken,
       apiUrl,
       source: "environment",
     };
   }
-  const path = configPath(env);
+  const primaryPath = configPath(env);
+  const fallbackPath = legacyConfigPath(env);
+  let path = primaryPath;
   let info;
   try {
     info = await stat(path);
   } catch (error) {
-    if (error?.code === "ENOENT") {
-      throw new RequestError(
-        `No token configured. Run harkctl auth login, set HARK_TOKEN, or create ${path}.`,
-        401,
-      );
+    if (error?.code === "ENOENT" && fallbackPath) {
+      try {
+        info = await stat(fallbackPath);
+        path = fallbackPath;
+      } catch (fallbackError) {
+        if (fallbackError?.code !== "ENOENT") throw fallbackError;
+      }
+    } else if (error?.code !== "ENOENT") {
+      throw error;
     }
-    throw error;
+  }
+  if (!info) {
+    throw new RequestError(
+      `No token configured. Run sidetone auth login, set SIDETONE_TOKEN, or create ${primaryPath}.`,
+      401,
+    );
   }
   if (platform() !== "win32" && (info.mode & 0o077) !== 0) {
     throw new RequestError(
@@ -343,12 +376,12 @@ export async function loadConfig(env = process.env) {
   // The stored token is bound to the API it was minted for; an environment
   // override must not silently send it anywhere else.
   if (
-    env.HARK_API_URL !== undefined &&
-    normalizeApiUrl(env.HARK_API_URL) !== normalizeApiUrl(apiUrl)
+    apiUrlEnv.value !== undefined &&
+    normalizeApiUrl(apiUrlEnv.value) !== normalizeApiUrl(apiUrl)
   ) {
     throw new RequestError(
-      `Refusing HARK_API_URL=${env.HARK_API_URL}: the token in ${path} belongs to ${apiUrl}. ` +
-        "Unset HARK_API_URL, set HARK_TOKEN for that API, or run harkctl auth login with it.",
+      `Refusing ${apiUrlEnv.name}=${apiUrlEnv.value}: the token in ${path} belongs to ${apiUrl}. ` +
+        `Unset ${apiUrlEnv.name}, set SIDETONE_TOKEN for that API, or run sidetone auth login with it.`,
       401,
     );
   }
@@ -460,11 +493,12 @@ async function login(options, env, runtime) {
   if (options.open && options["no-open"]) {
     throw new UsageError("--open and --no-open cannot be used together");
   }
-  const apiUrl = env.HARK_API_URL ?? DEFAULT_API_URL;
-  assertApiUrl(apiUrl, "HARK_API_URL");
+  const apiUrlEnv = resolveApiUrl(env);
+  const apiUrl = apiUrlEnv.value ?? DEFAULT_API_URL;
+  assertApiUrl(apiUrl, apiUrlEnv.name);
   const expiresInSeconds = parseDuration(options["expires-in"] ?? "90d");
   const timeoutSeconds = parseDuration(options.timeout ?? "10m");
-  const clientName = options["client-name"] ?? "harkctl";
+  const clientName = options["client-name"] ?? "sidetone";
   const scopes = options.scope.length > 0 ? [...new Set(options.scope)] : DEFAULT_SCOPES;
   const started = await publicRequest(apiUrl, "/api/device-authorization/start", {
     method: "POST",
@@ -697,28 +731,28 @@ function urgencyOption(options) {
 
 function help() {
   return `Usage:
-  harkctl auth login [--client-name <name>] [--scope <scope>] [--expires-in <duration>]
+  sidetone auth login [--client-name <name>] [--scope <scope>] [--expires-in <duration>]
                      [--timeout <duration>] [--open|--no-open] [--json]
-  harkctl auth logout
-  harkctl auth status
-  harkctl notify <body> [--title <name>] [--image <url>] [--url <url>] [--device <id>]
+  sidetone auth logout
+  sidetone auth status
+  sidetone notify <body> [--title <name>] [--image <url>] [--url <url>] [--device <id>]
                  [--project <name>] [--summary <text>] [--markdown | --body-format <text|markdown>]
                  [--app <app_id>] [--oncall <group_id> [--urgency <high|low>]]
                  [--idempotency-key <key>]
                  [--stdin [--allow-custom-scheme]]
-  harkctl notify ask <prompt> (--approval|--yes-no|--text) [--title <name>] [--image <url>]
+  sidetone notify ask <prompt> (--approval|--yes-no|--text) [--title <name>] [--image <url>]
                   [--url <url>] [--device <id>] [--expires-in <duration>]
                   [--live-activity [--style <approval|shell|verdict|signal>]
                                    [--primary-label <label>] [--secondary-label <label>]]
                   [--idempotency-key <key>] [--stdin [--allow-custom-scheme]]
                   [--wait [--timeout <duration>] | --poll]
-  harkctl notify withdraw <notification_id>
-  harkctl interaction list
-  harkctl interaction get <id>
-  harkctl interaction wait <id> [--timeout <duration>]
-  harkctl ask upload <file>... [--no-context]
-  harkctl ask context [--no-context]
-  harkctl ask create <title> --prompt <text> [--body <markdown> | --body-file <path>]
+  sidetone notify withdraw <notification_id>
+  sidetone interaction list
+  sidetone interaction get <id>
+  sidetone interaction wait <id> [--timeout <duration>]
+  sidetone ask upload <file>... [--no-context]
+  sidetone ask context [--no-context]
+  sidetone ask create <title> --prompt <text> [--body <markdown> | --body-file <path>]
                      [--kind <choice|yes_no|approval|reply>] [--option <label>]...
                      [--recommend <label>]... [--multiple]
                      [--primary-label <label>] [--secondary-label <label>]
@@ -727,105 +761,105 @@ function help() {
                      [--link <title>=<url>]... [--replaces <ask_id>] [--expires-in <duration>]
                      [--idempotency-key <key>] [--stdin] [--no-context]
                      [--wait [--timeout <duration>]]
-  harkctl ask get <ask_id>
-  harkctl ask wait <ask_id> [--timeout <duration>]
-  harkctl ask list [--status <open|closed|all>]
-  harkctl ask withdraw <ask_id> [--reason <text>]
-  harkctl activity start --title <title> --status <status> [--key <key>] [--detail <text>]
+  sidetone ask get <ask_id>
+  sidetone ask wait <ask_id> [--timeout <duration>]
+  sidetone ask list [--status <open|closed|all>]
+  sidetone ask withdraw <ask_id> [--reason <text>]
+  sidetone activity start --title <title> --status <status> [--key <key>] [--detail <text>]
                          [--progress <0..1>] [--symbol <symbol>] [--privacy <standard|private>]
                          [--style <standard|ring|hero|terminal|steps>] [--accent-color <#RRGGBB>]
                          [--device <id>...] [--expires-in <duration>] [--stale-after <duration>]
                          [--replace] [--idempotency-key <key>] [--stdin]
-  harkctl activity update <id|key> [--title <title>] [--status <status>] [--detail <text>]
+  sidetone activity update <id|key> [--title <title>] [--status <status>] [--detail <text>]
                             [--progress <0..1>] [--symbol <symbol>] [--privacy <standard|private>]
                             [--style <standard|ring|hero|terminal|steps>] [--accent-color <#RRGGBB>]
                             [--stale-after <duration>] [--if-sequence <n>]
                             [--idempotency-key <key>] [--stdin]
-  harkctl activity end <id|key> [--status <status>] [--detail <text>] [--progress <0..1>]
+  sidetone activity end <id|key> [--status <status>] [--detail <text>] [--progress <0..1>]
                          [--symbol <symbol>] [--accent-color <#RRGGBB>]
                          [--dismiss-after <duration>] [--if-sequence <n>]
                          [--idempotency-key <key>] [--stdin]
-  harkctl activity get <id|key>
-  harkctl activity list [--limit <n>]
-  harkctl activity feed [--filter <all|notification|live_activity|response>] [--page <n>]
-  harkctl permissions setup [claude|codex|opencode|all]
-  harkctl permissions uninstall [claude|codex|opencode|all]
-  harkctl permissions doctor
-  harkctl devices list
-  harkctl devices remove <device_id>
-  harkctl services list
-  harkctl services create --title <title> [--image <url>] [--url <url>]
+  sidetone activity get <id|key>
+  sidetone activity list [--limit <n>]
+  sidetone activity feed [--filter <all|notification|live_activity|response>] [--page <n>]
+  sidetone permissions setup [claude|codex|opencode|all]
+  sidetone permissions uninstall [claude|codex|opencode|all]
+  sidetone permissions doctor
+  sidetone devices list
+  sidetone devices remove <device_id>
+  sidetone services list
+  sidetone services create --title <title> [--image <url>] [--url <url>]
                           [--oncall <group_id>] [--stdin]
-  harkctl services get <service_id>
-  harkctl services received <service_id> [--limit <n>]
-  harkctl services update <service_id> [--title <title>] [--image <url>] [--url <url>]
+  sidetone services get <service_id>
+  sidetone services received <service_id> [--limit <n>]
+  sidetone services update <service_id> [--title <title>] [--image <url>] [--url <url>]
                             [--oncall <group_id> | --no-oncall] [--stdin]
-  harkctl services rotate <service_id>
-  harkctl services remove <service_id>
-  harkctl inbox projects
-  harkctl inbox list [--project <project_id|unfiled>] [--unread] [--limit <n>] [--cursor <c>]
-  harkctl inbox get <notification_id>
-  harkctl inbox read <notification_id>
-  harkctl inbox unread <notification_id>
-  harkctl inbox read-all [--project <project_id|unfiled>]
-  harkctl apps preview <url>
-  harkctl apps create --name <name> --url <url> [--icon <url>] [--project <name>]
+  sidetone services rotate <service_id>
+  sidetone services remove <service_id>
+  sidetone inbox projects
+  sidetone inbox list [--project <project_id|unfiled>] [--unread] [--limit <n>] [--cursor <c>]
+  sidetone inbox get <notification_id>
+  sidetone inbox read <notification_id>
+  sidetone inbox unread <notification_id>
+  sidetone inbox read-all [--project <project_id|unfiled>]
+  sidetone apps preview <url>
+  sidetone apps create --name <name> --url <url> [--icon <url>] [--project <name>]
                       [--team <team_id>] [--json]
-  harkctl apps list [--json]
-  harkctl apps get <app_id> [--json]
-  harkctl apps update <app_id> [--name <name>] [--url <url>] [--icon <url> | --no-icon]
+  sidetone apps list [--json]
+  sidetone apps get <app_id> [--json]
+  sidetone apps update <app_id> [--name <name>] [--url <url>] [--icon <url> | --no-icon]
                       [--project <name> | --no-project] [--json]
-  harkctl apps revoke <app_id> [--json]
-  harkctl apps remove <app_id> [--json]
-  harkctl apps share <app_id> (--team <team_id> | --personal) [--no-notify] [--json]
-  harkctl teams list
-  harkctl teams create <name>
-  harkctl teams get <team_id>
-  harkctl teams rename <team_id> <name>
-  harkctl teams delete <team_id>
-  harkctl teams leave <team_id>
-  harkctl teams members <team_id>
-  harkctl teams services <team_id>
-  harkctl teams role <team_id> <user_id> <owner|admin|member>
-  harkctl teams remove-member <team_id> <user_id>
-  harkctl teams invite <team_id> [--email <email>] [--role <member|admin>]
-  harkctl teams invites <team_id>
-  harkctl teams revoke-invite <team_id> <invite_id>
-  harkctl oncall list --team <team_id>
-  harkctl oncall me
-  harkctl oncall get <group_id>
-  harkctl oncall create --team <team_id> --name <name> --members <user_id,...>
+  sidetone apps revoke <app_id> [--json]
+  sidetone apps remove <app_id> [--json]
+  sidetone apps share <app_id> (--team <team_id> | --personal) [--no-notify] [--json]
+  sidetone teams list
+  sidetone teams create <name>
+  sidetone teams get <team_id>
+  sidetone teams rename <team_id> <name>
+  sidetone teams delete <team_id>
+  sidetone teams leave <team_id>
+  sidetone teams members <team_id>
+  sidetone teams services <team_id>
+  sidetone teams role <team_id> <user_id> <owner|admin|member>
+  sidetone teams remove-member <team_id> <user_id>
+  sidetone teams invite <team_id> [--email <email>] [--role <member|admin>]
+  sidetone teams invites <team_id>
+  sidetone teams revoke-invite <team_id> <invite_id>
+  sidetone oncall list --team <team_id>
+  sidetone oncall me
+  sidetone oncall get <group_id>
+  sidetone oncall create --team <team_id> --name <name> --members <user_id,...>
                         [--period <daily|weekly>] [--handoff <HH:MM>] [--timezone <zone>]
                         [--starts-at <iso>] [--ring-interval <seconds>] [--ring-repeats <n>]
                         [--escalation <levels>] [--escalation-mode <fan_out|hand_off>]
                         [--escalation-loops <0-3>] [--escalation-final <none|group|team>]
                         [--stdin]
-  harkctl oncall update <group_id> [--name <name>] [--members <user_id,...>] [--period <p>]
+  sidetone oncall update <group_id> [--name <name>] [--members <user_id,...>] [--period <p>]
                         [--handoff <HH:MM>] [--timezone <zone>] [--starts-at <iso>]
                         [--ring-interval <seconds>] [--ring-repeats <n>]
                         [--escalation <levels>] [--escalation-mode <m>]
                         [--escalation-loops <n>] [--escalation-final <f>] [--stdin]
-  harkctl oncall settings
-  harkctl oncall settings set [--ring-until-ack <on|off>] [--ring-interval <seconds|group>]
-  harkctl oncall override <group_id> --user <user_id> --starts-at <iso> --ends-at <iso>
-  harkctl oncall remove-override <group_id> <override_id>
-  harkctl page <group_id> <title> [--body <text>] [--url <url>] [--app <app_id>]
+  sidetone oncall settings
+  sidetone oncall settings set [--ring-until-ack <on|off>] [--ring-interval <seconds|group>]
+  sidetone oncall override <group_id> --user <user_id> --starts-at <iso> --ends-at <iso>
+  sidetone oncall remove-override <group_id> <override_id>
+  sidetone page <group_id> <title> [--body <text>] [--url <url>] [--app <app_id>]
                 [--dedup-key <key>] [--urgency <high|low>]
-  harkctl pages list --team <team_id> [--all] [--limit <n>] [--cursor <c>]
-  harkctl pages get <page_id> [--timeline]
-  harkctl pages resolve <page_id> [--note <text>]
-  harkctl billing
-  harkctl feedback <message> [--kind <bug|feature|question|other>] [--context <text>]
-  harkctl tokens list
-  harkctl tokens revoke <token_id>
+  sidetone pages list --team <team_id> [--all] [--limit <n>] [--cursor <c>]
+  sidetone pages get <page_id> [--timeline]
+  sidetone pages resolve <page_id> [--note <text>]
+  sidetone billing
+  sidetone feedback <message> [--kind <bug|feature|question|other>] [--context <text>]
+  sidetone tokens list
+  sidetone tokens revoke <token_id>
 
 notify sends a one-shot push; notify ask sends a push that elicits an answer.
 Inside notify, a first positional of exactly "ask" selects the subcommand. Everything
-after a bare "--" is treated as positional, so "harkctl notify -- ask" sends the
+after a bare "--" is treated as positional, so "sidetone notify -- ask" sends the
 literal body "ask". --wait blocks until the answer or timeout; --poll waits at most
 ${POLL_TIMEOUT_SECONDS} seconds to catch an instant answer. A timed-out poll or wait does
 not end the prompt: it stays answerable on the phone until it expires, and
-harkctl interaction wait <id> resumes waiting at any time.
+sidetone interaction wait <id> resumes waiting at any time.
 
 ask create sends an ask: a richer prompt that doesn't block. It returns at once with the
 ask's ID; read the answer later with ask get or ask wait, or pass --wait. Kinds: choice
@@ -858,7 +892,7 @@ push/preview text for a long body, and --markdown (or --body-format markdown) re
 how the body should eventually render. Project names are case-insensitive per account.
 
 notify withdraw removes an agent notification from your phones (a silent command) and marks
-it read; "harkctl notify -- withdraw" sends the literal body "withdraw". interaction list
+it read; "sidetone notify -- withdraw" sends the literal body "withdraw". interaction list
 shows every pending prompt on the account; agents can read prompts but only a human on the
 phone can answer them. inbox read-all marks only notifications that existed when it ran.
 
@@ -903,12 +937,12 @@ prints who was paged at each level, who escalated, and who claimed and resolved 
 
 Default logins exclude events:read (activity feed) and tokens:manage (tokens list/revoke);
 request them with --scope. No command creates tokens: new tokens always need a signed-in
-human (harkctl auth login).
+human (sidetone auth login).
 
 feedback sends a bug report or request about Sidetone itself to the Sidetone team (--kind defaults
 to bug). Put the command and the exact error in --context; never include secrets.
 
-Authentication: run harkctl auth login, or set HARK_TOKEN for an advanced manual setup.
+Authentication: run sidetone auth login, or set SIDETONE_TOKEN (or HARK_TOKEN) for an advanced manual setup.
 Tokens are never accepted as command arguments.`;
 }
 
@@ -919,7 +953,7 @@ async function appsRequest(config, path, init) {
   } catch (error) {
     if (error instanceof RequestError && error.status === 403) {
       throw new RequestError(
-        `${error.message}. Run harkctl auth login to grant app scopes (apps:read, apps:write).`,
+        `${error.message}. Run sidetone auth login to grant app scopes (apps:read, apps:write).`,
         error.status,
         error.body,
       );
@@ -936,7 +970,7 @@ async function scopedRequest(config, path, init) {
     const required = error instanceof RequestError ? error.body?.required : undefined;
     if (error instanceof RequestError && error.status === 403 && Array.isArray(required)) {
       throw new RequestError(
-        `${error.message}. Run harkctl auth login --scope ... to grant ${required.join(", ")}.`,
+        `${error.message}. Run sidetone auth login --scope ... to grant ${required.join(", ")}.`,
         error.status,
         error.body,
       );
@@ -1043,7 +1077,7 @@ async function teamsCommand(config, args, options) {
       });
     }
     default:
-      throw new UsageError("Unknown teams command. Run harkctl --help.");
+      throw new UsageError("Unknown teams command. Run sidetone --help.");
   }
 }
 
@@ -1210,7 +1244,7 @@ async function oncallCommand(config, args, options) {
     case "settings": {
       if (groupId === undefined) return scopedRequest(config, "/api/agent/oncall/settings");
       if (groupId !== "set")
-        throw new UsageError("Unknown oncall settings command. Run harkctl --help.");
+        throw new UsageError("Unknown oncall settings command. Run sidetone --help.");
       const payload = settingsFromOptions(options);
       if (Object.keys(payload).length === 0) {
         throw new UsageError("oncall settings set requires --ring-until-ack or --ring-interval");
@@ -1297,7 +1331,7 @@ async function oncallCommand(config, args, options) {
       });
     }
     default:
-      throw new UsageError("Unknown oncall command. Run harkctl --help.");
+      throw new UsageError("Unknown oncall command. Run sidetone --help.");
   }
 }
 
@@ -1820,7 +1854,7 @@ export async function execute(argv, env = process.env, overrides = {}) {
     if (positionals[1] === "withdraw" && isSubcommand) {
       if (positionals.length !== 3) {
         throw new UsageError(
-          'notify withdraw takes exactly one notification ID; use "harkctl notify -- withdraw ..." to send that text',
+          'notify withdraw takes exactly one notification ID; use "sidetone notify -- withdraw ..." to send that text',
         );
       }
       const path = `/api/agent/notifications/${encodeURIComponent(positionals[2])}/withdraw`;
@@ -1943,7 +1977,7 @@ export async function execute(argv, env = process.env, overrides = {}) {
     if (options.oncall) return { body, exitCode: pageExitCode(body) };
     return { body, exitCode: body.accepted === 0 ? 7 : 0 };
   }
-  throw new UsageError("Unknown command. Run harkctl --help.");
+  throw new UsageError("Unknown command. Run sidetone --help.");
 }
 
 export async function run(argv, env = process.env, overrides = {}) {

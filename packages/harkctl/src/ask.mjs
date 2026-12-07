@@ -1,5 +1,5 @@
-// `harkctl ask …`: asks (richer, non-blocking prompts) and the files an agent
-// uploads for them. See `harkctl --help` and the README's "Asks" section.
+// `sidetone ask …`: asks (richer, non-blocking prompts) and the files an agent
+// uploads for them. See `sidetone --help` and the README's "Asks" section.
 //
 // cli.mjs imports this module and this module imports cli.mjs. Nothing here
 // touches a cli.mjs binding at module load, so either may be loaded first.
@@ -93,7 +93,7 @@ export function askExitCode(ask) {
     case "pending":
       return 13;
     default:
-      // A status this harkctl doesn't know is never success.
+      // A status this sidetone doesn't know is never success.
       return 1;
   }
 }
@@ -182,14 +182,18 @@ export function repoNameFromRemote(remote) {
 /**
  * Context for an upload or an ask: git repo, branch, machine and directory.
  * Every source is best effort (1.5 s) and left out on failure. Returns {} when
- * turned off (--no-context or HARK_ASK_CONTEXT=0).
+ * turned off (--no-context, SIDETONE_ASK_CONTEXT=0, or HARK_ASK_CONTEXT=0).
  */
 export async function collectAskContext(env = process.env, runtime = {}, options = {}) {
-  if (options["no-context"] || env.HARK_ASK_CONTEXT === "0") return {};
+  if (options["no-context"] || env.SIDETONE_ASK_CONTEXT === "0" || env.HARK_ASK_CONTEXT === "0") {
+    return {};
+  }
   const cwd = runtime.cwd?.() ?? process.cwd();
   const home = runtime.homedir?.() ?? homedir();
-  // git never needs Hark's credentials.
+  // git never needs Sidetone's credentials.
   const gitEnv = { ...env, GIT_TERMINAL_PROMPT: "0" };
+  delete gitEnv.SIDETONE_TOKEN;
+  delete gitEnv.SIDETONE_UPLOAD_TOKEN;
   delete gitEnv.HARK_TOKEN;
   delete gitEnv.HARK_UPLOAD_TOKEN;
   const [remote, topLevel, branch] = await Promise.all([
@@ -222,19 +226,38 @@ export async function collectAskContext(env = process.env, runtime = {}, options
 // Uploads
 // ---------------------------------------------------------------------------
 
-/** Credential for `ask upload`: HARK_UPLOAD_TOKEN when set (no config read), else the login. */
+/** Credential for `ask upload`: SIDETONE_UPLOAD_TOKEN / HARK_UPLOAD_TOKEN when set (no config read), else the login. */
 async function uploadConfig(env) {
-  const token = env.HARK_UPLOAD_TOKEN;
+  const useSidetoneToken =
+    env.SIDETONE_UPLOAD_TOKEN !== undefined && env.SIDETONE_UPLOAD_TOKEN !== "";
+  const tokenName = useSidetoneToken ? "SIDETONE_UPLOAD_TOKEN" : "HARK_UPLOAD_TOKEN";
+  const token = useSidetoneToken ? env.SIDETONE_UPLOAD_TOKEN : env.HARK_UPLOAD_TOKEN;
   if (token === undefined || token === "") return loadConfig(env);
   if (!token.startsWith(UPLOAD_TOKEN_PREFIX)) {
     throw new RequestError(
-      "HARK_UPLOAD_TOKEN is not an upload token. Get one with the asks_upload_token tool.",
+      `${tokenName} is not an upload token. Get one with the asks_upload_token tool.`,
       401,
     );
   }
-  const apiUrl = env.HARK_API_URL ?? DEFAULT_API_URL;
-  assertApiUrl(apiUrl, "HARK_API_URL");
-  return { token, apiUrl, source: "upload-token" };
+  // Pair the upload token with its matching *_API_URL env var first so a
+  // pre-set shell SIDETONE_API_URL cannot hijack a server-issued
+  // `HARK_API_URL=<origin> HARK_UPLOAD_TOKEN=<tok> sidetone ask upload` line.
+  const apiUrlName = useSidetoneToken
+    ? env.SIDETONE_API_URL !== undefined
+      ? "SIDETONE_API_URL"
+      : env.HARK_API_URL !== undefined
+        ? "HARK_API_URL"
+        : "SIDETONE_API_URL"
+    : env.HARK_API_URL !== undefined
+      ? "HARK_API_URL"
+      : env.SIDETONE_API_URL !== undefined
+        ? "SIDETONE_API_URL"
+        : "HARK_API_URL";
+  const apiUrl = useSidetoneToken
+    ? (env.SIDETONE_API_URL ?? env.HARK_API_URL ?? DEFAULT_API_URL)
+    : (env.HARK_API_URL ?? env.SIDETONE_API_URL ?? DEFAULT_API_URL);
+  assertApiUrl(apiUrl, apiUrlName);
+  return { token, apiUrl, apiUrlName, source: "upload-token" };
 }
 
 /** Checks every path before anything is sent: a regular file of 1 byte to 50 MiB. */
@@ -382,7 +405,7 @@ async function noRedirect(config, path, init) {
   } catch (error) {
     if (error instanceof RequestError && error.status >= 300 && error.status < 400) {
       throw new RequestError(
-        `${config.apiUrl} answered with a redirect (${error.status}). harkctl sends upload credentials only to HARK_API_URL and doesn't follow redirects.`,
+        `${config.apiUrl} answered with a redirect (${error.status}). sidetone sends upload credentials only to ${config.apiUrlName ?? "SIDETONE_API_URL"} and doesn't follow redirects.`,
         error.status,
       );
     }
@@ -614,7 +637,7 @@ async function createAsk(positionals, options, env, runtime) {
   };
 }
 
-/** `harkctl ask <action> …`; returns { body, exitCode } like every command. */
+/** `sidetone ask <action> …`; returns { body, exitCode } like every command. */
 export async function askCommand(positionals, options, env, runtime) {
   const [action, ...rest] = positionals;
   switch (action) {
@@ -658,6 +681,6 @@ export async function askCommand(positionals, options, env, runtime) {
       return { body, exitCode: 0 };
     }
     default:
-      throw new UsageError("Unknown command. Run harkctl --help.");
+      throw new UsageError("Unknown command. Run sidetone --help.");
   }
 }

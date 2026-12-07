@@ -760,7 +760,7 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
       scopes: ["tokens:manage"],
       response: wrap("tokens", arrayOf(ref("ApiToken"))),
       description:
-        'Connected MCP/OAuth clients appear as `kind: "oauth"`; revoking one signs that client out (access and refresh tokens). There is no create route: an agent token cannot mint tokens, so it can never escalate its own scopes or outlive its revocation. Create tokens from a signed-in session or `harkctl auth login`.',
+        'Connected MCP/OAuth clients appear as `kind: "oauth"`; revoking one signs that client out (access and refresh tokens). There is no create route: an agent token cannot mint tokens, so it can never escalate its own scopes or outlive its revocation. Create tokens from a signed-in session or `sidetone auth login`.',
     },
   },
   "/tokens/{id}": {
@@ -945,7 +945,7 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
       status: 201,
       response: ref("AskCreated"),
       description:
-        "Returns at once. The answer arrives as the MCP event `ask.closed` (arguments `{ askId }`), or read it with `GET /asks/{id}` or `GET /asks/{id}/wait`. Attach files by uploading them first (`POST /asks/upload-token`, then `harkctl ask upload`) and passing the upload ids (any ready upload of this account younger than 7 days, from any of its tokens: upload with harkctl logged in, ask through MCP). `replaces` withdraws an earlier pending ask and links the two (409 `ask_answered` if the earlier one was answered). Defaults: priority `soon`, expiry 1 day (at most 7).",
+        "Returns at once. The answer arrives as the MCP event `ask.closed` (arguments `{ askId }`), or read it with `GET /asks/{id}` or `GET /asks/{id}/wait`. Attach files by uploading them first (`POST /asks/upload-token`, then `sidetone ask upload`) and passing the upload ids (any ready upload of this account younger than 7 days, from any of its tokens: upload with sidetone logged in, ask through MCP). `replaces` withdraws an earlier pending ask and links the two (409 `ask_answered` if the earlier one was answered). Defaults: priority `soon`, expiry 1 day (at most 7).",
     },
   },
   "/asks/upload-token": {
@@ -954,7 +954,7 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
       scopes: ["interactions:create"],
       status: 201,
       response: ref("UploadToken"),
-      description: `Run \`command\` with the file paths appended (harkctl streams them to Sidetone). The token uploads up to 20 files and 500 MB within 15 minutes and works on no other route. Files are at most ${ASK_LIMITS.fileBytes} bytes each. 503 \`uploads_unavailable\` when this server has no attachment storage; 429 \`quota_exceeded\` past 30 tokens an hour.`,
+      description: `Run \`command\` with the file paths appended (sidetone streams them to Sidetone). The token uploads up to 20 files and 500 MB within 15 minutes and works on no other route. Files are at most ${ASK_LIMITS.fileBytes} bytes each. 503 \`uploads_unavailable\` when this server has no attachment storage; 429 \`quota_exceeded\` past 30 tokens an hour.`,
     },
   },
   "/asks/{id}": {
@@ -988,7 +988,7 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
   },
   "/uploads": {
     post: {
-      summary: "Start an upload for an ask (harkctl does this)",
+      summary: "Start an upload for an ask (sidetone does this)",
       scopes: ["interactions:create"],
       request: uploadCreateSchema,
       status: 201,
@@ -999,7 +999,7 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
   },
   "/uploads/{id}/content": {
     post: {
-      summary: "Send an upload's bytes (harkctl does this)",
+      summary: "Send an upload's bytes (sidetone does this)",
       scopes: ["interactions:create"],
       params: [idParam()],
       rawBody: {
@@ -1509,7 +1509,7 @@ export const agentOpenApiDocument = {
       bearer: {
         type: "http",
         scheme: "bearer",
-        description: "A Sidetone agent token from `harkctl auth login` or the dashboard.",
+        description: "A Sidetone agent token from `sidetone auth login` or the dashboard.",
       },
     },
     schemas,

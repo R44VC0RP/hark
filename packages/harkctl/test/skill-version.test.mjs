@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-test("the Hark skill reviews the current harkctl release", async () => {
+test("the Hark skill reviews the current sidetone release", async () => {
   const packageRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
   const repositoryRoot = join(packageRoot, "..", "..");
   const packageJson = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8"));

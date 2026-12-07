@@ -54,11 +54,11 @@ test("invalid hook input fails closed", async () => {
   assert.equal(result.hookSpecificOutput.decision.behavior, "deny");
 });
 
-test("harkctl prints the decision envelope required by Claude and Codex", async () => {
+test("sidetone prints the decision envelope required by Claude and Codex", async () => {
   const packageRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
   const child = spawn(
     process.execPath,
-    [join(packageRoot, "bin", "harkctl.mjs"), "permissions", "hook", "claude"],
+    [join(packageRoot, "bin", "sidetone.mjs"), "permissions", "hook", "claude"],
     { stdio: ["pipe", "pipe", "pipe"] },
   );
   const stdout = [];

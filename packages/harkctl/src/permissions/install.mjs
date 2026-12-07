@@ -77,7 +77,7 @@ function isCodexHandler(handler) {
   return (
     handler?.type === "command" &&
     typeof handler.command === "string" &&
-    handler.command.includes("harkctl") &&
+    (handler.command.includes("sidetone") || handler.command.includes("harkctl")) &&
     handler.command.endsWith(" permissions hook codex")
   );
 }
@@ -230,13 +230,13 @@ export function launchAgent({ home = homedir(), entrypoint }) {
 export function openCodeV1Plugin({ entrypoint }) {
   return `import { spawn } from "node:child_process";
 
-const harkctl = ${JSON.stringify(entrypoint)};
+const sidetone = ${JSON.stringify(entrypoint)};
 const relevant = new Set(["server.connected", "permission.asked", "permission.updated"]);
 
 export const HarkPermissionsV1Plugin = async ({ serverUrl, directory }) => ({
   event: async ({ event }) => {
     if (!relevant.has(event.type)) return;
-    const child = spawn(harkctl, ["permissions", "opencode-v1-event"], {
+    const child = spawn(sidetone, ["permissions", "opencode-v1-event"], {
       detached: true,
       stdio: ["pipe", "ignore", "ignore"],
     });

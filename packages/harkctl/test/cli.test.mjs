@@ -74,11 +74,11 @@ test("parses duration suffixes", () => {
   assert.throws(() => parseDuration("tomorrow"), /Invalid duration/);
 });
 
-test("exposes permission bridge setup through harkctl", async () => {
+test("exposes permission bridge setup through sidetone", async () => {
   const result = await execute(["permissions", "help"], {});
   assert.equal(result.exitCode, 0);
   assert.equal(result.text, true);
-  assert.match(result.body.help, /harkctl permissions setup/);
+  assert.match(result.body.help, /sidetone permissions setup/);
 });
 
 test("creates a webhook service with default appearance", async () => {
@@ -1817,7 +1817,7 @@ test("auth login revokes a minted token when the success response is malformed",
 
 test("--stdin accepts only the command's own fields and https urls", async () => {
   const { spawnSync } = await import("node:child_process");
-  const bin = join(import.meta.dirname, "..", "bin", "harkctl.mjs");
+  const bin = join(import.meta.dirname, "..", "bin", "sidetone.mjs");
   const runWithStdin = (args, input) =>
     spawnSync(process.execPath, [bin, ...args], {
       input: JSON.stringify(input),
@@ -1871,7 +1871,7 @@ test("feedback sends a report to the Hark team", async () => {
 });
 
 // ---------------------------------------------------------------------------
-// Asks (harkctl ask …)
+// Asks (sidetone ask …)
 // ---------------------------------------------------------------------------
 
 const UPLOAD_TOKEN = `hark_upl_${"u".repeat(43)}`;
@@ -2436,7 +2436,7 @@ test("ask create sends options, links, a body file and priority; ask-only flags 
     const { spawnSync } = await import("node:child_process");
     const piped = spawnSync(
       process.execPath,
-      [join(import.meta.dirname, "..", "bin", "harkctl.mjs"), "ask", "create", "--stdin"],
+      [join(import.meta.dirname, "..", "bin", "sidetone.mjs"), "ask", "create", "--stdin"],
       {
         input: JSON.stringify({ title: "T", prompt: "P", deviceIds: ["dev_1"] }),
         env: {

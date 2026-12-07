@@ -31,7 +31,7 @@ const SEARCH_SETTLE_MS = 500;
  * "url", and larger text split "My app" (SS-07). A copy still runs as one
  * command.
  */
-const ADD_APP_COMMAND = 'harkctl apps create \\\n  --name "My app" \\\n  --url https://…';
+const ADD_APP_COMMAND = 'sidetone apps create \\\n  --name "My app" \\\n  --url https://…';
 
 /** Case-insensitive match on the app's name or host. */
 function matches(app: AppDto, query: string): boolean {
@@ -193,7 +193,7 @@ export default function AppsScreen() {
               }
               footer={
                 section.apps.length === 0
-                  ? "No apps yet. Share one from its App Info, or add one with harkctl."
+                  ? "No apps yet. Share one from its App Info, or add one with sidetone."
                   : undefined
               }
               prominent

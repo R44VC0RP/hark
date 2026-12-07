@@ -15,7 +15,7 @@ const HOUR_MS = 60 * 60 * 1000;
 
 /**
  * Bug reports and requests for the Hark team, sent by agents (MCP
- * `feedback_submit`, `harkctl feedback`). Any valid agent token may send;
+ * `feedback_submit`, `sidetone feedback`). Any valid agent token may send;
  * reports are stored and forwarded to the operator's phone.
  */
 export const feedbackAgentRoute = new Hono<AgentEnv>()

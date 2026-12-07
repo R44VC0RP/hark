@@ -226,7 +226,7 @@ export function CopyButton({ value, label = "Copy" }: { value: string; label?: s
 
 /**
  * The same setup as a prompt for an agent. It works with the Sidetone skill, the
- * MCP server or harkctl, whichever the agent has.
+ * MCP server or sidetone, whichever the agent has.
  */
 export function AskAgent({ prompt, note }: { prompt: string; note?: React.ReactNode }) {
   return (
@@ -236,7 +236,8 @@ export function AskAgent({ prompt, note }: { prompt: string; note?: React.ReactN
           Or ask your agent
         </h2>
         <p className="mt-0.5 text-small text-pretty text-fg-muted">
-          {note ?? "Paste this to an agent that has the Sidetone skill, the MCP server or harkctl."}
+          {note ??
+            "Paste this to an agent that has the Sidetone skill, the MCP server or sidetone."}
         </p>
       </div>
       <CodeBlock

@@ -9,7 +9,7 @@ test("setup all installs every adapter in one command", async () => {
   const home = await mkdtemp(join(tmpdir(), "hark-permissions-cli-"));
   const result = await main(["setup", "all"], {
     home,
-    entrypoint: "/opt/hark/harkctl.mjs",
+    entrypoint: "/opt/sidetone/sidetone.mjs",
     checkAuthentication: async () => true,
     install: {
       platform: "darwin",
@@ -22,7 +22,7 @@ test("setup all installs every adapter in one command", async () => {
   );
   const doctor = await main(["doctor"], {
     home,
-    entrypoint: "/opt/hark/harkctl.mjs",
+    entrypoint: "/opt/sidetone/sidetone.mjs",
     checkAuthentication: async () => true,
   });
   assert.deepEqual(doctor, {
@@ -37,7 +37,7 @@ test("setup refuses to write configs before Hark authentication", async () => {
   await assert.rejects(
     main(["setup", "claude"], {
       home,
-      entrypoint: "/opt/hark/harkctl.mjs",
+      entrypoint: "/opt/sidetone/sidetone.mjs",
       checkAuthentication: async () => false,
     }),
     /not authenticated/,
@@ -48,7 +48,7 @@ test("setup all on Linux installs supported hooks and reports the OpenCode skip"
   const home = await mkdtemp(join(tmpdir(), "hark-permissions-cli-"));
   const result = await main(["setup", "all"], {
     home,
-    entrypoint: "/opt/hark/harkctl",
+    entrypoint: "/opt/sidetone/sidetone",
     checkAuthentication: async () => true,
     install: { platform: "linux" },
   });
@@ -64,7 +64,7 @@ test("setup rejects authenticated credentials missing bridge scopes", async () =
   await assert.rejects(
     main(["setup", "claude"], {
       home,
-      entrypoint: "/opt/hark/harkctl",
+      entrypoint: "/opt/sidetone/sidetone",
       authenticationStatus: async () => ({
         authenticated: true,
         scopes: ["notifications:send"],

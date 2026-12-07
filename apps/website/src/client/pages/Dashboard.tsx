@@ -547,7 +547,7 @@ export function NotificationsTab() {
       <section aria-label="Webhooks">
         <ServiceList services={services} />
         <p className="mt-3 text-small text-fg-muted">
-          The API and <InlineCode>harkctl</InlineCode> call a webhook a service.
+          The API and <InlineCode>sidetone</InlineCode> call a webhook a service.
         </p>
       </section>
 
@@ -646,11 +646,11 @@ function ConnectAgentSection() {
         <Card className="flex flex-col p-5">
           <CardTitle>Command line</CardTitle>
           <p className="mt-1 mb-4 flex-1 text-small text-fg-muted">
-            Install <InlineCode>harkctl</InlineCode>, then sign in once from your terminal.
+            Install <InlineCode>sidetone</InlineCode>, then sign in once from your terminal.
           </p>
           <div className="space-y-2.5">
-            <CopyLine label="Install command" value="npm install -g harkctl" />
-            <CopyLine label="Sign-in command" value="harkctl auth login" />
+            <CopyLine label="Install command" value="npm install -g sidetone" />
+            <CopyLine label="Sign-in command" value="sidetone auth login" />
           </div>
         </Card>
       </div>
@@ -695,7 +695,7 @@ function AgentTokens({
       <SectionTitle
         hint={
           <>
-            Created by <InlineCode>harkctl auth login</InlineCode>. Revoke one to sign that agent
+            Created by <InlineCode>sidetone auth login</InlineCode>. Revoke one to sign that agent
             out.
           </>
         }
@@ -705,7 +705,7 @@ function AgentTokens({
       {tokens === null ? <p className="py-4 text-small text-fg-muted">Loading tokens…</p> : null}
       {tokens !== null && activeTokens.length === 0 ? (
         <EmptyState title="No command-line agents yet">
-          Run <InlineCode>harkctl auth login</InlineCode> and approve it here, or follow{" "}
+          Run <InlineCode>sidetone auth login</InlineCode> and approve it here, or follow{" "}
           <Link className="link" to="/dashboard/setup/agent">
             the steps
           </Link>

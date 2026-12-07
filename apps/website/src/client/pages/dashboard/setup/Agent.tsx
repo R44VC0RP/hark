@@ -59,7 +59,7 @@ export function AgentRecipe() {
               title: "Connect your agent",
               done: connected,
               summary:
-                "Give it Sidetone's MCP server or the harkctl command line, then approve it here.",
+                "Give it Sidetone's MCP server or the sidetone command line, then approve it here.",
               result: `Connected: ${nameList(names)}.`,
               content: <ConnectAgent />,
             },
@@ -103,7 +103,7 @@ export function AgentRecipe() {
 
       <AskAgent
         note="Paste this to your agent and it does the setup itself. You only approve the connection."
-        prompt={`Set up Sidetone so you can reach me on my iPhone. If you have the Sidetone MCP server at ${window.location.origin}/mcp, connect to it; otherwise run "harkctl auth login" and wait while I approve it in the browser. Then send me a notification that says "Sidetone is connected".`}
+        prompt={`Set up Sidetone so you can reach me on my iPhone. If you have the Sidetone MCP server at ${window.location.origin}/mcp, connect to it; otherwise run "sidetone auth login" and wait while I approve it in the browser. Then send me a notification that says "Sidetone is connected".`}
       />
     </RecipePage>
   );
@@ -134,12 +134,12 @@ function ConnectAgent() {
         ) : (
           <>
             <div className="space-y-3">
-              <CopyField label="Install command" value="npm install -g harkctl" />
-              <CopyField label="Sign-in command" value="harkctl auth login" />
+              <CopyField label="Install command" value="npm install -g sidetone" />
+              <CopyField label="Sign-in command" value="sidetone auth login" />
             </div>
             <p className="mt-2 text-small text-pretty text-fg-muted">
-              <InlineCode>harkctl auth login</InlineCode> opens a page here that asks for your
-              approval. Agents that can run commands can then use <InlineCode>harkctl</InlineCode>.
+              <InlineCode>sidetone auth login</InlineCode> opens a page here that asks for your
+              approval. Agents that can run commands can then use <InlineCode>sidetone</InlineCode>.
             </p>
           </>
         )}

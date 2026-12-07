@@ -752,13 +752,13 @@ describe("MCP asks and the ask.closed event", () => {
     expect(byName.get("asks_list")?.inputSchema.properties).toHaveProperty("status");
     expect(byName.get("asks_withdraw")?.annotations).toMatchObject({ destructiveHint: true });
     expect(byName.get("asks_upload_token")?.description).toContain(
-      "harkctl 0.9 or newer must already be installed",
+      "sidetone 0.9 or newer must already be installed",
     );
     expect(byName.get("ask")?.description).toContain(
       "If the user may answer later (they said they're away, or you will end your turn), or for choices, Markdown, attachments or Yes/No buttons with your own labels, use asks_create.",
     );
-    // Uploads are harkctl's: no tool for them.
-    expect(tools.MCP_EXCLUDED_OPERATIONS["POST /uploads"]).toContain("harkctl");
+    // Uploads are sidetone's: no tool for them.
+    expect(tools.MCP_EXCLUDED_OPERATIONS["POST /uploads"]).toContain("sidetone");
     expect(tools.HUMAN_ONLY_ACTIONS[0]).toContain("asking for more context");
 
     const listedEvents = await client.request(
@@ -893,7 +893,7 @@ describe("MCP asks and the ask.closed event", () => {
     if (!upload.isError) {
       expect(text(upload)).toMatch(/^SECRET: `uploadToken`/);
       expect(String(json(upload).command)).toMatch(
-        /^HARK_API_URL=\S+ HARK_UPLOAD_TOKEN=hark_upl_\S+ harkctl ask upload$/,
+        /^HARK_API_URL=\S+ HARK_UPLOAD_TOKEN=hark_upl_\S+ sidetone ask upload$/,
       );
     } else {
       expect(text(upload)).toContain("uploads_unavailable");

@@ -11,25 +11,19 @@ scripts, monitoring tools, or anything else that can send an HTTP request.
 
 Requires [Node.js 22 or newer](https://nodejs.org/).
 
-1. Install the Hark skill for your agent:
+1. Install the CLI:
 
    ```sh
-   npx skills add R44VC0RP/hark --skill hark --global
+   npm install -g sidetone
    ```
 
-2. Install the CLI:
+2. Authenticate it with your Hark account:
 
    ```sh
-   npm install -g harkctl
+   sidetone auth login
    ```
 
-3. Authenticate it with your Hark account:
-
-   ```sh
-   harkctl auth login
-   ```
-
-4. Ask your agent:
+3. Ask your agent:
 
    ```text
    What can Hark do?
@@ -160,8 +154,8 @@ Open any HTTPS site you control full-screen in the Hark iPhone app. Hark hands t
 short-lived signed **Hark pass**, so the site can identify the viewer without its own login.
 
 ```sh
-harkctl apps create --name "Ops dashboard" --url https://app.example.com
-harkctl notify "Nightly report is ready" --app app_... --url https://app.example.com/reports
+sidetone apps create --name "Ops dashboard" --url https://app.example.com
+sidetone notify "Nightly report is ready" --app app_... --url https://app.example.com/reports
 ```
 
 Registering the same URL again updates the app. The app appears in Hark on your iPhone; the first
@@ -195,12 +189,12 @@ Create a team to share web apps and page whoever is on call. Roles are owner, ad
 Teams are free, with any number of members.
 
 ```sh
-harkctl teams create "Acme"
-harkctl teams invite team_... --email teammate@example.com   # returns a 7-day join link
-harkctl apps share app_... --team team_...
-harkctl oncall create --team team_... --name Primary --members user_a,user_b --period weekly
-harkctl page ocg_... "API error rate above 20%" --dedup-key api-5xx
-harkctl services create --title "Grafana" --oncall ocg_...   # a webhook URL that pages the group
+sidetone teams create "Acme"
+sidetone teams invite team_... --email teammate@example.com   # returns a 7-day join link
+sidetone apps share app_... --team team_...
+sidetone oncall create --team team_... --name Primary --members user_a,user_b --period weekly
+sidetone page ocg_... "API error rate above 20%" --dedup-key api-5xx
+sidetone services create --title "Grafana" --oncall ocg_...   # a webhook URL that pages the group
 ```
 
 Every member approves sign-in to a team app for themselves; the Hark pass then includes `team_id`
@@ -218,29 +212,25 @@ until acknowledged). Acknowledging is human-only; agents can raise and resolve p
 
 ## Agent Workflows
 
-The [`harkctl`](./packages/harkctl) CLI can send one-shot notifications, ask for approvals or short
+The [`sidetone`](./packages/harkctl) CLI can send one-shot notifications, ask for approvals or short
 replies, and manage Live Activities from scripts or AI agents.
 
 ```sh
-harkctl auth login
-harkctl notify "Deploy finished ✅" --title "Deploy bot"
-harkctl notify ask "Deploy production?" --approval --wait
-harkctl notify ask "Send the email?" --approval --live-activity \
+sidetone auth login
+sidetone notify "Deploy finished ✅" --title "Deploy bot"
+sidetone notify ask "Deploy production?" --approval --wait
+sidetone notify ask "Send the email?" --approval --live-activity \
   --primary-label Send --secondary-label Deny --wait
-harkctl activity start --title "Release" --status "Building" --progress 0.1
+sidetone activity start --title "Release" --status "Building" --progress 0.1
 ```
 
-The installable [`hark` agent skill](./skills/hark/SKILL.md) follows the open Agent Skills format
-used by [skills.sh](https://skills.sh/r44vc0rp/hark/hark) and supports OpenCode, Claude Code, Codex,
-Cursor, and other compatible agents.
-
-`harkctl` can route permission requests from Claude Code, Codex, OpenCode V1, and OpenCode V2 to
+`sidetone` can route permission requests from Claude Code, Codex, OpenCode V1, and OpenCode V2 to
 Hark with one setup command:
 
 ```sh
-npm install --global harkctl
-harkctl auth login --client-name "Coding agent permissions"
-harkctl permissions setup all
+npm install --global sidetone
+sidetone auth login --client-name "Coding agent permissions"
+sidetone permissions setup all
 ```
 
 See the [coding-agent permission setup guide](https://hark.fyi/docs#cli-permissions) for
@@ -308,16 +298,16 @@ sharing or issuing Hark passes, and creating tokens.
 ## Agent API
 
 Everything you can do in the dashboard or the phone inbox is also available to a scoped agent token
-(`Authorization: Bearer hark_…`) under `/api/agent`, and through `harkctl`: services (get, update,
+(`Authorization: Bearer hark_…`) under `/api/agent`, and through `sidetone`: services (get, update,
 rotate, remove), devices, the project inbox (list, read, unread, read-all), the activity feed,
 pending prompts, notification withdrawal, web app metadata and sign-out, billing, token
 list/revoke, teams, on-call groups, and pages.
 
 ```sh
-harkctl inbox list --unread
-harkctl interaction list
-harkctl notify withdraw anot_...
-harkctl services rotate svc_...
+sidetone inbox list --unread
+sidetone interaction list
+sidetone notify withdraw anot_...
+sidetone services rotate svc_...
 ```
 
 A few actions stay human-only on purpose: answering prompts, creating API tokens, approving app

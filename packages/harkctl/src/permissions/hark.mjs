@@ -14,7 +14,13 @@ export const REQUIRED_PERMISSION_SCOPES = [
   "interactions:create",
   "interactions:read",
 ];
-const harkctlPath = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "bin", "harkctl.mjs");
+const sidetonePath = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+  "bin",
+  "sidetone.mjs",
+);
 
 function safeText(value, fallback, maxLength = 48) {
   const printable = Array.from(String(value ?? fallback), (character) => {
@@ -51,6 +57,7 @@ function harkEnvironment() {
     ...(process.env.HOME ? { HOME: process.env.HOME } : {}),
     ...(process.env.USER ? { USER: process.env.USER } : {}),
     ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
+    ...(process.env.SIDETONE_CONFIG ? { SIDETONE_CONFIG: process.env.SIDETONE_CONFIG } : {}),
     ...(process.env.HARK_CONFIG ? { HARK_CONFIG: process.env.HARK_CONFIG } : {}),
     ...(process.env.XDG_CONFIG_HOME ? { XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME } : {}),
     ...(process.env.APPDATA ? { APPDATA: process.env.APPDATA } : {}),
@@ -59,7 +66,7 @@ function harkEnvironment() {
 
 function runHarkctl(args, input, captureOutput = false) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [harkctlPath, ...args], {
+    const child = spawn(process.execPath, [sidetonePath, ...args], {
       env: harkEnvironment(),
       stdio: [input === undefined ? "ignore" : "pipe", captureOutput ? "pipe" : "ignore", "ignore"],
     });

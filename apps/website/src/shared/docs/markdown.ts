@@ -126,13 +126,12 @@ ${agentPrimer()}
 
 ## Agent tools
 
-- [Sidetone agent skill](https://skills.sh/r44vc0rp/hark/hark): install Sidetone for compatible coding agents (\`npx skills add R44VC0RP/sidetone --skill hark\`).
 - [Remote MCP server](https://sidetone.page/docs#mcp): \`https://sidetone.page/mcp\`, OAuth sign-in.
-- [harkctl](https://www.npmjs.com/package/harkctl): CLI for notifications, approvals, replies, Live Activities, and webhook services.
+- [sidetone](https://www.npmjs.com/package/sidetone): CLI for notifications, approvals, replies, Live Activities, and webhook services.
 
 ## Notes
 
-- Webhook API requests are authenticated by the token in the URL; harkctl uses a scoped agent token. Treat both as credentials.
+- Webhook API requests are authenticated by the token in the URL; sidetone uses a scoped agent token. Treat both as credentials.
 - Sidetone is free. Interactive responses, response callbacks, Live Activities, web apps, teams, and on-call work on both the webhook and agent APIs.
 `;
 }

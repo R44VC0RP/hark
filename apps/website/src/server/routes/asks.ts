@@ -201,7 +201,7 @@ export const asksAgentRoute = new Hono<AgentEnv>()
         maxFiles: issued.grant.maxFiles,
         maxBytes: issued.grant.maxBytes,
         maxFileBytes: ASK_LIMITS.fileBytes,
-        command: `${apiUrl}HARK_UPLOAD_TOKEN=${issued.token} harkctl ask upload`,
+        command: `${apiUrl}HARK_UPLOAD_TOKEN=${issued.token} sidetone ask upload`,
       },
       201,
     );
@@ -215,7 +215,7 @@ export const asksAgentRoute = new Hono<AgentEnv>()
     if (idempotencyKey === null) {
       return c.json({ error: "Idempotency-Key must contain between 1 and 200 characters" }, 400);
     }
-    // Context is display-only and best effort (harkctl may see a new session
+    // Context is display-only and best effort (sidetone may see a new session
     // title or miss a git call on a retry), so it is not part of the hash.
     const { context: _context, ...hashed } = input;
     const requestHash = digest(hashed);
@@ -324,7 +324,7 @@ export const asksAgentRoute = new Hono<AgentEnv>()
               kind: "error",
               status: 400,
               body: {
-                error: `Upload ${ref.uploadId} isn't yours or doesn't exist. Upload it again with harkctl.`,
+                error: `Upload ${ref.uploadId} isn't yours or doesn't exist. Upload it again with sidetone.`,
                 code: "upload_not_found",
               },
             };
@@ -334,7 +334,7 @@ export const asksAgentRoute = new Hono<AgentEnv>()
               kind: "error",
               status: 409,
               body: {
-                error: `Upload ${ref.uploadId} hasn't finished. Run the harkctl command again.`,
+                error: `Upload ${ref.uploadId} hasn't finished. Run the sidetone command again.`,
                 code: "upload_not_ready",
               },
             };

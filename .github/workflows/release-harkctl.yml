@@ -1,18 +1,18 @@
-name: Release harkctl
+name: Release sidetone
 
-# Publishes packages/harkctl to npm with trusted publishing (OIDC): no npm
-# token is stored anywhere. npm trusts this exact workflow file in
-# R44VC0RP/hark (package settings → Trusted Publisher), and every release
-# carries a provenance attestation that links it to this run.
+# Publishes packages/harkctl (npm package `sidetone`) to npm with trusted
+# publishing (OIDC): no npm token is stored anywhere. npm trusts this exact
+# workflow file in R44VC0RP/sidetone (package settings → Trusted Publisher),
+# and every release carries a provenance attestation that links it to this run.
 #
 # Release: bump "version" in packages/harkctl/package.json on main, then
-# either push a tag `harkctl-v<version>` or run this workflow by hand.
+# either push a tag `sidetone-v<version>` or run this workflow by hand.
 # Manual runs default to a dry run.
 
 on:
   push:
     tags:
-      - "harkctl-v*"
+      - "sidetone-v*"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -24,12 +24,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-harkctl
+  group: release-sidetone
   cancel-in-progress: false
 
 jobs:
   publish:
-    name: Publish harkctl
+    name: Publish sidetone
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -60,14 +60,14 @@ jobs:
         run: npm install --global npm@11
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile --filter harkctl...
+        run: pnpm install --frozen-lockfile --filter sidetone...
 
       - name: Check the version matches the tag
         if: github.event_name == 'push'
         working-directory: packages/harkctl
         run: |
           version="$(node -p "require('./package.json').version")"
-          if [ "harkctl-v${version}" != "${GITHUB_REF_NAME}" ]; then
+          if [ "sidetone-v${version}" != "${GITHUB_REF_NAME}" ]; then
             echo "Tag ${GITHUB_REF_NAME} does not match package version ${version}" >&2
             exit 1
           fi

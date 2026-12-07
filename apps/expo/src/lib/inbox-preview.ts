@@ -200,7 +200,7 @@ function previewApp(
     shareEmail: false,
     consentedAt: consented ? createdAt : null,
     lastOpenedAt: minutesAgo === null ? null : new Date(now - minutesAgo * 60_000).toISOString(),
-    createdBy: "harkctl on Ryan’s MacBook Pro",
+    createdBy: "sidetone on Ryan’s MacBook Pro",
     createdAt,
     updatedAt: createdAt,
   };

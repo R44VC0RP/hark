@@ -145,7 +145,7 @@ describe("docsMarkdown", () => {
   });
 
   it("preserves multiline shell examples", () => {
-    expect(markdown).toContain(`harkctl notify ask "Send the prepared release email?" \\
+    expect(markdown).toContain(`sidetone notify ask "Send the prepared release email?" \\
   --approval --live-activity --style signal \\
   --primary-label Send --secondary-label Deny \\
   --wait --timeout 15m`);
@@ -166,7 +166,6 @@ describe("docsMarkdown", () => {
     const head = markdown.slice(0, markdown.indexOf("## Quickstart"));
     expect(head).toContain("## For agents");
     expect(head).toContain("https://sidetone.page/mcp");
-    expect(head).toContain("npx skills add R44VC0RP/sidetone --skill hark");
     expect(head).toContain("https://sidetone.page/api/agent/openapi.json");
     expect(head).toContain("Sidetone is free");
     expect(head).toContain("https://github.com/R44VC0RP/sidetone/issues");
@@ -182,8 +181,8 @@ describe("llmsTxt", () => {
     expect(text).toContain("https://sidetone.page/agents.md");
     expect(text).toContain("https://sidetone.page/docs#cli-permissions");
     expect(text).not.toContain("https://sidetone.page/pricing");
-    expect(text).toContain("https://skills.sh/r44vc0rp/hark/hark");
-    expect(text).toContain("https://www.npmjs.com/package/harkctl");
+    expect(text).not.toContain("skills.sh");
+    expect(text).toContain("https://www.npmjs.com/package/sidetone");
     expect(text.indexOf("## For agents")).toBeLessThan(text.indexOf("## Docs"));
     expect(text).not.toContain("Free and Pro");
   });

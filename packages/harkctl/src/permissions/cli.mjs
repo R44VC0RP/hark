@@ -23,9 +23,9 @@ function selected(target) {
 
 function help() {
   return `Usage:
-  harkctl permissions setup [claude|codex|opencode|all]
-  harkctl permissions uninstall [claude|codex|opencode|all]
-  harkctl permissions doctor`;
+  sidetone permissions setup [claude|codex|opencode|all]
+  sidetone permissions uninstall [claude|codex|opencode|all]
+  sidetone permissions doctor`;
 }
 
 export async function main(argv = process.argv.slice(2), options = {}) {
@@ -80,7 +80,7 @@ export async function main(argv = process.argv.slice(2), options = {}) {
       missingScopes: [],
     }));
     if (!auth.authenticated) {
-      throw new Error("Sidetone is not authenticated. Run harkctl auth login first.");
+      throw new Error("Sidetone is not authenticated. Run sidetone auth login first.");
     }
     if (auth.missingScopes.length > 0) {
       throw new Error(
@@ -100,10 +100,10 @@ export async function main(argv = process.argv.slice(2), options = {}) {
         : [
             "Skipped OpenCode permission setup because its background connector currently requires macOS.",
           ];
-    // npx caches can be replaced by any later `npx harkctl` run, silently changing the hooks.
+    // npx caches can be replaced by any later `npx sidetone` run, silently changing the hooks.
     if (/[\\/]_npx[\\/]/.test(entrypoint)) {
       warnings.push(
-        "harkctl is running from an npx cache, which a later npx run can replace. Install it globally (npm install -g harkctl) and run setup again.",
+        "sidetone is running from an npx cache, which a later npx run can replace. Install it globally (npm install -g sidetone) and run setup again.",
       );
     }
     const results = [];

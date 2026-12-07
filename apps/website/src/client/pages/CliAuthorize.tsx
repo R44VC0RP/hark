@@ -211,7 +211,7 @@ function AuthorizationDetails({
       <p className="mb-4 text-[15px] leading-relaxed text-ink-muted">
         This gives a program on another computer access to your Sidetone account. Only continue if
         you started it yourself, just now, with{" "}
-        <span className="font-mono">harkctl auth login</span>.
+        <span className="font-mono">sidetone auth login</span>.
       </p>
       <div className="rounded-2xl bg-panel p-4">
         <p className="text-[13px] text-ink-faint">Program asking for access</p>
@@ -288,7 +288,7 @@ function AuthorizationDetails({
             type="checkbox"
           />
           <span>
-            I ran <span className="font-mono">harkctl auth login</span> myself and the code{" "}
+            I ran <span className="font-mono">sidetone auth login</span> myself and the code{" "}
             <span className="font-mono text-white">{request.userCode}</span> is on my screen.
           </span>
         </label>

@@ -1,10 +1,10 @@
-# harkctl
+# sidetone
 
-`harkctl` sends Sidetone push notifications, asks approval/text questions, sends richer asks with
+`sidetone` sends Sidetone push notifications, asks approval/text questions, sends richer asks with
 choices and attachments, and controls finite agent task Live Activities from Node.js 22 or newer.
 
 ```
-harkctl
+sidetone
 ├─ auth         login · logout · status
 ├─ notify       <body>                          one-shot push
 │  ├─ ask       <prompt> (--approval | --yes-no | --text)  push that elicits an answer
@@ -35,20 +35,20 @@ Prefer MCP? The same operations are available as tools from Sidetone's remote MC
 Start a browser authorization flow and approve the requested scopes with your signed-in Sidetone account:
 
 ```sh
-npm install -g harkctl@0.9.0
-harkctl auth login
-harkctl auth status
-harkctl notify "Deploy finished ✅" --title "Deploy bot" --image https://example.com/bot.png \
+npm install -g sidetone@0.9.0
+sidetone auth login
+sidetone auth status
+sidetone notify "Deploy finished ✅" --title "Deploy bot" --image https://example.com/bot.png \
   --url https://example.com/runs/1
-harkctl notify ask "Deploy production?" --approval --wait --timeout 15m --json
-harkctl notify ask "What should the release note say?" --text --device dev_... --poll
-harkctl services create --title "Release bot" --image https://example.com/bot.png
-harkctl activity start --key release-main --title "Release" --status "Building" --progress 0.1 \
+sidetone notify ask "Deploy production?" --approval --wait --timeout 15m --json
+sidetone notify ask "What should the release note say?" --text --device dev_... --poll
+sidetone services create --title "Release bot" --image https://example.com/bot.png
+sidetone activity start --key release-main --title "Release" --status "Building" --progress 0.1 \
   --accent-color '#FF9F0A'
-harkctl activity update release-main --status "Testing" --progress 0.7 \
+sidetone activity update release-main --status "Testing" --progress 0.7 \
   --accent-color '#64D2FF' --if-sequence 0
-harkctl activity end release-main --status "Complete" --progress 1 --if-sequence 1
-harkctl auth logout
+sidetone activity end release-main --status "Complete" --progress 1 --if-sequence 1
+sidetone auth logout
 ```
 
 Login prints a short code and verification URL to stderr, opens the system browser when interactive,
@@ -64,7 +64,7 @@ keeps stdout to one machine-readable object while browser instructions remain on
 
 ## notify
 
-`harkctl notify <body>` sends a one-shot push to your registered iPhones. `--title` sets the sender
+`sidetone notify <body>` sends a one-shot push to your registered iPhones. `--title` sets the sender
 name (defaults to “Sidetone”), `--image` sets the avatar shown with the notification, `--url` is opened
 when the notification is tapped, and repeatable `--device` routes to specific device IDs.
 Use `--idempotency-key` for safe retries and `--stdin` to merge a JSON payload from stdin under any
@@ -84,7 +84,7 @@ must be on the app's origin.
 
 ```bash
 long_report="$(./release-report.sh)"
-jq -n --arg body "$long_report" '{ body: $body }' | harkctl notify --stdin \
+jq -n --arg body "$long_report" '{ body: $body }' | sidetone notify --stdin \
   --title "Deploy bot" --project "Acme App" --summary "Deploy finished: 3 services updated"
 ```
 
@@ -92,14 +92,14 @@ jq -n --arg body "$long_report" '{ body: $body }' | harkctl notify --stdin \
 that contain `&` in a shell:
 
 ```bash
-harkctl notify "Production deployed" \
+sidetone notify "Production deployed" \
   --url 'shortcuts://run-shortcut?name=Deployment%20Follow-up&input=text&text=production'
 ```
 
 The shortcut name and text must be URL-encoded. The destination opens only after the recipient taps
 the notification, and iOS can require an unlock or shortcut-specific permission.
 
-`harkctl notify ask <prompt>` sends a push that elicits an answer. Pass exactly one of `--approval`
+`sidetone notify ask <prompt>` sends a push that elicits an answer. Pass exactly one of `--approval`
 (Approve/Deny buttons), `--yes-no` (Yes/No buttons), or `--text` (a short free-form reply). It
 shares the appearance flags above
 plus `--expires-in` (default `15m`). Without a waiting flag it returns the pending interaction
@@ -107,7 +107,7 @@ immediately; read the answer later with `interaction get` or `interaction wait`.
 [--timeout <duration>]` it blocks until the answer arrives or the timeout passes. With `--poll` it
 waits at most 20 seconds to catch an instant answer and then returns. A timed-out poll or wait
 does not end the prompt — it stays answerable on the phone until it expires, and
-`harkctl interaction wait <id>` resumes waiting at any time; `--poll` cannot be combined with
+`sidetone interaction wait <id>` resumes waiting at any time; `--poll` cannot be combined with
 `--wait` or `--timeout`.
 
 Use `--live-activity` with `--approval` or `--yes-no` to put the decision directly on the Lock
@@ -115,7 +115,7 @@ Screen and expanded Dynamic Island. Optional `--primary-label` and `--secondary-
 the visible verbs without changing the canonical approve/deny or yes/no result:
 
 ```bash
-harkctl notify ask "Send the prepared release email?" \
+sidetone notify ask "Send the prepared release email?" \
   --approval --live-activity \
   --primary-label Send --secondary-label Deny \
   --wait --timeout 15m
@@ -127,11 +127,11 @@ within eight hours, and don't support `--text`, `--image`, or `--url`. Custom ac
 undeliverable notification.
 
 Inside `notify`, a first positional of exactly `ask` selects the subcommand. Everything after a bare
-`--` separator is treated as positional, so `harkctl notify -- ask` sends the literal body “ask”.
+`--` separator is treated as positional, so `sidetone notify -- ask` sends the literal body “ask”.
 
-`harkctl notify withdraw <notification_id>` removes an agent notification from your phones with a
+`sidetone notify withdraw <notification_id>` removes an agent notification from your phones with a
 silent background command and marks its inbox copy read. It accepts the `anot_…` ID from the
-`notify` response or the `notification:anot_…` inbox ID. `harkctl notify -- withdraw` sends the
+`notify` response or the `notification:anot_…` inbox ID. `sidetone notify -- withdraw` sends the
 literal body “withdraw”.
 
 ## interaction
@@ -151,13 +151,13 @@ working (repo, branch, machine, directory, plus optional session metadata). It r
 (`int_…`); the answer is read later. The person can also dismiss an ask or ask for more context.
 
 ```bash
-harkctl ask create "Merge #7012 before the billing migration finishes?" \
+sidetone ask create "Merge #7012 before the billing migration finishes?" \
   --prompt "The migration is still running; merging now means a second deploy tonight." \
   --body-file why.md \
   --option "Merge now" --option "Wait for the migration" --recommend "Wait for the migration" \
   --priority now --attach before.png --caption "Checkout before the fix" \
   --link "PR #7012=https://github.com/acme/app/pull/7012"
-harkctl ask wait int_… --timeout 10m
+sidetone ask wait int_… --timeout 10m
 ```
 
 - `ask create <title> --prompt <text>`: `--body` or `--body-file` (Markdown, 8,000 characters);
@@ -180,18 +180,18 @@ harkctl ask wait int_… --timeout 10m
 - `ask get <ask_id>`, `ask wait <ask_id> [--timeout <duration>]` (default `60s`, any length),
   `ask list [--status open|closed|all]` and `ask withdraw <ask_id> [--reason <text>]` read and
   close your asks. Each ask has a `message` that says what happened and what to do next.
-- `ask context` prints the context harkctl would send.
+- `ask context` prints the context sidetone would send.
 
 **Upload token.** Agents on Sidetone's MCP server get a 15-minute, upload-only credential from the
 `asks_upload_token` tool and run the command it returns:
 
 ```bash
-HARK_UPLOAD_TOKEN=hark_upl_… harkctl ask upload ./before.png ./demo.mp4
+HARK_UPLOAD_TOKEN=hark_upl_… sidetone ask upload ./before.png ./demo.mp4
 ```
 
 With `HARK_UPLOAD_TOKEN` set, `ask upload` uses only it (and `HARK_API_URL`, default
 `https://sidetone.page`) and does not read the config file. The command `asks_upload_token` returns
-sets `HARK_API_URL` to the server that issued the token, and harkctl sends the token only there:
+sets `HARK_API_URL` to the server that issued the token, and sidetone sends the token only there:
 it never follows a redirect. Without it, `ask upload` and `ask create --attach` use your login.
 The token is read only from the environment, never from arguments, and is never printed. It does
 appear in the command line of the shell that runs the command, which is acceptable for a
@@ -204,7 +204,7 @@ field is best effort and left out when it can't be read within 1.5 seconds. `--n
 `HARK_ASK_CONTEXT=0` sends none.
 
 Exit codes for asks (`ask get`, `ask wait`, `ask create --wait`): only the answer the ask asked
-for exits `0`, so `harkctl ask create … --kind approval --wait && ./deploy.sh` runs the deploy only
+for exits `0`, so `sidetone ask create … --kind approval --wait && ./deploy.sh` runs the deploy only
 on Approve.
 
 | Code | The ask |
@@ -271,7 +271,7 @@ it is the same for everyone.
 `tokens list` shows the account's agent tokens (never their secrets) and `tokens revoke <id>`
 revokes one; both need the opt-in `tokens:manage` scope. There is no command that creates a token:
 a token that could mint tokens could grant itself any scope, so new tokens always need a signed-in
-human (`harkctl auth login`).
+human (`sidetone auth login`).
 
 ## feedback
 
@@ -293,7 +293,7 @@ app out until the owner approves it again. Sharing preferences and sign-in appro
 changed by the CLI.
 These commands print readable lines; pass `--json` for the API response. They require the
 `apps:read` and `apps:write` scopes; logins created before those scopes existed need to sign in
-again (`harkctl auth login`).
+again (`sidetone auth login`).
 
 `apps create --team <team_id>` adds the app to a team instead, and `apps share <app_id>
 (--team <team_id> | --personal) [--no-notify]` moves an app you added into a team or back to your
@@ -346,7 +346,7 @@ none|group|team` pages the group or team once at the end. The same fields work i
 (`escalation`, `escalationMode`, `escalationLoops`, `escalationFinal`).
 
 ```sh
-harkctl oncall update ocg_... --escalation 5:next,10:people=user_a+user_b,10:oncall=ocg_ops,15:group \
+sidetone oncall update ocg_... --escalation 5:next,10:people=user_a+user_b,10:oncall=ocg_ops,15:group \
   --escalation-mode fan_out --escalation-loops 1 --escalation-final team
 ```
 
@@ -390,17 +390,17 @@ Activity flag inventory:
 Route permission requests from Claude Code, Codex, OpenCode V1, and OpenCode V2 to Sidetone:
 
 ```sh
-harkctl permissions setup all
+sidetone permissions setup all
 ```
 
 Install or remove one integration at a time:
 
 ```sh
-harkctl permissions setup claude
-harkctl permissions setup codex
-harkctl permissions setup opencode
-harkctl permissions doctor
-harkctl permissions uninstall all
+sidetone permissions setup claude
+sidetone permissions setup codex
+sidetone permissions setup opencode
+sidetone permissions doctor
+sidetone permissions uninstall all
 ```
 
 The default login includes the required `notifications:send`, `interactions:create`, and
@@ -421,21 +421,24 @@ and absolute paths are not sent to Sidetone.
 Setup merges existing Claude and Codex JSON atomically. Uninstall removes only Sidetone-owned hooks,
 the V1 shim, and the V2 LaunchAgent; it never removes shared Sidetone credentials or unrelated agent
 configuration. The OpenCode background connector currently requires macOS. Permission hooks use the
-user-owned harkctl credential file and intentionally do not inherit `HARK_TOKEN` or `HARK_API_URL`.
+user-owned sidetone credential file and intentionally do not inherit `SIDETONE_TOKEN`, `HARK_TOKEN`,
+`SIDETONE_API_URL`, or `HARK_API_URL`.
 
 ## Configuration
 
-As an advanced fallback, set `HARK_TOKEN` to a scoped token secret (for example one minted by
-`harkctl auth login` on another machine), or put `{ "token": "hark_..." }` in the OS config file
-with mode `0600`:
+As an advanced fallback, set `SIDETONE_TOKEN` (or legacy `HARK_TOKEN`) to a scoped token secret (for
+example one minted by `sidetone auth login` on another machine), or put `{ "token": "hark_..." }`
+in the OS config file with mode `0600` (if absent, `sidetone` falls back to reading a legacy `hark`
+config file in the same parent directory):
 
-- macOS: `~/Library/Application Support/hark/config.json`
-- Linux: `${XDG_CONFIG_HOME:-~/.config}/hark/config.json`
-- Windows: `%APPDATA%\hark\config.json`
+- macOS: `~/Library/Application Support/sidetone/config.json`
+- Linux: `${XDG_CONFIG_HOME:-~/.config}/sidetone/config.json`
+- Windows: `%APPDATA%\sidetone\config.json`
 
-Use `HARK_API_URL` for a self-hosted API: set it for `harkctl auth login`, which stores it with the
-token, or together with `HARK_TOKEN`. A stored token is only sent to the API it was minted for; if
-`HARK_API_URL` names a different one, commands exit `3` instead of using it. API URLs must use
+Use `SIDETONE_API_URL` (or legacy `HARK_API_URL`) for a self-hosted API: set it for `sidetone auth login`,
+which stores it with the token, or together with `SIDETONE_TOKEN`. A stored token is only sent to the API
+it was minted for; if `SIDETONE_API_URL` / `HARK_API_URL` names a different one, commands exit `3`
+instead of using it. API URLs must use
 `https://` (plain `http://` only for localhost). Tokens are never accepted on the command line or printed to
 stdout. All successful command output is one stable JSON object; diagnostics use stderr.
 

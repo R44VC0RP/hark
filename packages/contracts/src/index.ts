@@ -2064,7 +2064,7 @@ export function askMessage(ask: AskMessageInput): string {
 }
 
 // ---------------------------------------------------------------------------
-// Ask uploads (files the agent's harkctl streams to Hark before the ask)
+// Ask uploads (files the agent's sidetone streams to Hark before the ask)
 // ---------------------------------------------------------------------------
 
 /** Display name of an upload: the basename with slashes as "_" and controls removed. */
@@ -2930,7 +2930,7 @@ export type InboxMarkAllReadInput = z.infer<typeof inboxMarkAllReadSchema>;
  * limit (`devices: null`) and no monthly quota (`notificationsPerMonth: 0`,
  * `notificationsRemaining: null`). Only the per-minute rate limits apply.
  * Kept for shipped clients (`GET /api/billing`, the agent route, MCP
- * `billing_get`, `harkctl billing`).
+ * `billing_get`, `sidetone billing`).
  */
 export interface BillingDto {
   configured: boolean;

@@ -1025,16 +1025,16 @@ function WithoutASource({ groups }: { groups: OncallGroupDto[] }) {
         <DirectCard
           summary={
             <>
-              Install <InlineCode>harkctl</InlineCode> and sign in once.
+              Install <InlineCode>sidetone</InlineCode> and sign in once.
             </>
           }
           title="The command line"
         >
           <div className="space-y-3">
-            <CopyField label="Install" value="npm install -g harkctl && harkctl auth login" />
+            <CopyField label="Install" value="npm install -g sidetone && sidetone auth login" />
             <CopyField
               label="Page"
-              value={`harkctl page ${group.id} "API error rate above 20%" --dedup-key api-5xx`}
+              value={`sidetone page ${group.id} "API error rate above 20%" --dedup-key api-5xx`}
             />
           </div>
         </DirectCard>

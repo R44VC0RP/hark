@@ -95,12 +95,11 @@ export const AGENT_PRIMER: string[] = [
   "Sidetone puts an agent's messages on its person's iPhone: notifications, approval / yes-no / text-reply prompts you can wait on, Live Activities, web apps that open signed in inside the Sidetone app, and team on-call paging. The person needs the Sidetone iPhone app and an account at https://sidetone.page.",
   "Fastest paths, pick one:",
   "- MCP: add `https://sidetone.page/mcp` (Streamable HTTP) to your MCP client; it signs in with OAuth in the browser, no token to paste. Every agent API operation is a tool.",
-  '- CLI: `npm install -g harkctl` then `harkctl auth login` (browser device authorization; Node.js 22+), then e.g. `harkctl notify "Deploy finished"` or `harkctl notify ask "Ship it?" --approval --wait`.',
+  '- CLI: `npm install -g sidetone` then `sidetone auth login` (browser device authorization; Node.js 22+), then e.g. `sidetone notify "Deploy finished"` or `sidetone notify ask "Ship it?" --approval --wait`.',
   "- REST: a scoped agent token (`Authorization: Bearer hark_…`) against `https://sidetone.page/api/agent`, described by the OpenAPI document at https://sidetone.page/api/agent/openapi.json. Webhook services (`POST https://sidetone.page/hooks/whk_…`) need no token beyond the secret URL.",
-  "- Skill: `npx skills add R44VC0RP/sidetone --skill hark` installs the Sidetone agent skill.",
   "Sidetone is free: no plans or seat limits. The only limits are 300 requests a minute per service and 1,500 per account.",
   "Human-only (no tool or route can do these): answering prompts, approving web app sign-in, accepting team invites, acknowledging or escalating pages, creating API tokens, and registering devices.",
-  `Problems: report a Sidetone bug or request straight to the Sidetone team with the \`feedback_submit\` MCP tool, \`harkctl feedback "<what happened>" --context "<command and error>"\` or \`POST /api/agent/feedback\` (any agent token), with the user's go-ahead. Or open an issue at ${ISSUES_URL} or email ${SUPPORT_EMAIL}. Never include a token or webhook URL.`,
+  `Problems: report a Sidetone bug or request straight to the Sidetone team with the \`feedback_submit\` MCP tool, \`sidetone feedback "<what happened>" --context "<command and error>"\` or \`POST /api/agent/feedback\` (any agent token), with the user's go-ahead. Or open an issue at ${ISSUES_URL} or email ${SUPPORT_EMAIL}. Never include a token or webhook URL.`,
 ];
 
 export const DOC_CONTENT: DocSection[] = [
@@ -927,19 +926,19 @@ curl -X POST ${EXAMPLE_ENDPOINT}/events/evt_Cxns2IdbF4H0TJYq/cancel`,
   },
   {
     id: "cli",
-    lead: "`harkctl` wraps the agent API for terminals, scripts, and coding agents: one-shot notifications, questions with answers you can wait on, and Live Activities — no webhook URL required. It needs Node.js 22 or newer.",
+    lead: "`sidetone` wraps the agent API for terminals, scripts, and coding agents: one-shot notifications, questions with answers you can wait on, and Live Activities — no webhook URL required. It needs Node.js 22 or newer.",
     subsections: [
       {
         id: "cli-install",
         blocks: [
           {
             kind: "p",
-            text: "Install it globally with `npm install -g harkctl` (pin a version, e.g. `harkctl@0.8.2`, in scripts and CI). Signing in uses a browser device-authorization flow — no tokens on the command line, ever.",
+            text: "Install it globally with `npm install -g sidetone` (pin a version, e.g. `sidetone@0.9.0`, in scripts and CI). Signing in uses a browser device-authorization flow — no tokens on the command line, ever.",
           },
           {
             kind: "code",
             language: "bash",
-            code: "npm install -g harkctl\nharkctl auth login",
+            code: "npm install -g sidetone\nsidetone auth login",
           },
           {
             kind: "steps",
@@ -951,11 +950,11 @@ curl -X POST ${EXAMPLE_ENDPOINT}/events/evt_Cxns2IdbF4H0TJYq/cancel`,
           },
           {
             kind: "p",
-            text: "Each login appears under your dashboard's Agents page as an agent connection, with its scopes, creation date, and last use. Revoking it there signs that agent out immediately. `harkctl auth status` shows the active connection; `harkctl auth logout` revokes and removes local credentials.",
+            text: "Each login appears under your dashboard's Agents page as an agent connection, with its scopes, creation date, and last use. Revoking it there signs that agent out immediately. `sidetone auth status` shows the active connection; `sidetone auth logout` revokes and removes local credentials.",
           },
           {
             kind: "p",
-            text: "Use repeatable `--scope` flags to narrow access, `--client-name` to label the connection, and `--expires-in` (default `90d`) to bound its lifetime. For CI or self-hosted setups, `HARK_TOKEN` and `HARK_API_URL` environment variables override the config file.",
+            text: "Use repeatable `--scope` flags to narrow access, `--client-name` to label the connection, and `--expires-in` (default `90d`) to bound its lifetime. For CI or self-hosted setups, `SIDETONE_TOKEN` and `SIDETONE_API_URL` (or legacy `HARK_TOKEN` and `HARK_API_URL`) environment variables override the config file.",
           },
         ],
       },
@@ -969,16 +968,16 @@ curl -X POST ${EXAMPLE_ENDPOINT}/events/evt_Cxns2IdbF4H0TJYq/cancel`,
           {
             kind: "code",
             language: "bash",
-            code: `harkctl permissions setup all
-harkctl permissions doctor`,
+            code: `sidetone permissions setup all
+sidetone permissions doctor`,
           },
           {
             kind: "p",
-            text: "The default harkctl login includes the required `notifications:send`, `interactions:create`, and `interactions:read` scopes. A narrowed login must retain all three; setup and `doctor` report missing scopes before hooks are installed.",
+            text: "The default sidetone login includes the required `notifications:send`, `interactions:create`, and `interactions:read` scopes. A narrowed login must retain all three; setup and `doctor` report missing scopes before hooks are installed.",
           },
           {
             kind: "p",
-            text: "Use `permissions setup claude`, `permissions setup codex`, or `permissions setup opencode` for one integration. After Codex setup, review and trust the hook through `/hooks`. OpenCode setup installs both a V1 plugin connector and the V2 background connector on macOS. `harkctl permissions uninstall all` removes only Sidetone-owned hooks and services.",
+            text: "Use `permissions setup claude`, `permissions setup codex`, or `permissions setup opencode` for one integration. After Codex setup, review and trust the hook through `/hooks`. OpenCode setup installs both a V1 plugin connector and the V2 background connector on macOS. `sidetone permissions uninstall all` removes only Sidetone-owned hooks and services.",
           },
           {
             kind: "p",
@@ -991,12 +990,12 @@ harkctl permissions doctor`,
         blocks: [
           {
             kind: "p",
-            text: "`harkctl services create` creates a persistent webhook endpoint for another tool or workflow. Its title, image, and tap URL become defaults, so the sender only needs to POST a `body`. The command prints the credential-bearing `webhookUrl` in its JSON response.",
+            text: "`sidetone services create` creates a persistent webhook endpoint for another tool or workflow. Its title, image, and tap URL become defaults, so the sender only needs to POST a `body`. The command prints the credential-bearing `webhookUrl` in its JSON response.",
           },
           {
             kind: "code",
             language: "bash",
-            code: `harkctl services create \\
+            code: `sidetone services create \\
   --title "Release bot" \\
   --image https://example.com/bot.png \\
   --url https://ci.example.com/releases`,
@@ -1028,12 +1027,12 @@ harkctl permissions doctor`,
         blocks: [
           {
             kind: "p",
-            text: "`harkctl notify <body>` sends a one-shot push to every active iPhone on your account. Appearance is per call — the title acts as the sender name, and messages with the same title thread together like a service.",
+            text: "`sidetone notify <body>` sends a one-shot push to every active iPhone on your account. Appearance is per call — the title acts as the sender name, and messages with the same title thread together like a service.",
           },
           {
             kind: "code",
             language: "bash",
-            code: `harkctl notify "Build 48 passed" \\
+            code: `sidetone notify "Build 48 passed" \\
   --title "CI" \\
   --image https://github.com/github.png \\
   --url https://ci.example.com/builds/48`,
@@ -1105,12 +1104,12 @@ harkctl permissions doctor`,
         blocks: [
           {
             kind: "p",
-            text: "`harkctl notify ask <prompt>` sends a push that elicits an answer. Pass exactly one response type: `--approval` (Approve/Deny), `--yes-no` (Yes/No), or `--text` (a short typed reply). The appearance flags from `notify` all apply.",
+            text: "`sidetone notify ask <prompt>` sends a push that elicits an answer. Pass exactly one response type: `--approval` (Approve/Deny), `--yes-no` (Yes/No), or `--text` (a short typed reply). The appearance flags from `notify` all apply.",
           },
           {
             kind: "code",
             language: "bash",
-            code: `harkctl notify ask "Deploy 8e7fc2a to production?" \\
+            code: `sidetone notify ask "Deploy 8e7fc2a to production?" \\
   --approval --title "Deploybot" --wait --timeout 15m`,
           },
           {
@@ -1120,14 +1119,14 @@ harkctl permissions doctor`,
           {
             kind: "code",
             language: "bash",
-            code: `harkctl notify ask "Send the prepared release email?" \\
+            code: `sidetone notify ask "Send the prepared release email?" \\
   --approval --live-activity --style signal \\
   --primary-label Send --secondary-label Deny \\
   --wait --timeout 15m`,
           },
           {
             kind: "p",
-            text: "`--wait` blocks until the answer arrives or the timeout passes. `--poll` waits at most 20 seconds to catch an instant answer, for the case where someone is already looking at their phone. A timed-out poll or wait does not end the prompt — it stays answerable until it expires (default 15 minutes, `--expires-in` to change), and `harkctl interaction wait <id>` resumes waiting any time.",
+            text: "`--wait` blocks until the answer arrives or the timeout passes. `--poll` waits at most 20 seconds to catch an instant answer, for the case where someone is already looking at their phone. A timed-out poll or wait does not end the prompt — it stays answerable until it expires (default 15 minutes, `--expires-in` to change), and `sidetone interaction wait <id>` resumes waiting any time.",
           },
           {
             kind: "code",
@@ -1156,12 +1155,12 @@ harkctl permissions doctor`,
           {
             kind: "code",
             language: "bash",
-            code: `harkctl activity start --key deploy --replace --style ring \\
+            code: `sidetone activity start --key deploy --replace --style ring \\
   --title "Deploy #184" --status "Building" --progress 0.1
 
-harkctl activity update deploy --status "Testing" --progress 0.6 --if-sequence 0
+sidetone activity update deploy --status "Testing" --progress 0.6 --if-sequence 0
 
-harkctl activity end deploy --status "Shipped" --progress 1 --dismiss-after 45s`,
+sidetone activity end deploy --status "Shipped" --progress 1 --dismiss-after 45s`,
           },
           {
             kind: "bullets",
@@ -1194,8 +1193,8 @@ harkctl activity end deploy --status "Shipped" --progress 1 --dismiss-after 45s`
           {
             kind: "code",
             language: "bash",
-            code: `if harkctl notify ask "Deploy to production?" --approval --wait --timeout 10m; then
-  ./deploy.sh && harkctl notify "Deployed" --title "Deploybot"
+            code: `if sidetone notify ask "Deploy to production?" --approval --wait --timeout 10m; then
+  ./deploy.sh && sidetone notify "Deployed" --title "Deploybot"
 else
   echo "Not approved" >&2
 fi`,
@@ -1213,16 +1212,16 @@ fi`,
         blocks: [
           {
             kind: "p",
-            text: "Register an app with `harkctl apps create`. Registering the same URL again updates its name, icon, or project. Apps appear in the Sidetone iPhone app, which asks you to approve sign-in the first time one opens; you can revoke that approval or choose whether your name and email are shared at any time.",
+            text: "Register an app with `sidetone apps create`. Registering the same URL again updates its name, icon, or project. Apps appear in the Sidetone iPhone app, which asks you to approve sign-in the first time one opens; you can revoke that approval or choose whether your name and email are shared at any time.",
           },
           {
             kind: "code",
             language: "bash",
-            code: `harkctl apps create --name "Ops dashboard" \
+            code: `sidetone apps create --name "Ops dashboard" \
   --url https://ops.example.com --icon https://ops.example.com/icon.png
 
-harkctl apps list
-harkctl apps remove app_...`,
+sidetone apps list
+sidetone apps remove app_...`,
           },
           {
             kind: "p",
@@ -1297,7 +1296,7 @@ harkctl apps remove app_...`,
         blocks: [
           {
             kind: "p",
-            text: "Pass `appId` on a webhook (or `--app` to `harkctl notify`) to open the app when the notification is tapped. Add `url` to deep-link within it; it must share the app's origin.",
+            text: "Pass `appId` on a webhook (or `--app` to `sidetone notify`) to open the app when the notification is tapped. Add `url` to deep-link within it; it must share the app's origin.",
           },
           {
             kind: "code",
@@ -1321,7 +1320,7 @@ harkctl apps remove app_...`,
         blocks: [
           {
             kind: "p",
-            text: "Create a team in the dashboard or with `harkctl teams create`. You become its owner. Each member has one role:",
+            text: "Create a team in the dashboard or with `sidetone teams create`. You become its owner. Each member has one role:",
           },
           {
             kind: "table",
@@ -1364,7 +1363,7 @@ harkctl apps remove app_...`,
           {
             kind: "code",
             language: "bash",
-            code: `harkctl teams invite team_... --email teammate@example.com --role member
+            code: `sidetone teams invite team_... --email teammate@example.com --role member
 # { "invite": { ... }, "code": "…", "url": "https://sidetone.page/join/…" }`,
           },
           {
@@ -1378,7 +1377,7 @@ harkctl apps remove app_...`,
         blocks: [
           {
             kind: "p",
-            text: "Any member can add a [web app](#web-apps) to a team, or move one of their own apps into it with `harkctl apps share app_... --team team_...` (`--personal` moves it back). The other members are notified and see the app next to their own.",
+            text: "Any member can add a [web app](#web-apps) to a team, or move one of their own apps into it with `sidetone apps share app_... --team team_...` (`--personal` moves it back). The other members are notified and see the app next to their own.",
           },
           {
             kind: "bullets",
@@ -1416,7 +1415,7 @@ harkctl apps remove app_...`,
           {
             kind: "steps",
             items: [
-              "Checks your existing teams, on-call rotation, and Critical Alerts readiness via MCP or `harkctl`.",
+              "Checks your existing teams, on-call rotation, and Critical Alerts readiness via MCP or `sidetone`.",
               "Creates a paging webhook source wired to your on-call group and stores the URL in `HARK_PAGING_WEBHOOK_URL` (never hardcoded or committed).",
               "Adds a zero-dependency TypeScript or Python helper with a 5-second timeout, production-only guard, `dedupKey` repeat merging, and `action: resolve` auto-recovery.",
               "Wires `high` urgency only for real outages (sustained 5xx spikes, failed health checks, database unreachable, payment errors) and skips noisy 4xx traffic.",
@@ -1441,7 +1440,7 @@ curl -fsSL https://sidetone.page/paging.md -o .agents/skills/sidetone-critical-a
           {
             kind: "code",
             language: "bash",
-            code: `harkctl oncall create --team team_... --name Primary \\
+            code: `sidetone oncall create --team team_... --name Primary \\
   --members user_a,user_b,user_c --period weekly \\
   --handoff 09:00 --timezone America/New_York`,
           },
@@ -1469,11 +1468,11 @@ curl -fsSL https://sidetone.page/paging.md -o .agents/skills/sidetone-critical-a
           {
             kind: "code",
             language: "bash",
-            code: `harkctl page ocg_... "API error rate above 20%" \\
+            code: `sidetone page ocg_... "API error rate above 20%" \\
   --body "5xx since 14:02" --dedup-key api-5xx
 
 # Can wait until morning: one quiet alert, no ringing or escalation
-harkctl page ocg_... "Cert expires in 20 days" --urgency low`,
+sidetone page ocg_... "Cert expires in 20 days" --urgency low`,
           },
         ],
       },
@@ -1558,7 +1557,7 @@ harkctl page ocg_... "Cert expires in 20 days" --urgency low`,
           {
             kind: "code",
             language: "bash",
-            code: `harkctl oncall update ocg_... \\
+            code: `sidetone oncall update ocg_... \\
   --escalation 5:people=user_ben+user_cal,10:oncall=ocg_ops \\
   --escalation-mode fan_out --escalation-loops 1 --escalation-final team`,
           },
@@ -1568,7 +1567,7 @@ harkctl page ocg_... "Cert expires in 20 days" --urgency low`,
           },
           {
             kind: "p",
-            text: "Each page carries a `timeline`: who was paged at which `level` and `loop`, who escalated by hand (`escalatedBy`), and who acknowledged and resolved it. The dashboard shows it under each page, and `harkctl pages get page_... --timeline` prints it.",
+            text: "Each page carries a `timeline`: who was paged at which `level` and `loop`, who escalated by hand (`escalatedBy`), and who acknowledged and resolved it. The dashboard shows it under each page, and `sidetone pages get page_... --timeline` prints it.",
           },
         ],
       },
@@ -1600,7 +1599,7 @@ harkctl page ocg_... "Cert expires in 20 days" --urgency low`,
           {
             kind: "code",
             language: "bash",
-            code: `harkctl oncall update ocg_... --ring-interval 120 --ring-repeats 5`,
+            code: `sidetone oncall update ocg_... --ring-interval 120 --ring-repeats 5`,
           },
           {
             kind: "p",
@@ -1608,13 +1607,13 @@ harkctl page ocg_... "Cert expires in 20 days" --urgency low`,
           },
           {
             kind: "p",
-            text: "Each person sets their own paging preferences, which apply in every group: `ringUntilAcknowledged` (default on; off alerts once per page) and `ringIntervalSeconds` (a personal interval, or `null` for each group's). Change them on the team page in the dashboard, in the app, or with `GET` and `PATCH /api/oncall/settings`. Agents use `/api/agent/oncall/settings` (`oncall:read` / `oncall:write`), `harkctl oncall settings`, or the `oncall_settings_get` and `oncall_settings_update` tools. `/api/oncall/me` includes the same `settings`.",
+            text: "Each person sets their own paging preferences, which apply in every group: `ringUntilAcknowledged` (default on; off alerts once per page) and `ringIntervalSeconds` (a personal interval, or `null` for each group's). Change them on the team page in the dashboard, in the app, or with `GET` and `PATCH /api/oncall/settings`. Agents use `/api/agent/oncall/settings` (`oncall:read` / `oncall:write`), `sidetone oncall settings`, or the `oncall_settings_get` and `oncall_settings_update` tools. `/api/oncall/me` includes the same `settings`.",
           },
           {
             kind: "code",
             language: "bash",
-            code: `harkctl oncall settings
-harkctl oncall settings set --ring-until-ack on --ring-interval group`,
+            code: `sidetone oncall settings
+sidetone oncall settings set --ring-until-ack on --ring-interval group`,
           },
           {
             kind: "table",
@@ -1661,15 +1660,15 @@ harkctl oncall settings set --ring-until-ack on --ring-interval group`,
         blocks: [
           {
             kind: "p",
-            text: "Connect a service to an on-call group and every request to its webhook URL pages whoever is on call, so a monitoring tool needs nothing but the URL. Add one under the team's Sources in the dashboard, or with `harkctl`. The service's owner must belong to the group's team.",
+            text: "Connect a service to an on-call group and every request to its webhook URL pages whoever is on call, so a monitoring tool needs nothing but the URL. Add one under the team's Sources in the dashboard, or with `sidetone`. The service's owner must belong to the group's team.",
           },
           {
             kind: "code",
             language: "bash",
-            code: `harkctl services create --title "Grafana" --oncall ocg_...
+            code: `sidetone services create --title "Grafana" --oncall ocg_...
 
 # Or connect a service you already have; --no-oncall goes back to notifying you
-harkctl services update svc_... --oncall ocg_...`,
+sidetone services update svc_... --oncall ocg_...`,
           },
           {
             kind: "p",
@@ -1694,7 +1693,7 @@ harkctl services update svc_... --oncall ocg_...`,
           },
           {
             kind: "p",
-            text: "The response says what Sidetone recognised and did: `format`, `action` (`trigger` or `resolve`), `pageId`, `deduplicated` when the report merged into an open page, and `resolved` on a recovery. A request that carries several alerts is handled up to the first 20. `harkctl services received svc_...` lists what arrived, newest first, with the format and the outcome.",
+            text: "The response says what Sidetone recognised and did: `format`, `action` (`trigger` or `resolve`), `pageId`, `deduplicated` when the report merged into an open page, and `resolved` on a recovery. A request that carries several alerts is handled up to the first 20. `sidetone services received svc_...` lists what arrived, newest first, with the format and the outcome.",
           },
           {
             kind: "note",
@@ -1736,7 +1735,7 @@ harkctl services update svc_... --oncall ocg_...`,
           },
           {
             kind: "p",
-            text: "`urgency` is optional (`high` or `low`, default `high`). `urgency`, `action`, and `dedupKey` are only valid on a request that pages. The response carries `pageId` and `delivered`. Page bodies are limited to 2,000 characters. Agents page with `harkctl page` or `harkctl notify --oncall`.",
+            text: "`urgency` is optional (`high` or `low`, default `high`). `urgency`, `action`, and `dedupKey` are only valid on a request that pages. The response carries `pageId` and `delivered`. Page bodies are limited to 2,000 characters. Agents page with `sidetone page` or `sidetone notify --oncall`.",
           },
         ],
       },
@@ -1753,7 +1752,7 @@ harkctl services update svc_... --oncall ocg_...`,
           },
           {
             kind: "p",
-            text: 'Resolve a page when the incident is over, from the website or with `harkctl pages resolve page_... --note "Rolled back"`. Resolving an unacknowledged page also stops its escalation. A page opened by a monitoring tool resolves itself when the tool reports the recovery.',
+            text: 'Resolve a page when the incident is over, from the website or with `sidetone pages resolve page_... --note "Rolled back"`. Resolving an unacknowledged page also stops its escalation. A page opened by a monitoring tool resolves itself when the tool reports the recovery.',
           },
         ],
       },
@@ -1761,19 +1760,19 @@ harkctl services update svc_... --oncall ocg_...`,
   },
   {
     id: "agent-api",
-    lead: "Everything you can do in the dashboard or the phone inbox is also available to a scoped agent token, except the few decisions only you should make. `harkctl` wraps every route.",
+    lead: "Everything you can do in the dashboard or the phone inbox is also available to a scoped agent token, except the few decisions only you should make. `sidetone` wraps every route.",
     subsections: [
       {
         id: "agent-api-auth",
         blocks: [
           {
             kind: "p",
-            text: "Send `Authorization: Bearer hark_…` with a token from `harkctl auth login` or the dashboard's Agent connections. Each route requires the scopes listed below; a missing scope returns `403` with `required` naming them. Every resource is scoped to the token's account, and other accounts' IDs return `404`.",
+            text: "Send `Authorization: Bearer hark_…` with a token from `sidetone auth login` or the dashboard's Agent connections. Each route requires the scopes listed below; a missing scope returns `403` with `required` naming them. Every resource is scoped to the token's account, and other accounts' IDs return `404`.",
           },
           {
             kind: "bullets",
             items: [
-              "Default `harkctl` logins request every scope except `events:read` and `tokens:manage`; add those with `--scope`.",
+              "Default `sidetone` logins request every scope except `events:read` and `tokens:manage`; add those with `--scope`.",
               "`devices:write`, `inbox:read`, `inbox:write`, `billing:read`, and `tokens:manage` were added with this API, and `teams:read`, `teams:write`, `oncall:read`, and `oncall:write` with teams; older logins must sign in again to use them.",
               "Agent reads of services never include webhook URLs. Only create and rotate return a URL, once.",
             ],
@@ -2016,15 +2015,15 @@ harkctl services update svc_... --oncall ocg_...`,
           {
             kind: "code",
             language: "bash",
-            code: `harkctl inbox list --unread --limit 20
-harkctl inbox read-all --project unfiled
-harkctl interaction list
-harkctl notify withdraw anot_...
-harkctl services rotate svc_...
-harkctl apps update app_... --name "Ops board"
-harkctl billing
-harkctl feedback "notify returns 500 for a 7,000-character body" --context "harkctl 0.8.2, notify --stdin"
-harkctl tokens list   # needs --scope tokens:manage at login`,
+            code: `sidetone inbox list --unread --limit 20
+sidetone inbox read-all --project unfiled
+sidetone interaction list
+sidetone notify withdraw anot_...
+sidetone services rotate svc_...
+sidetone apps update app_... --name "Ops board"
+sidetone billing
+sidetone feedback "notify returns 500 for a 7,000-character body" --context "sidetone 0.9.0, notify --stdin"
+sidetone tokens list   # needs --scope tokens:manage at login`,
           },
         ],
       },

@@ -23,8 +23,8 @@ test("Claude install is additive, idempotent, and surgically reversible", async 
   await mkdir(directory, { recursive: true });
   await writeFile(path, `${JSON.stringify({ theme: "dark", hooks: { Stop: [{ hooks: [] }] } })}\n`);
 
-  await installClaude({ home, entrypoint: "/opt/hark/harkctl.mjs" });
-  await installClaude({ home, entrypoint: "/opt/hark/harkctl.mjs" });
+  await installClaude({ home, entrypoint: "/opt/sidetone/sidetone.mjs" });
+  await installClaude({ home, entrypoint: "/opt/sidetone/sidetone.mjs" });
   let value = JSON.parse(await readFile(path, "utf8"));
   assert.equal(value.theme, "dark");
   assert.equal(value.hooks.Stop.length, 1);
@@ -47,7 +47,7 @@ test("Codex install preserves existing hooks and removes only Hark", async () =>
     `${JSON.stringify({ description: "Mine", hooks: { Stop: [{ hooks: [{ type: "command", command: "other" }] }] } })}\n`,
   );
 
-  const installed = await installCodex({ home, entrypoint: "/opt/hark/harkctl.mjs" });
+  const installed = await installCodex({ home, entrypoint: "/opt/sidetone/sidetone.mjs" });
   assert.match(installed.next, /\/hooks/);
   let value = JSON.parse(await readFile(path, "utf8"));
   assert.equal(value.description, "Mine");
@@ -66,7 +66,7 @@ test("OpenCode install writes a credential-free LaunchAgent and is reversible", 
   const runCommand = async (command, args) => calls.push([command, args]);
   const result = await installOpenCode({
     home,
-    entrypoint: "/opt/hark/harkctl.mjs",
+    entrypoint: "/opt/sidetone/sidetone.mjs",
     platform: "darwin",
     runCommand,
   });
@@ -94,7 +94,7 @@ test("installers reject destructive JSON shapes without changing the file", asyn
   await mkdir(directory, { recursive: true });
   await writeFile(path, "[]\n");
   await assert.rejects(
-    installClaude({ home, entrypoint: "/opt/hark/harkctl.mjs" }),
+    installClaude({ home, entrypoint: "/opt/sidetone/sidetone.mjs" }),
     /Expected a JSON object/,
   );
   assert.equal(await readFile(path, "utf8"), "[]\n");

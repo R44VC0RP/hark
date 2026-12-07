@@ -684,7 +684,7 @@ describe("agent feedback", () => {
   it("stores reports from any token and limits them per account", async () => {
     const created = await call("POST", "/api/agent/feedback", FOREIGN, {
       message: "notify returned 500",
-      context: "harkctl notify --stdin",
+      context: "sidetone notify --stdin",
     });
     expect(created.status).toBe(201);
     const body = (await created.json()) as { feedback: { id: string; kind: string } };
@@ -783,7 +783,7 @@ describe("ask uploads", () => {
     expect(issued).toMatchObject({ maxFiles: 20, maxBytes: 524_288_000, maxFileBytes: 52_428_800 });
     expect(issued.command).toMatch(
       new RegExp(
-        `^HARK_API_URL=https?://\\S+ HARK_UPLOAD_TOKEN=${issued.uploadToken} harkctl ask upload$`,
+        `^HARK_API_URL=https?://\\S+ HARK_UPLOAD_TOKEN=${issued.uploadToken} sidetone ask upload$`,
       ),
     );
     expect(Date.parse(issued.expiresAt) - Date.now()).toBeLessThanOrEqual(15 * 60_000);

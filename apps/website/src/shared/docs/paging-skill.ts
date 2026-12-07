@@ -21,7 +21,7 @@ description: Wire free iOS Critical Alert on-call paging into an app using Sidet
 
 You are wiring **Sidetone** (https://sidetone.page) into this repository so serious production failures wake whoever is on call — even when their iPhone is on **Silent** or **Focus**.
 
-Sidetone is **100% free** (no plans, no seat limits, unlimited teams and devices) and works over plain HTTPS webhooks, MCP (\`https://sidetone.page/mcp\`), or \`harkctl\`.
+Sidetone is **100% free** (no plans, no seat limits, unlimited teams and devices) and works over plain HTTPS webhooks, MCP (\`https://sidetone.page/mcp\`), or \`sidetone\`.
 
 ---
 
@@ -37,16 +37,16 @@ Before paging can ring through Silent mode, the person on call needs:
 
 ## 2. Check existing Sidetone setup (CLI or MCP)
 
-Prefer the Sidetone **MCP server** (\`https://sidetone.page/mcp\`) if connected; otherwise use \`harkctl\` if installed, or ask the user to copy a webhook URL from **https://sidetone.page/dashboard**.
+Prefer the Sidetone **MCP server** (\`https://sidetone.page/mcp\`) if connected; otherwise use \`sidetone\` if installed, or ask the user to copy a webhook URL from **https://sidetone.page/dashboard**.
 
 \`\`\`bash
-# Check CLI auth (if harkctl is installed)
-harkctl auth status
+# Check CLI auth (if sidetone is installed)
+sidetone auth status
 
 # Inspect existing teams, on-call groups, and Critical Alerts readiness
-harkctl teams list
-harkctl oncall me
-harkctl oncall settings
+sidetone teams list
+sidetone oncall me
+sidetone oncall settings
 \`\`\`
 
 Equivalent MCP tools: \`teams_list\`, \`oncall_me\`, \`oncall_list\`, \`oncall_settings_get\`.
@@ -60,15 +60,15 @@ Equivalent MCP tools: \`teams_list\`, \`oncall_me\`, \`oncall_list\`, \`oncall_s
 If the user does not already have a paging webhook URL:
 
 \`\`\`bash
-# 1. Create a team (or reuse an existing team_XXXX from \`harkctl teams list\`)
-harkctl teams create "My App"
+# 1. Create a team (or reuse an existing team_XXXX from \`sidetone teams list\`)
+sidetone teams create "My App"
 
 # Find member user IDs
-harkctl teams members team_XXXX
+sidetone teams members team_XXXX
 
 # 2. Create an on-call group with rotation + escalation
 #    Default escalation: 5 min -> next in rotation, 15 min -> whole group
-harkctl oncall create \\
+sidetone oncall create \\
   --team team_XXXX \\
   --name "Primary" \\
   --members user_AAAA,user_BBBB \\
@@ -80,7 +80,7 @@ harkctl oncall create \\
   --escalation 5:next,15:group
 
 # 3. Create a webhook source wired straight to that on-call group
-harkctl services create --title "My App Production" --oncall ocg_XXXX
+sidetone services create --title "My App Production" --oncall ocg_XXXX
 \`\`\`
 
 *(Equivalent MCP tools: \`teams_create\`, \`teams_members\`, \`oncall_create\`, \`services_create\`.)*
@@ -246,7 +246,7 @@ curl -fsS -X POST "$HARK_PAGING_WEBHOOK_URL" \\
   -d '{"action":"resolve","dedupKey":"setup-smoke-test","body":"Setup check cleared"}'
 \`\`\`
 
-3. Confirm delivery via \`harkctl services received svc_XXXX --limit 5\`.
+3. Confirm delivery via \`sidetone services received svc_XXXX --limit 5\`.
 
 *(Note: acknowledging and escalating pages are deliberately **human-only** — agents can raise, read, and resolve pages, never acknowledge them.)*
 
@@ -257,6 +257,5 @@ curl -fsS -X POST "$HARK_PAGING_WEBHOOK_URL" \\
 - Full docs (HTML): https://sidetone.page/docs#oncall
 - Full docs (Markdown): https://sidetone.page/docs.md
 - OpenAPI spec: https://sidetone.page/api/agent/openapi.json
-- Full Sidetone skill: \`npx skills add R44VC0RP/sidetone --skill hark\`
 `;
 }

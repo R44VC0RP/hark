@@ -1,5 +1,5 @@
 {
-  "name": "harkctl",
+  "name": "sidetone",
   "version": "0.9.0",
   "description": "CLI for Sidetone agent approvals and replies",
   "repository": {
@@ -9,7 +9,7 @@
   },
   "homepage": "https://github.com/R44VC0RP/sidetone#readme",
   "keywords": [
-    "hark",
+    "sidetone",
     "approval",
     "notifications",
     "agents",
@@ -17,7 +17,7 @@
   ],
   "type": "module",
   "bin": {
-    "harkctl": "bin/harkctl.mjs"
+    "sidetone": "bin/sidetone.mjs"
   },
   "files": [
     "bin",
@@ -31,7 +31,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "node --check src/cli.mjs && node --check bin/harkctl.mjs && node --check src/permissions/cli.mjs && node --check src/permissions/hark.mjs && node --check src/permissions/hook.mjs && node --check src/permissions/install.mjs && node --check src/permissions/opencode-v1.mjs && node --check src/permissions/opencode-v2.mjs",
+    "build": "node --check src/cli.mjs && node --check bin/sidetone.mjs && node --check src/permissions/cli.mjs && node --check src/permissions/hark.mjs && node --check src/permissions/hook.mjs && node --check src/permissions/install.mjs && node --check src/permissions/opencode-v1.mjs && node --check src/permissions/opencode-v2.mjs",
     "typecheck": "pnpm build",
     "test": "node --test",
     "prepublishOnly": "pnpm test && pnpm build"
