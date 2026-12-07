@@ -202,6 +202,7 @@ export interface BuildAskPushInput {
   kind: AskKind;
   title: string;
   prompt: string;
+  imageUrl?: string | null;
   actionDigest: string;
   priority: AskPriority;
   /** Custom yes/no or approval labels; with either, the lock screen offers Reply instead. */
@@ -262,6 +263,7 @@ export function buildAskPushMessages(input: BuildAskPushInput): ExpoPushMessage[
       : `hark-interaction-${input.interactionId}`,
     ...(categoryId ? { categoryId } : {}),
     actionDigest: input.actionDigest,
+    ...(input.imageUrl ? { avatarUrl: input.imageUrl } : {}),
     format: "ask",
     priority: input.priority,
   };
@@ -274,6 +276,7 @@ export function buildAskPushMessages(input: BuildAskPushInput): ExpoPushMessage[
       ...(categoryId ? { categoryId } : {}),
       priority: "high",
       mutableContent: true,
+      ...(input.imageUrl ? { richContent: { image: input.imageUrl } } : {}),
       ...(input.priority === "now"
         ? { interruptionLevel: "time-sensitive" as const, sound: "default" as const }
         : {}),

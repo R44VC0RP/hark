@@ -741,10 +741,12 @@ describe("MCP asks and the ask.closed event", () => {
         "body",
         "options",
         "project",
+        "imageUrl",
         "attachments",
         "context",
       ]),
     );
+    expect(create?.inputSchema.additionalProperties).toBe(false);
     expect(create?.inputSchema.properties).not.toHaveProperty("timeoutSeconds");
     expect(byName.get("asks_wait")?.inputSchema.properties).toHaveProperty("timeoutSeconds");
     expect(byName.get("asks_list")?.inputSchema.properties).toHaveProperty("status");
@@ -790,17 +792,25 @@ describe("MCP asks and the ask.closed event", () => {
       arguments: {
         ...base,
         project: "billing-service",
+        imageUrl: "https://example.com/apple-touch-icon.png",
         context: { sessionId: SESSION, client: "claude-code" },
       },
     });
     expect(created.isError, text(created)).toBeFalsy();
     const body = json(created) as {
-      ask: { id: string; status: string; projectId: string | null; projectName: string | null };
+      ask: {
+        id: string;
+        status: string;
+        projectId: string | null;
+        projectName: string | null;
+        imageUrl: string | null;
+      };
       wake: Record<string, unknown>;
     };
     expect(body.ask.status).toBe("pending");
     expect(body.ask.projectId).toMatch(/^prj_/);
     expect(body.ask.projectName).toBe("billing-service");
+    expect(body.ask.imageUrl).toBe("https://example.com/apple-touch-icon.png");
     expect(body.wake).toEqual({ event: "ask.closed", arguments: { askId: body.ask.id } });
     const [row] = await db
       .select()
@@ -808,6 +818,18 @@ describe("MCP asks and the ask.closed event", () => {
       .where(eq(schema.interaction.id, body.ask.id));
     expect(row?.sessionId).toBe(SESSION);
     expect(row?.format).toBe("ask");
+    expect(row?.imageUrl).toBe("https://example.com/apple-touch-icon.png");
+
+    // Unknown arguments (such as iconUrl) must be rejected instead of silently dropped.
+    const unknownField = await client.callTool({
+      name: "asks_create",
+      arguments: {
+        ...base,
+        iconUrl: "https://example.com/icon.png",
+      },
+    });
+    expect(unknownField.isError).toBe(true);
+    expect(text(unknownField)).toMatch(/unrecognized key.*"iconUrl"/i);
 
     // Accepts non-OpenCode session IDs (colons, dots, hyphens, UUIDs).
     const generic = json(

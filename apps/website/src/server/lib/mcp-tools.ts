@@ -100,6 +100,7 @@ const ASKS_CREATE_GUIDANCE = [
   "- options: 2 to 8 short, distinct labels (80 characters), each with an optional detail. Mark what you recommend with recommended: true; they can accept it with one tap.",
   "- priority: now (you're blocked and it can't wait an hour: a time-sensitive alert), soon (the default: you're blocked, nothing is burning), later (nothing waits on it: a quiet notification).",
   "- project (optional): group asks by project (case-insensitive per account). When omitted, auto-derived from context.repo if present.",
+  "- imageUrl (optional): public https URL of the icon shown on the push notification and ask card (same rules as notify).",
   "- attachments: screenshots, recordings or files from your machine (50 MB each, up to 10). Call asks_upload_token, run the harkctl command it returns with your files, and pass each printed upload id with an optional caption.",
   "- links: up to 5 http(s) links (pull requests, artifacts, dashboards), each with a title.",
   "- context: sessionId, sessionTitle, client, repo, branch, model, machine and directory when you know them.",

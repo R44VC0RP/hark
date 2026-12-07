@@ -850,7 +850,7 @@ export function createHarkMcpServer(token: ApiTokenRow, dispatch: AgentDispatch)
       {
         title: tool.spec.title,
         description: tool.description,
-        inputSchema: tool.inputShape,
+        inputSchema: z.strictObject(tool.inputShape),
         annotations: tool.annotations,
       },
       (args: Record<string, unknown>, extra: ToolExtra) =>

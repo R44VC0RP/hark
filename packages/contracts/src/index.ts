@@ -1727,6 +1727,8 @@ export const askCreateSchema = z
     priority: z.enum(ASK_PRIORITIES).optional(),
     /** Optional project bucket; when omitted, derived from `context.repo` if present. */
     project: projectNameSchema.optional(),
+    /** Optional public https icon URL shown on the push notification and ask card. */
+    imageUrl: publicHttpsUrlSchema.optional(),
     attachments: z.array(askAttachmentRefSchema).max(ASK_LIMITS.attachments).optional(),
     links: z.array(askLinkSchema).max(ASK_LIMITS.links).optional(),
     context: askContextSchema.optional(),
@@ -1741,6 +1743,7 @@ export const askCreateSchema = z
       .max(ASK_LIMITS.expiresInSecondsMax)
       .optional(),
   })
+  .strict()
   .superRefine((value, context) => {
     const kind = resolveAskKind(value);
     if (kind === "choice" && !value.options) {
@@ -1886,6 +1889,7 @@ export interface AskDto {
   message: string;
   projectId: string | null;
   projectName: string | null;
+  imageUrl: string | null;
   replacesId: string | null;
   replacedById: string | null;
   accepted: number;

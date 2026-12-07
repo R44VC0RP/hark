@@ -722,7 +722,7 @@ function help() {
                      [--kind <choice|yes_no|approval|reply>] [--option <label>]...
                      [--recommend <label>]... [--multiple]
                      [--primary-label <label>] [--secondary-label <label>]
-                     [--priority <now|soon|later>] [--project <name>]
+                     [--priority <now|soon|later>] [--project <name>] [--image <url>]
                      [--attach <path> [--caption <text>]]...
                      [--link <title>=<url>]... [--replaces <ask_id>] [--expires-in <duration>]
                      [--idempotency-key <key>] [--stdin] [--no-context]

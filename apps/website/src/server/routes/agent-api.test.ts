@@ -829,18 +829,48 @@ describe("ask uploads", () => {
     // Done once: a second content request is refused.
     expect((await sendContent(token, upload.id, PNG)).status).toBe(409);
 
+    expect(
+      (
+        await call("POST", "/api/agent/asks", FULL, {
+          title: "Unknown field?",
+          prompt: "Should reject.",
+          iconUrl: "https://example.com/icon.png",
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await call("POST", "/api/agent/asks", FULL, {
+          title: "Bad icon?",
+          prompt: "Should reject http.",
+          imageUrl: "http://example.com/icon.png",
+        })
+      ).status,
+    ).toBe(400);
+
     sent.length = 0;
     const ask = await call("POST", "/api/agent/asks", FULL, {
       title: "Which screenshot?",
       prompt: "Pick one.",
       kind: "yes_no",
+      imageUrl: "https://example.com/project-icon.png",
       attachments: [{ uploadId: upload.id, caption: "Before" }],
     });
     expect(ask.status).toBe(201);
     const { ask: created2 } = (await ask.json()) as {
-      ask: { id: string; projectId: string | null; projectName: string | null };
+      ask: {
+        id: string;
+        projectId: string | null;
+        projectName: string | null;
+        imageUrl: string | null;
+      };
     };
+    expect(created2.imageUrl).toBe("https://example.com/project-icon.png");
     expect(sent[0]).not.toHaveProperty("categoryId");
+    expect(sent[0]).toMatchObject({
+      richContent: { image: "https://example.com/project-icon.png" },
+      data: { avatarUrl: "https://example.com/project-icon.png" },
+    });
     const detail = (await (
       await call("GET", `/api/agent/interactions/${created2.id}`, FULL)
     ).json()) as {

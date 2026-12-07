@@ -2375,6 +2375,8 @@ test("ask create sends options, links, a body file and priority; ask-only flags 
             "now",
             "--project",
             "Billing",
+            "--image",
+            "https://example.com/icon.png",
             "--link",
             "PR #7012=https://github.com/acme/app/pull/7012?tab=files",
             "--expires-in",
@@ -2401,6 +2403,7 @@ test("ask create sends options, links, a body file and priority; ask-only flags 
               ],
               priority: "now",
               project: "Billing",
+              imageUrl: "https://example.com/icon.png",
               links: [
                 { title: "PR #7012", url: "https://github.com/acme/app/pull/7012?tab=files" },
               ],

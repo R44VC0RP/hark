@@ -344,6 +344,7 @@ const schemas: Record<string, JsonSchema> = {
     },
     projectId: nullableStr,
     projectName: nullableStr,
+    imageUrl: nullableStr,
     replacesId: nullableStr,
     replacedById: nullableStr,
     accepted: int,

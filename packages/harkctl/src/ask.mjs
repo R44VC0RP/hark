@@ -581,6 +581,7 @@ async function createAsk(positionals, options, env, runtime) {
       : {}),
     ...(priority ? { priority } : {}),
     ...(options.project !== undefined ? { project: options.project } : {}),
+    ...(options.image !== undefined ? { imageUrl: options.image } : {}),
     ...(attachments ? { attachments } : {}),
     ...(links ? { links } : {}),
     ...(options.replaces ? { replaces: options.replaces } : {}),
