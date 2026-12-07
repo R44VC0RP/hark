@@ -83,7 +83,7 @@ export const AGENT_OPENAPI_URL = "https://sidetone.page/api/agent/openapi.json";
 export const MCP_SERVER_URL = "https://sidetone.page/mcp";
 
 /** Where people and agents report problems. */
-export const ISSUES_URL = "https://github.com/R44VC0RP/hark/issues";
+export const ISSUES_URL = "https://github.com/R44VC0RP/sidetone/issues";
 export const SUPPORT_EMAIL = "support@sidetone.page";
 
 /**
@@ -97,7 +97,7 @@ export const AGENT_PRIMER: string[] = [
   "- MCP: add `https://sidetone.page/mcp` (Streamable HTTP) to your MCP client; it signs in with OAuth in the browser, no token to paste. Every agent API operation is a tool.",
   '- CLI: `npm install -g harkctl` then `harkctl auth login` (browser device authorization; Node.js 22+), then e.g. `harkctl notify "Deploy finished"` or `harkctl notify ask "Ship it?" --approval --wait`.',
   "- REST: a scoped agent token (`Authorization: Bearer hark_…`) against `https://sidetone.page/api/agent`, described by the OpenAPI document at https://sidetone.page/api/agent/openapi.json. Webhook services (`POST https://sidetone.page/hooks/whk_…`) need no token beyond the secret URL.",
-  "- Skill: `npx skills add R44VC0RP/hark --skill hark` installs the Sidetone agent skill.",
+  "- Skill: `npx skills add R44VC0RP/sidetone --skill hark` installs the Sidetone agent skill.",
   "Sidetone is free: no plans or seat limits. The only limits are 300 requests a minute per service and 1,500 per account.",
   "Human-only (no tool or route can do these): answering prompts, approving web app sign-in, accepting team invites, acknowledging or escalating pages, creating API tokens, and registering devices.",
   `Problems: report a Sidetone bug or request straight to the Sidetone team with the \`feedback_submit\` MCP tool, \`harkctl feedback "<what happened>" --context "<command and error>"\` or \`POST /api/agent/feedback\` (any agent token), with the user's go-ahead. Or open an issue at ${ISSUES_URL} or email ${SUPPORT_EMAIL}. Never include a token or webhook URL.`,
@@ -128,7 +128,7 @@ export const DOC_CONTENT: DocSection[] = [
             kind: "steps",
             items: [
               "Sign in at [sidetone.page](https://sidetone.page).",
-              "Register your iPhone with [Sidetone for iPhone](https://apps.apple.com/us/app/hark-developer-notifications/id6794121509).",
+              "Register your iPhone with [Sidetone for iPhone](https://apps.apple.com/us/app/id6794121509).",
               "Create a service in the dashboard and give it a title, avatar, and tap URL.",
               "Copy the secret webhook URL it returns.",
             ],
@@ -1427,7 +1427,7 @@ harkctl apps remove app_...`,
             kind: "code",
             language: "bash",
             code: `# Fetch or save as a local agent skill directly
-curl -fsSL https://sidetone.page/paging.md -o .agents/skills/hark-critical-alerts/SKILL.md`,
+curl -fsSL https://sidetone.page/paging.md -o .agents/skills/sidetone-critical-alerts/SKILL.md`,
           },
         ],
       },

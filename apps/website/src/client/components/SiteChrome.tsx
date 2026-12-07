@@ -5,8 +5,7 @@ import { toggleSiteTheme } from "../lib/theme";
 import { AppleButton } from "./AppleButton";
 import { GoogleButton } from "./GoogleButton";
 
-export const APP_STORE_URL =
-  "https://apps.apple.com/us/app/hark-developer-notifications/id6794121509";
+export const APP_STORE_URL = "https://apps.apple.com/us/app/id6794121509";
 
 /** Public TestFlight beta, for builds still waiting on App Store review. */
 export const TESTFLIGHT_URL = "https://testflight.apple.com/join/PjCnKETB";

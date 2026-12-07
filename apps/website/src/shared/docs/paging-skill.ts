@@ -13,7 +13,7 @@ export const PAGING_AGENT_PROMPT =
 
 export function pagingSkillMarkdown(): string {
   return `---
-name: hark-critical-alerts
+name: sidetone-critical-alerts
 description: Wire free iOS Critical Alert on-call paging into an app using Sidetone (https://sidetone.page) so real production outages ring through Silent and Focus, merge repeats, escalate, and auto-resolve on recovery.
 ---
 
@@ -257,6 +257,6 @@ curl -fsS -X POST "$HARK_PAGING_WEBHOOK_URL" \\
 - Full docs (HTML): https://sidetone.page/docs#oncall
 - Full docs (Markdown): https://sidetone.page/docs.md
 - OpenAPI spec: https://sidetone.page/api/agent/openapi.json
-- Full Sidetone skill: \`npx skills add R44VC0RP/hark --skill hark\`
+- Full Sidetone skill: \`npx skills add R44VC0RP/sidetone --skill hark\`
 `;
 }

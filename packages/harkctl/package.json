@@ -4,10 +4,10 @@
   "description": "CLI for Sidetone agent approvals and replies",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/R44VC0RP/hark.git",
+    "url": "git+https://github.com/R44VC0RP/sidetone.git",
     "directory": "packages/harkctl"
   },
-  "homepage": "https://github.com/R44VC0RP/hark#readme",
+  "homepage": "https://github.com/R44VC0RP/sidetone#readme",
   "keywords": [
     "hark",
     "approval",

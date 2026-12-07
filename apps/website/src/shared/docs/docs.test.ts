@@ -166,10 +166,10 @@ describe("docsMarkdown", () => {
     const head = markdown.slice(0, markdown.indexOf("## Quickstart"));
     expect(head).toContain("## For agents");
     expect(head).toContain("https://sidetone.page/mcp");
-    expect(head).toContain("npx skills add R44VC0RP/hark --skill hark");
+    expect(head).toContain("npx skills add R44VC0RP/sidetone --skill hark");
     expect(head).toContain("https://sidetone.page/api/agent/openapi.json");
     expect(head).toContain("Sidetone is free");
-    expect(head).toContain("https://github.com/R44VC0RP/hark/issues");
+    expect(head).toContain("https://github.com/R44VC0RP/sidetone/issues");
   });
 });
 

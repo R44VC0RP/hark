@@ -121,12 +121,12 @@ ${agentPrimer()}
 ## Product
 
 - [Home](https://sidetone.page/): product overview and webhook example.
-- [Sidetone for iPhone](https://apps.apple.com/us/app/hark-developer-notifications/id6794121509): required iOS app.
-- [Source](https://github.com/R44VC0RP/hark): Sidetone website, iOS app, CLI, and agent skill.
+- [Sidetone for iPhone](https://apps.apple.com/us/app/id6794121509): required iOS app.
+- [Source](https://github.com/R44VC0RP/sidetone): Sidetone website, iOS app, CLI, and agent skill.
 
 ## Agent tools
 
-- [Sidetone agent skill](https://skills.sh/r44vc0rp/hark/hark): install Sidetone for compatible coding agents (\`npx skills add R44VC0RP/hark --skill hark\`).
+- [Sidetone agent skill](https://skills.sh/r44vc0rp/hark/hark): install Sidetone for compatible coding agents (\`npx skills add R44VC0RP/sidetone --skill hark\`).
 - [Remote MCP server](https://sidetone.page/docs#mcp): \`https://sidetone.page/mcp\`, OAuth sign-in.
 - [harkctl](https://www.npmjs.com/package/harkctl): CLI for notifications, approvals, replies, Live Activities, and webhook services.
 

@@ -45,11 +45,11 @@
     "production": {
       "ios": {
         "appleTeamId": "9G68SMNHEU",
-        "appName": "Sidetone - Alerts & Paging",
-        "ascAppId": "6844212542",
-        "bundleIdentifier": "page.sidetone.app",
+        "appName": "Sidetone - On-Call & Alerts",
+        "ascAppId": "6794121509",
+        "bundleIdentifier": "ceo.ryan.hark",
         "language": "en-US",
-        "sku": "sidetone-page-ios"
+        "sku": "000005"
       }
     }
   }

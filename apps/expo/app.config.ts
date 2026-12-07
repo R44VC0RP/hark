@@ -18,7 +18,7 @@ const criticalAlerts = process.env.HARK_CRITICAL_ALERTS === "1";
  * hands them over too); this flag only adds the entitlement.
  */
 const associatedDomains = process.env.HARK_ASSOCIATED_DOMAINS === "1";
-const bundleIdentifier = process.env.HARK_IOS_BUNDLE_ID?.trim() || "page.sidetone.app";
+const bundleIdentifier = process.env.HARK_IOS_BUNDLE_ID?.trim() || "ceo.ryan.hark";
 
 export default ({ config: _config }: ConfigContext): ExpoConfig => ({
   name: "Sidetone",
