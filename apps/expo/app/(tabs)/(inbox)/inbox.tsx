@@ -12,12 +12,13 @@ import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
 import {
   type NativeStackNavigationProp,
+  Stack,
   useFocusEffect,
   useNavigation,
   useRouter,
 } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AccessibilityInfo, AppState } from "react-native";
+import { AccessibilityInfo, AppState, StyleSheet } from "react-native";
 import { AskRow } from "../../../src/components/inbox/ask-row";
 import { ANSWER_LABELS, projectNameFor } from "../../../src/components/inbox/format";
 import { LiveActivityRow } from "../../../src/components/inbox/live-activity-row";
@@ -25,7 +26,13 @@ import { ProjectRow } from "../../../src/components/inbox/project-row";
 import { type RequestAction, RequestRow } from "../../../src/components/inbox/request-row";
 import { NotificationsOffRow } from "../../../src/components/setup/notifications-off-row";
 import { ApiError, api } from "../../../src/lib/api";
-import { publishInboxCounts, useDirectory, waitingCount } from "../../../src/lib/app-directory";
+import {
+  asksWaitingCount,
+  promptsWaitingCount,
+  publishInboxCounts,
+  useDirectory,
+  waitingCount,
+} from "../../../src/lib/app-directory";
 import {
   type AskInteraction,
   answerText,
@@ -64,6 +71,7 @@ import { TabRootToolbar } from "../../../src/ui/account-button";
 import { EmptyState, ErrorState, isNetworkError, LoadingState } from "../../../src/ui/empty-state";
 import { List, Row, Section } from "../../../src/ui/list";
 import { animateListChange } from "../../../src/ui/motion";
+import { Text } from "../../../src/ui/text";
 
 const simulatorPreview = __DEV__ && !Device.isDevice;
 /** The Inbox polls while it is mounted (the tabs keep it mounted). */
@@ -166,9 +174,10 @@ function waitingDetail(entries: readonly RequestEntry[]): string {
 /**
  * Inbox (DESIGN.md 5.3), the first tab and the reference screen: what needs
  * you (requests that expire), what is running (Live Activities), and what
- * arrived (projects), then History. `List` is the first child so the large
- * title, scroll-edge glass and tab-bar minimise work; the Account button is
- * the tab root's only toolbar item.
+ * arrived (projects), then History. `List` is the first child so the
+ * scroll-edge glass and tab-bar minimise work. The bar holds one line: a bold
+ * "Inbox" in its leading slot and the glass Account button trailing, both
+ * centred on the bar by UIKit (no large-title row with the button alone).
  */
 export default function InboxScreen() {
   const { data: session } = useSession();
@@ -274,6 +283,8 @@ export default function InboxScreen() {
     publishInboxCounts({
       unread: totalUnread,
       waiting: waitingCount(next.pending),
+      asksWaiting: asksWaitingCount(next.pending),
+      promptsWaiting: promptsWaitingCount(next.pending),
     });
     setLoadFailure(null);
     const visible = !covered.current && AppState.currentState === "active";
@@ -598,10 +609,17 @@ export default function InboxScreen() {
       // what the server has now and shows it closed (AR1-02).
       const settledHere = currentHandledIds().has(item.id) || currentSettledRequests().has(item.id);
       if (!settledHere) rememberInteraction(item, null);
-      router.push({
-        pathname: "/asks/[id]",
-        params: replyField ? { id: item.id, focus: "reply" } : { id: item.id },
-      });
+      // Swipe first: an open ask opens the card deck at that ask; the deck
+      // has its reply field and every answer. A settled row opens its sheet,
+      // which shows it closed.
+      router.push(
+        settledHere
+          ? { pathname: "/asks/[id]", params: { id: item.id } }
+          : {
+              pathname: "/asks/deck",
+              params: replyField ? { askId: item.id, focus: "reply" } : { askId: item.id },
+            },
+      );
     },
     [arrivedJustNow, router],
   );
@@ -616,6 +634,24 @@ export default function InboxScreen() {
   );
   // Needs You holds classic prompts and `now` and `soon` asks; Later the
   // `later` asks, with the same rows (SPEC 6.1). Each keeps the pinned order.
+  // A settled row the cache lets go of on its own (a moment after its
+  // answer shows) fades out and its neighbours slide up, instead of the list
+  // snapping. LayoutAnimation must be configured before the commit that
+  // removes the row, so this runs in render; configuring twice is harmless.
+  // Only while the Inbox itself is focused and in the foreground: under a
+  // sheet that is closing, Fabric aborts on an animated commit.
+  const previousIds = useRef<ReadonlySet<string> | null>(null);
+  const requestIds = new Set(requests.map((request) => request.item.id));
+  if (
+    previousIds.current &&
+    navigation.isFocused() &&
+    !covered.current &&
+    AppState.currentState === "active" &&
+    [...previousIds.current].some((id) => !requestIds.has(id))
+  ) {
+    animateListChange();
+  }
+  previousIds.current = requestIds;
   const needsYou = requests.filter((request) => !isLater(request.item));
   const later = requests.filter((request) => isLater(request.item));
   const { openAskCount, openAskProjectCount } = useMemo(() => {
@@ -676,6 +712,18 @@ export default function InboxScreen() {
 
   return (
     <>
+      <Stack.Toolbar placement="left">
+        <Stack.Toolbar.View hidesSharedBackground>
+          <Text
+            accessibilityRole="header"
+            allowFontScaling={false}
+            style={styles.title}
+            variant="title1"
+          >
+            Inbox
+          </Text>
+        </Stack.Toolbar.View>
+      </Stack.Toolbar>
       <TabRootToolbar />
       <List onRefresh={summary || loadFailure ? onRefresh : undefined} refreshing={refreshing}>
         {summary === null ? (
@@ -758,3 +806,13 @@ export default function InboxScreen() {
     </>
   );
 }
+
+const styles = StyleSheet.create({
+  /** 28-pt bold, sized to the 44-pt bar so it centres on the Account button's line. */
+  title: {
+    fontSize: 28,
+    lineHeight: 34,
+    fontWeight: "700",
+    letterSpacing: 0.36,
+  },
+});

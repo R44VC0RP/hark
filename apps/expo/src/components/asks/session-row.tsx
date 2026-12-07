@@ -1,6 +1,6 @@
 import type { AskContextDto } from "@hark/contracts";
-import { SymbolView } from "expo-symbols";
-import { StyleSheet, View } from "react-native";
+import { type SFSymbol, SymbolView } from "expo-symbols";
+import { Alert, Pressable, StyleSheet, View } from "react-native";
 import { sessionDetails } from "../../lib/asks";
 import { spoken } from "../../ui/a11y";
 import {
@@ -11,7 +11,7 @@ import {
   useStackedRows,
   useTextMeasure,
 } from "../../ui/list";
-import { Text } from "../../ui/text";
+import { Text, useFontScale } from "../../ui/text";
 import { colors, metrics, space } from "../../ui/tokens";
 
 /**
@@ -83,7 +83,126 @@ export function SessionRow({
   );
 }
 
+/** The compact technical parts an agent reported, each with its symbol. */
+const META_PARTS: { key: "repo" | "branch" | "model"; symbol: SFSymbol; spoken: string }[] = [
+  { key: "repo", symbol: "folder", spoken: "Repository" },
+  { key: "branch", symbol: "arrow.triangle.branch", spoken: "Branch" },
+  { key: "model", symbol: "cpu", spoken: "Model" },
+];
+
+/** Whether the ask reported a repo, branch or model for `SessionMeta`. */
+export function hasSessionMeta(context: AskContextDto | null): boolean {
+  return Boolean(context && (context.repo || context.branch || context.model));
+}
+
+/**
+ * Everything the agent reported about its session, one line each, for the
+ * Session Details alert. Unverified detail: plain words, never Hark chrome.
+ */
+export function sessionDetailLines(context: AskContextDto, sourceName: string): string[] {
+  const parts: [string, string | null][] = [
+    ["Agent", sourceName],
+    ["Client", context.client],
+    ["Session", context.sessionTitle],
+    ["Session ID", context.sessionId],
+    ["Repository", context.repo],
+    ["Branch", context.branch],
+    ["Model", context.model],
+    ["Machine", context.machine],
+    ["Directory", context.directory],
+  ];
+  return parts
+    .filter((part): part is [string, string] => Boolean(part[1]))
+    .map(([k, v]) => `${k}: ${v}`);
+}
+
+/** The Session Details alert (the sheet's `···` menu, or a tap on `SessionMeta`). */
+export function showSessionDetails(context: AskContextDto, sourceName: string): void {
+  Alert.alert("Session Details", sessionDetailLines(context, sourceName).join("\n"));
+}
+
+/**
+ * One quiet line under an ask's prompt: repo · branch · model with tiny
+ * symbols, cut to one line (whole at accessibility sizes). Tapping it shows
+ * the full Session Details. Nothing when the agent reported none of them.
+ */
+export function SessionMeta({
+  context,
+  sourceName,
+}: {
+  context: AskContextDto | null;
+  sourceName: string;
+}) {
+  const stacked = useStackedRows();
+  const scale = useFontScale();
+  if (!context || !hasSessionMeta(context)) return null;
+  const parts = META_PARTS.filter((part) => context[part.key]);
+  const symbolSize = Math.round(11 * Math.min(scale, 1.8));
+  return (
+    <Pressable
+      accessibilityHint="Shows the session’s details"
+      accessibilityLabel={spoken(...parts.map((part) => `${part.spoken} ${context[part.key]}`))}
+      accessibilityRole="button"
+      hitSlop={6}
+      onPress={() => showSessionDetails(context, sourceName)}
+      style={({ pressed }) => [
+        styles.meta,
+        stacked ? styles.metaStacked : null,
+        pressed ? styles.pressed : null,
+      ]}
+    >
+      {parts.map((part, index) => (
+        <View key={part.key} style={styles.metaPart}>
+          {index > 0 && !stacked ? (
+            <Text color="placeholder" style={styles.metaDot} variant="footnote">
+              ·
+            </Text>
+          ) : null}
+          <SymbolView name={part.symbol} size={symbolSize} tintColor={colors.tertiaryLabel} />
+          <Text
+            color="tertiaryLabel"
+            numberOfLines={stacked ? undefined : 1}
+            style={styles.metaText}
+            variant="footnote"
+          >
+            {context[part.key]}
+          </Text>
+        </View>
+      ))}
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
+  meta: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    maxWidth: "100%",
+    gap: 6,
+    overflow: "hidden",
+  },
+  metaStacked: {
+    flexDirection: "column",
+    alignItems: "flex-start",
+    gap: 2,
+  },
+  metaPart: {
+    flexShrink: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  metaDot: {
+    marginRight: 2,
+  },
+  metaText: {
+    flexShrink: 1,
+  },
+  pressed: {
+    opacity: 0.5,
+  },
   leading: {
     alignItems: "center",
     justifyContent: "center",

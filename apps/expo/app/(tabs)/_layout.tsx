@@ -74,7 +74,9 @@ export default function TabsLayout() {
 function SignedInTabs() {
   useDirectoryRefresh();
   const directory = useDirectory();
-  const inboxCount = (directory?.unread ?? 0) + (directory?.waiting ?? 0);
+  // Asks badge on their own tab, so the Inbox counts unread plus waiting prompts only.
+  const inboxCount = (directory?.unread ?? 0) + (directory?.promptsWaiting ?? 0);
+  const asksCount = directory?.asksWaiting ?? 0;
   const pages = directory?.oncall ? pagesNeedingResponse(directory.oncall.pages) : [];
 
   return (
@@ -94,6 +96,15 @@ function SignedInTabs() {
           <NativeTabs.Trigger.Label>Inbox</NativeTabs.Trigger.Label>
           <NativeTabs.Trigger.Badge hidden={inboxCount === 0}>
             {countLabel(inboxCount)}
+          </NativeTabs.Trigger.Badge>
+        </NativeTabs.Trigger>
+        <NativeTabs.Trigger name="(asks)">
+          <NativeTabs.Trigger.Icon
+            sf={{ default: "rectangle.stack", selected: "rectangle.stack.fill" }}
+          />
+          <NativeTabs.Trigger.Label>Asks</NativeTabs.Trigger.Label>
+          <NativeTabs.Trigger.Badge hidden={asksCount === 0}>
+            {countLabel(asksCount)}
           </NativeTabs.Trigger.Badge>
         </NativeTabs.Trigger>
         <NativeTabs.Trigger name="(apps)">

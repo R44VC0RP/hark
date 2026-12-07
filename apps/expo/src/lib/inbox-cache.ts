@@ -104,8 +104,39 @@ let settled: ReadonlyMap<string, SettledRequest> = new Map();
 let cacheGeneration = 0;
 const listeners = new Set<() => void>();
 
+/**
+ * How long a row answered here keeps showing its answer ("Replied",
+ * "Approve · Answer sent") before it leaves the Inbox: long enough to see
+ * the answer counted, short enough that answered rows never pile up.
+ */
+export const SETTLED_DISPLAY_MS = 1_400;
+/** The pending auto-dismiss of each answered row, by request ID. */
+const dismissTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
 function notify() {
   for (const listener of listeners) listener();
+}
+
+/**
+ * Takes an answered row out of the Inbox after `SETTLED_DISPLAY_MS`. Its ID
+ * stays in `handled`, so the server's list can't bring it back before it
+ * catches up. A row that went back to waiting in the retry queue stays.
+ */
+function dismissAfterDisplay(id: string): void {
+  const generation = cacheGeneration;
+  const existing = dismissTimers.get(id);
+  if (existing) clearTimeout(existing);
+  dismissTimers.set(
+    id,
+    setTimeout(() => {
+      dismissTimers.delete(id);
+      if (generation !== cacheGeneration) return;
+      const request = settled.get(id);
+      if (!request || request.outcome.kind === "queued") return;
+      settled = new Map([...settled].filter(([key]) => key !== id));
+      notify();
+    }, SETTLED_DISPLAY_MS),
+  );
 }
 
 /** Clears all in-memory inbox state on sign-out or account deletion. */
@@ -116,6 +147,8 @@ export function resetInboxCache(): void {
   drafts.clear();
   askDrafts.clear();
   lateAttempts.clear();
+  for (const timer of dismissTimers.values()) clearTimeout(timer);
+  dismissTimers.clear();
   handled = new Set();
   settled = new Map();
   notify();
@@ -134,9 +167,9 @@ export function cachedInteraction(id: string): CachedInteraction | null {
 }
 
 /**
- * Called once a response was sent (or queued) for this request. The Inbox
- * keeps the row where it is and shows the answer in place of its buttons
- * until `clearSettledRequests()`. `text` words an ask's answer (the
+ * Called once a response was sent for this request. The Inbox keeps the
+ * row where it is and shows the answer in place of its buttons for
+ * `SETTLED_DISPLAY_MS` (or until `clearSettledRequests()`), then drops it. `text` words an ask's answer (the
  * chosen label); without it an ask's row says its default words.
  */
 export function markInteractionHandled(
@@ -155,6 +188,7 @@ export function markInteractionHandled(
   drafts.delete(id);
   askDrafts.delete(id);
   notify();
+  dismissAfterDisplay(id);
 }
 
 /**
@@ -188,11 +222,16 @@ function answered({ interaction, answer, text }: GivenAnswer): SettledRequest {
   return { interaction, outcome: { kind: "answered", answer, ...(text ? { text } : {}) } };
 }
 
-/** A row still on screen takes its real outcome (a queued answer resolved). */
+/**
+ * A row still on screen takes its real outcome (a queued answer resolved),
+ * shows it for `SETTLED_DISPLAY_MS`, then leaves the Inbox.
+ */
 function resettle(request: SettledRequest): void {
-  if (!settled.has(request.interaction.id)) return;
-  settled = new Map([...settled, [request.interaction.id, request]]);
+  const { id } = request.interaction;
+  if (!settled.has(id)) return;
+  settled = new Map([...settled, [id, request]]);
   notify();
+  if (request.outcome.kind !== "queued") dismissAfterDisplay(id);
 }
 
 /**

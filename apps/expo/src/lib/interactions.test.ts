@@ -360,25 +360,25 @@ describe("interaction response queue", () => {
 });
 
 describe("asks", () => {
-  it("opens the ask sheet when an ask's notification is tapped", async () => {
+  it("opens the swipeable asks deck when an ask's notification is tapped", async () => {
     await handleNotificationResponse(askResponse("expo.modules.notifications.actions.DEFAULT"));
     expect(router.push).toHaveBeenCalledWith({
-      pathname: "/asks/[id]",
-      params: { id: "int_ask" },
+      pathname: "/asks/deck",
+      params: { askId: "int_ask" },
     });
     expect(Linking.openURL).not.toHaveBeenCalled();
     expect(state.submissions).toHaveLength(0);
   });
 
-  it("opens the sheet for an ask pushed without an action category", async () => {
+  it("opens the swipeable asks deck for an ask pushed without an action category", async () => {
     // Asks with a body, attachments or links come without lock-screen
-    // actions: the only way in is the tap, which lands on the sheet.
+    // actions: the only way in is the tap, which lands on the deck at that ask.
     await handleNotificationResponse(
       askResponse("expo.modules.notifications.actions.DEFAULT", { categoryId: undefined }),
     );
     expect(router.push).toHaveBeenCalledWith({
-      pathname: "/asks/[id]",
-      params: { id: "int_ask" },
+      pathname: "/asks/deck",
+      params: { askId: "int_ask" },
     });
   });
 

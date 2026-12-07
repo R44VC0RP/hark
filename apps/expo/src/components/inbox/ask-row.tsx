@@ -224,7 +224,8 @@ export const AskRow = memo(function AskRow({
       style={[wide ? [styles.copyWide, measure] : styles.full, styles.copy]}
     >
       <View style={styles.sourceLine}>
-        <SourceAvatar name={item.sourceName} size={24} url={item.sourceImageUrl} />
+        {/* The source's image, else the ask's own image, else its monogram tile. */}
+        <SourceAvatar name={item.sourceName} size={24} url={item.imageUrl ?? item.sourceImageUrl} />
         <Text
           color="secondaryLabel"
           numberOfLines={stacked ? undefined : 1}
@@ -356,10 +357,15 @@ export const AskRow = memo(function AskRow({
   );
 });
 
+/** Notes that only repeat the answer ("✓ Replied" / "Reply sent"): the compact overlay drops them. */
+const ROUTINE_NOTES = new Set(["Answer sent", "Reply sent"]);
+
 /**
- * Compact: the answer with its note under it ("✓ Wait for the migration" /
- * "Answer sent"), centred over the meta line and the buttons. Drawn over
- * them, and cut to their space, so no wording can change the row's height.
+ * Compact: the answer in one small capsule ("✓ Approved", "✓ Replied"),
+ * centred over the meta line and the buttons, with a note under it only
+ * when it says something the answer doesn't ("Answered on another device").
+ * Drawn over them, and cut to their space, so no wording can change the
+ * row's height. VoiceOver still hears the note in the row's label.
  */
 function OutcomeBlock({
   text,
@@ -375,10 +381,10 @@ function OutcomeBlock({
       importantForAccessibility="no-hide-descendants"
       style={styles.block}
     >
-      <View style={styles.blockAnswer}>
+      <View style={[styles.blockAnswer, done ? styles.capsuleDone : styles.capsuleClosed]}>
         <SymbolView
           name={symbol}
-          size={Math.round(17 * scale)}
+          size={Math.round(15 * scale)}
           tintColor={done ? colors.accent : colors.secondaryLabel}
         />
         <Text
@@ -391,14 +397,16 @@ function OutcomeBlock({
           {text}
         </Text>
       </View>
-      <Text
-        align="center"
-        color="secondaryLabel"
-        numberOfLines={stacked ? 2 : 1}
-        variant="footnote"
-      >
-        {note}
-      </Text>
+      {ROUTINE_NOTES.has(note) ? null : (
+        <Text
+          align="center"
+          color="secondaryLabel"
+          numberOfLines={stacked ? 2 : 1}
+          variant="footnote"
+        >
+          {note}
+        </Text>
+      )}
     </View>
   );
 }
@@ -535,9 +543,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.m,
   },
   blockAnswer: {
+    maxWidth: "100%",
     flexDirection: "row",
     alignItems: "center",
-    gap: space.xs,
+    gap: space.xxs + 2,
+    paddingVertical: 5,
+    paddingHorizontal: space.m,
+    borderRadius: 999,
+    borderCurve: "continuous",
+  },
+  capsuleDone: {
+    backgroundColor: colors.accentSoft,
+  },
+  capsuleClosed: {
+    backgroundColor: colors.fill,
   },
   answer: {
     ...StyleSheet.absoluteFill,

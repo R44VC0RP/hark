@@ -39,6 +39,7 @@ import { linkDestinationLabel, openExternalLink } from "../../lib/inbox-body";
 import { askDraft, saveAskDraft } from "../../lib/inbox-cache";
 import type { InteractionAnswer } from "../../lib/interactions";
 import { spoken } from "../../ui/a11y";
+import { SourceAvatar } from "../../ui/avatar";
 import { StatusDot } from "../../ui/status-dot";
 import { Text } from "../../ui/text";
 import { type ColorName, colors, palette, space, typography } from "../../ui/tokens";
@@ -746,6 +747,12 @@ export function DeckCard({
             style={styles.header}
           >
             <View style={styles.headerLeft}>
+              {/* The ask's own icon (per-ask `imageUrl`), else its service's */}
+              <SourceAvatar
+                name={readableText(item.sourceName)}
+                size={24}
+                url={item.imageUrl ?? item.sourceImageUrl}
+              />
               <View style={styles.priorityChip}>
                 <StatusDot color={priorityMeta.dot} size={7} />
                 <Text

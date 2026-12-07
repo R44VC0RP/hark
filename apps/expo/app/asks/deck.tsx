@@ -5,6 +5,7 @@ import {
   type InboxInteractionDto,
 } from "@hark/contracts";
 import * as Device from "expo-device";
+import { GlassView } from "expo-glass-effect";
 import * as Haptics from "expo-haptics";
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import * as SecureStore from "expo-secure-store";
@@ -43,6 +44,7 @@ import { ApiError, api } from "../../src/lib/api";
 import {
   answerText,
   compareRequests,
+  isAsk,
   onAskClosed,
   previewAsks,
   readableText,
@@ -163,8 +165,51 @@ function isRefusalAction(action: InteractionAnswer["action"]): boolean {
   return action === "deny" || action === "no" || action === "dismiss";
 }
 
+/** A trimmed route param, or null when absent or blank. */
+function routeParam(value: string | string[] | undefined): string | null {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+}
+
 /**
- * Native full-screen Review Deck for pending agent asks, filterable by project.
+ * Moves `id` to the front of the queue (the top card), keeping the rest in order.
+ * Returns null when the queue doesn't hold it.
+ */
+function promoteAsk(
+  queue: readonly InboxInteractionDto[],
+  id: string,
+): InboxInteractionDto[] | null {
+  const index = queue.findIndex((ask) => ask.id === id);
+  if (index < 0) return null;
+  if (index === 0) return [...queue];
+  const target = queue[index] as InboxInteractionDto;
+  return [target, ...queue.slice(0, index), ...queue.slice(index + 1)];
+}
+
+/**
+ * The modal Review Deck (`/asks/deck`): `project` filters it and `askId`
+ * opens it straight on that ask (a push tap or an Inbox row), with the other
+ * open asks stacked behind.
+ */
+export default function AsksDeckScreen() {
+  const params = useLocalSearchParams<{ project?: string; askId?: string }>();
+  return (
+    <AsksDeckView
+      initialAskId={routeParam(params.askId)}
+      initialProject={routeParam(params.project)}
+    />
+  );
+}
+
+export interface AsksDeckViewProps {
+  /** Inside the Asks tab: no Close button, an inline title and room for the tab bar. */
+  embedded?: boolean;
+  initialProject?: string | null;
+  /** The ask to show on top; a closed one opens its sheet instead. */
+  initialAskId?: string | null;
+}
+
+/**
+ * Native Review Deck for pending agent asks, filterable by project.
  *
  * - Supports swipe right/left on `approval` & `yes_no` cards, skip-down on all cards,
  *   plus pinned thumb buttons for zero-accident answering.
@@ -172,13 +217,12 @@ function isRefusalAction(action: InteractionAnswer["action"]): boolean {
  *   `POST /api/interactions/:id/respond`. Unmounting, dismissing, switching filters,
  *   or backgrounding flushes any pending commit immediately so answers are never lost.
  */
-export default function AsksDeckScreen() {
+export function AsksDeckView({
+  embedded = false,
+  initialProject = null,
+  initialAskId = null,
+}: AsksDeckViewProps) {
   const router = useRouter();
-  const params = useLocalSearchParams<{ project?: string }>();
-  const initialProject =
-    typeof params.project === "string" && params.project.trim().length > 0
-      ? params.project.trim()
-      : null;
 
   const { data: session, isPending: sessionPending } = useSession();
   const usePreview = simulatorPreview && !session;
@@ -197,7 +241,9 @@ export default function AsksDeckScreen() {
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [appActive, setAppActive] = useState(() => AppState.currentState === "active");
-  const [focused, setFocused] = useState(true);
+  // Native tabs mount the Asks tab before it shows: it is focused once selected.
+  const [focused, setFocused] = useState(!embedded);
+  const [topBarHeight, setTopBarHeight] = useState(0);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [toastWidth, setToastWidth] = useState(0);
   const [notice, setNotice] = useState<{ text: string; tone: "info" | "error" } | null>(null);
@@ -234,6 +280,8 @@ export default function AsksDeckScreen() {
   const projectLabelsRef = useRef(new Map<string, string>());
   // In-deck per-ask drafts preserved across stack-position remounts (skip, promotion, Undo).
   const cardDraftsRef = useRef(new Map<string, DeckCardDraft>());
+  // The ask to bring to the top on the next load (`initialAskId`), cleared once placed.
+  const promoteIdRef = useRef<string | null>(initialAskId);
 
   const rememberProjectLabels = useCallback(
     (
@@ -285,6 +333,64 @@ export default function AsksDeckScreen() {
     return [...fresh, ...skippedOrdered];
   }, []);
 
+  /** A requested ask that is no longer open: its own sheet says how it closed. */
+  const openClosedAsk = useCallback(
+    (id: string) => {
+      if (!mountedRef.current) return;
+      const destination = { pathname: "/asks/[id]" as const, params: { id } };
+      if (embedded) router.push(destination);
+      else router.replace(destination);
+    },
+    [embedded, router],
+  );
+
+  /**
+   * Puts the requested ask (`initialAskId`) on top of a freshly loaded queue,
+   * the other open asks stacked behind it. One the list doesn't hold may be
+   * past its limit or outside the project filter (it is fetched and put on
+   * top) or closed (its sheet opens instead).
+   */
+  const withPromoted = useCallback(
+    (merged: InboxInteractionDto[]): InboxInteractionDto[] => {
+      const id = promoteIdRef.current;
+      if (!id) return merged;
+      promoteIdRef.current = null;
+      const promoted = promoteAsk(merged, id);
+      if (promoted) {
+        skippedOrderRef.current = skippedOrderRef.current.filter((skipped) => skipped !== id);
+        const top = queueRef.current[0];
+        if (top && top.id !== id) resetCardAnim();
+        return promoted;
+      }
+      // Answered here a moment ago (Undo window or sending): nothing to reopen.
+      if (pendingCommitRef.current?.ask.id === id || inFlightAsksRef.current.has(id)) {
+        return merged;
+      }
+      if (usePreview) {
+        openClosedAsk(id);
+        return merged;
+      }
+      void api.getInteraction(id).then(
+        ({ interaction }) => {
+          if (!mountedRef.current) return;
+          if (interaction.status === "pending" && isAsk(interaction)) {
+            rememberInteraction(interaction, interaction.projectName ?? null);
+            const top = queueRef.current[0];
+            if (top && top.id !== id) resetCardAnim();
+            setQueue((current) => [interaction, ...current.filter((ask) => ask.id !== id)]);
+          } else {
+            openClosedAsk(id);
+          }
+        },
+        (error: unknown) => {
+          if (error instanceof ApiError && error.status === 404) openClosedAsk(id);
+        },
+      );
+      return merged;
+    },
+    [openClosedAsk, resetCardAnim, usePreview],
+  );
+
   const loadAsks = useCallback(
     async (projectKey: string | null, opts: { showSpinner?: boolean } = {}) => {
       const seq = ++loadSeqRef.current;
@@ -296,7 +402,7 @@ export default function AsksDeckScreen() {
         for (const ask of data.asks) rememberInteraction(ask, ask.projectName ?? null);
         rememberProjectLabels(data.projects, data.asks);
         setProjects(data.projects);
-        setQueue(mergeFetchedAsks(data.asks));
+        setQueue(withPromoted(mergeFetchedAsks(data.asks)));
         setLoadFailure(null);
         setLoading(false);
         return;
@@ -312,7 +418,7 @@ export default function AsksDeckScreen() {
         for (const ask of data.asks) rememberInteraction(ask, ask.projectName ?? null);
         rememberProjectLabels(data.projects, data.asks);
         setProjects(data.projects);
-        setQueue(mergeFetchedAsks(data.asks));
+        setQueue(withPromoted(mergeFetchedAsks(data.asks)));
         setLoadFailure(null);
       } catch (error) {
         if (seq !== loadSeqRef.current || !mountedRef.current) return;
@@ -323,7 +429,7 @@ export default function AsksDeckScreen() {
         }
       }
     },
-    [mergeFetchedAsks, rememberProjectLabels, usePreview],
+    [mergeFetchedAsks, rememberProjectLabels, usePreview, withPromoted],
   );
 
   const commitEntry = useCallback(
@@ -446,8 +552,10 @@ export default function AsksDeckScreen() {
       }
       return () => {
         setFocused(false);
+        // Leaving the Asks tab sends a waiting answer now, as closing the modal does.
+        if (embedded) flushPendingCommit();
       };
-    }, [loadAsks, session, usePreview]),
+    }, [embedded, flushPendingCommit, loadAsks, session, usePreview]),
   );
 
   // Sync relative expiry countdowns while open.
@@ -584,6 +692,34 @@ export default function AsksDeckScreen() {
     },
     [flushPendingCommit, loadAsks, resetCardAnim],
   );
+
+  // A new `initialAskId` (a push tap or Inbox row while the deck is open)
+  // brings that ask to the top again; one already loaded moves at once.
+  const lastAskIdRef = useRef(initialAskId);
+  useEffect(() => {
+    if (initialAskId === lastAskIdRef.current) return;
+    lastAskIdRef.current = initialAskId;
+    if (!initialAskId) return;
+    const promoted = promoteAsk(queueRef.current, initialAskId);
+    if (promoted) {
+      promoteIdRef.current = null;
+      if (queueRef.current[0]?.id === initialAskId) return;
+      skippedOrderRef.current = skippedOrderRef.current.filter((id) => id !== initialAskId);
+      resetCardAnim();
+      setQueue(promoted);
+      return;
+    }
+    promoteIdRef.current = initialAskId;
+    if (session || usePreview) void loadAsks(selectedProjectRef.current);
+  }, [initialAskId, loadAsks, resetCardAnim, session, usePreview]);
+
+  // A new `initialProject` (the tab reopened on another project) switches the filter.
+  const lastProjectRef = useRef(initialProject);
+  useEffect(() => {
+    if (initialProject === lastProjectRef.current) return;
+    lastProjectRef.current = initialProject;
+    handleSelectProject(initialProject);
+  }, [handleSelectProject, initialProject]);
 
   const handleClose = useCallback(() => {
     flushPendingCommit();
@@ -751,57 +887,134 @@ export default function AsksDeckScreen() {
     >
       <StatusBar style="dark" />
 
-      {/* Top safe-area chrome: Close · Counter + Project · More menu */}
-      <View style={[styles.topBar, { paddingHorizontal: horizontalMargin }]}>
-        <Pressable
-          accessibilityHint="Flushes pending answer and returns to Inbox"
-          accessibilityLabel="Close Review Deck"
-          accessibilityRole="button"
-          onPress={handleClose}
-          style={({ pressed }) => [styles.chromeButton, pressed && styles.chromeButtonPressed]}
-          testID="deck-close"
-        >
-          <SymbolView name="xmark" size={16} tintColor={colors.label} weight="semibold" />
-        </Pressable>
-
+      {/* Top safe-area chrome: Close · Counter + Project · More menu (the tab: Title · More · Account) */}
+      {embedded ? (
         <View
-          accessibilityLabel={
-            queue.length > 0
-              ? `${currentPosition} of ${totalInSession}, ${activeProjectTitle}`
-              : activeProjectTitle
-          }
-          accessible
-          style={styles.topCenter}
+          onLayout={(event) => {
+            const next = Math.round(event.nativeEvent.layout.height);
+            if (next > 0) setTopBarHeight(next);
+          }}
+          style={[styles.topBar, styles.topBarEmbedded, { paddingHorizontal: horizontalMargin }]}
         >
-          <Text maxFontSizeMultiplier={1.3} tabular variant="subheadline" weight="600">
-            {queue.length > 0 ? `${currentPosition} of ${totalInSession}` : "Review"}
-          </Text>
-          <Text
-            color="secondaryLabel"
-            maxFontSizeMultiplier={1.25}
-            numberOfLines={1}
-            variant="caption1"
+          <View
+            accessibilityLabel={
+              queue.length > 0
+                ? `Asks, ${currentPosition} of ${totalInSession}, ${activeProjectTitle}`
+                : `Asks, ${activeProjectTitle}`
+            }
+            accessibilityRole="header"
+            accessible
+            style={styles.titleBlock}
           >
-            {activeProjectTitle}
-          </Text>
-        </View>
-
-        {topAsk ? (
-          <View collapsable={false} ref={moreButtonRef}>
-            <Pressable
-              accessibilityLabel="More Actions"
-              accessibilityRole="button"
-              onPress={handleMoreMenu}
-              style={({ pressed }) => [styles.chromeButton, pressed && styles.chromeButtonPressed]}
-              testID="deck-more"
+            <Text maxFontSizeMultiplier={1.2} numberOfLines={1} variant="largeTitle" weight="700">
+              Asks
+            </Text>
+            <Text
+              color="secondaryLabel"
+              maxFontSizeMultiplier={1.25}
+              numberOfLines={1}
+              tabular
+              variant="subheadline"
             >
-              <SymbolView name="ellipsis" size={16} tintColor={colors.label} weight="semibold" />
-            </Pressable>
+              {queue.length > 0
+                ? `${currentPosition} of ${totalInSession} · ${activeProjectTitle}`
+                : activeProjectTitle}
+            </Text>
           </View>
-        ) : (
-          <View style={styles.chromeSpacer} />
-        )}
-      </View>
+          <View style={styles.trailingButtons}>
+            {topAsk ? (
+              <View collapsable={false} ref={moreButtonRef}>
+                <GlassView isInteractive style={styles.glassButton}>
+                  <Pressable
+                    accessibilityLabel="More Actions"
+                    accessibilityRole="button"
+                    onPress={handleMoreMenu}
+                    style={styles.glassPressable}
+                    testID="deck-more"
+                  >
+                    <SymbolView
+                      name="ellipsis"
+                      size={17}
+                      tintColor={colors.label}
+                      weight="semibold"
+                    />
+                  </Pressable>
+                </GlassView>
+              </View>
+            ) : null}
+            <GlassView isInteractive style={styles.glassButton}>
+              <Pressable
+                accessibilityLabel="Account"
+                accessibilityRole="button"
+                onPress={() => router.push("/settings")}
+                style={styles.glassPressable}
+                testID="deck-account"
+              >
+                <SymbolView
+                  name="person.crop.circle"
+                  size={20}
+                  tintColor={colors.label}
+                  weight="medium"
+                />
+              </Pressable>
+            </GlassView>
+          </View>
+        </View>
+      ) : (
+        <View style={[styles.topBar, { paddingHorizontal: horizontalMargin }]}>
+          <Pressable
+            accessibilityHint="Flushes pending answer and returns to Inbox"
+            accessibilityLabel="Close Review Deck"
+            accessibilityRole="button"
+            onPress={handleClose}
+            style={({ pressed }) => [styles.chromeButton, pressed && styles.chromeButtonPressed]}
+            testID="deck-close"
+          >
+            <SymbolView name="xmark" size={16} tintColor={colors.label} weight="semibold" />
+          </Pressable>
+
+          <View
+            accessibilityLabel={
+              queue.length > 0
+                ? `${currentPosition} of ${totalInSession}, ${activeProjectTitle}`
+                : activeProjectTitle
+            }
+            accessible
+            style={styles.topCenter}
+          >
+            <Text maxFontSizeMultiplier={1.3} tabular variant="subheadline" weight="600">
+              {queue.length > 0 ? `${currentPosition} of ${totalInSession}` : "Review"}
+            </Text>
+            <Text
+              color="secondaryLabel"
+              maxFontSizeMultiplier={1.25}
+              numberOfLines={1}
+              variant="caption1"
+            >
+              {activeProjectTitle}
+            </Text>
+          </View>
+
+          {topAsk ? (
+            <View collapsable={false} ref={moreButtonRef}>
+              <Pressable
+                accessibilityLabel="More Actions"
+                accessibilityRole="button"
+                onPress={handleMoreMenu}
+                style={({ pressed }) => [
+                  styles.chromeButton,
+                  pressed && styles.chromeButtonPressed,
+                ]}
+                testID="deck-more"
+              >
+                <SymbolView name="ellipsis" size={16} tintColor={colors.label} weight="semibold" />
+              </Pressable>
+            </View>
+          ) : (
+            <View style={styles.chromeSpacer} />
+          )}
+        </View>
+      )}
 
       {/* Per-project filter strip */}
       <ProjectFilterBar
@@ -853,7 +1066,10 @@ export default function AsksDeckScreen() {
             styles.deckColumn,
             {
               paddingHorizontal: horizontalMargin,
-              paddingBottom: keyboardOpen ? space.xs : Math.max(insets.bottom, space.m) + 22,
+              // In the tab, `insets.bottom` already includes the floating tab bar.
+              paddingBottom: keyboardOpen
+                ? space.xs
+                : Math.max(insets.bottom, space.m) + 22 + (embedded ? space.xs : 0),
             },
           ]}
         >
@@ -900,15 +1116,17 @@ export default function AsksDeckScreen() {
                       title={`Review ${askProjectLabel(nextProject)} (${nextProject.openCount})`}
                       variant="prominent"
                     />
-                    <Button
-                      onPress={handleClose}
-                      size="regular"
-                      testID="deck-done"
-                      title="Done"
-                      variant="plain"
-                    />
+                    {embedded ? null : (
+                      <Button
+                        onPress={handleClose}
+                        size="regular"
+                        testID="deck-done"
+                        title="Done"
+                        variant="plain"
+                      />
+                    )}
                   </>
-                ) : (
+                ) : embedded ? null : (
                   <Button
                     onPress={handleClose}
                     size="large"
@@ -961,7 +1179,11 @@ export default function AsksDeckScreen() {
           style={[
             styles.toastAnchor,
             {
-              top: insets.top + space.xs + 52,
+              // H-04: below the top bar (the tab's is taller, so it is measured).
+              top:
+                embedded && topBarHeight > 0
+                  ? insets.top + topBarHeight + space.xxs
+                  : insets.top + space.xs + 52,
               paddingHorizontal: horizontalMargin,
             },
           ]}
@@ -1066,6 +1288,32 @@ const styles = StyleSheet.create({
   chromeSpacer: {
     width: 44,
     height: 44,
+  },
+  topBarEmbedded: {
+    alignItems: "flex-end",
+    paddingTop: space.s,
+  },
+  titleBlock: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  trailingButtons: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.xs,
+    paddingBottom: 2,
+  },
+  glassButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    overflow: "hidden",
+  },
+  glassPressable: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
   },
   topCenter: {
     flex: 1,

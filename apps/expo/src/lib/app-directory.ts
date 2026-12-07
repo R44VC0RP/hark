@@ -5,7 +5,7 @@ import { usePathname } from "expo-router";
 import { useEffect, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 import { ApiError, api, type OncallMeDto } from "./api";
-import { isLater } from "./asks";
+import { isAsk, isLater } from "./asks";
 import {
   previewApps,
   previewOncallMe,
@@ -30,6 +30,10 @@ export interface Directory {
   oncall: OncallMeDto | null;
   unread: number;
   waiting: number;
+  /** Every open ask, Later ones included: the Asks tab badge (the deck's queue). */
+  asksWaiting: number;
+  /** Needs You prompts that aren't asks: what the Inbox tab badges besides unread. */
+  promptsWaiting: number;
 }
 
 /** Reloads at most this often while navigating. */
@@ -124,13 +128,44 @@ export function waitingCount(pending: readonly InboxInteractionDto[]): number {
   return pending.filter((item) => !isLater(item)).length;
 }
 
-export function publishInboxCounts(counts: { unread: number; waiting: number }): void {
+/** Open asks, Later ones included: what the Asks tab badges. */
+export function asksWaitingCount(pending: readonly InboxInteractionDto[]): number {
+  return pending.filter(isAsk).length;
+}
+
+/**
+ * Needs You prompts that aren't asks: the Inbox tab badges these (plus
+ * unread) so an ask is never counted on two tabs at once.
+ */
+export function promptsWaitingCount(pending: readonly InboxInteractionDto[]): number {
+  return pending.filter((item) => !isAsk(item) && !isLater(item)).length;
+}
+
+/**
+ * The Inbox's own counts. `asksWaiting` and `promptsWaiting` are optional:
+ * without them the tab badges keep the last directory load's numbers.
+ */
+export function publishInboxCounts(counts: {
+  unread: number;
+  waiting: number;
+  asksWaiting?: number;
+  promptsWaiting?: number;
+}): void {
   if (!current) return;
   // The Inbox may have loaded before a read-state change reached the server:
   // its unread count waits for the directory load that includes the change.
   const unread = unreadChanges.size > 0 ? current.unread : counts.unread;
-  if (current.unread === unread && current.waiting === counts.waiting) return;
-  const next = { ...current, unread, waiting: counts.waiting };
+  const asksWaiting = counts.asksWaiting ?? current.asksWaiting;
+  const promptsWaiting = counts.promptsWaiting ?? current.promptsWaiting;
+  if (
+    current.unread === unread &&
+    current.waiting === counts.waiting &&
+    current.asksWaiting === asksWaiting &&
+    current.promptsWaiting === promptsWaiting
+  ) {
+    return;
+  }
+  const next = { ...current, unread, waiting: counts.waiting, asksWaiting, promptsWaiting };
   publishDirectory(next);
   setAppBadge(next);
 }
@@ -198,6 +233,8 @@ async function loadDirectory(
         oncall: previewOncallMe,
         unread: previewProjects.totalUnread,
         waiting: waitingCount(previewPending),
+        asksWaiting: asksWaitingCount(previewPending),
+        promptsWaiting: promptsWaitingCount(previewPending),
       },
       countsLoaded: false,
     };
@@ -220,6 +257,8 @@ async function loadDirectory(
       oncall: oncallResult,
       unread: projectResult?.totalUnread ?? 0,
       waiting: waitingCount(pendingResult?.interactions ?? []),
+      asksWaiting: asksWaitingCount(pendingResult?.interactions ?? []),
+      promptsWaiting: promptsWaitingCount(pendingResult?.interactions ?? []),
     },
     countsLoaded: pendingResult !== null && projectResult !== null,
   };

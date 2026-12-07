@@ -8,13 +8,14 @@ import {
   useLocalSearchParams,
   useRouter,
 } from "expo-router";
+import { type SFSymbol, SymbolView } from "expo-symbols";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { type ColorValue, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { AppIcon } from "../../../../src/components/app-icon";
 import { api, classifyNotificationDetailFailure } from "../../../../src/lib/api";
 import { changeUnreadCount } from "../../../../src/lib/app-directory";
 import { useSession } from "../../../../src/lib/auth";
-import { formatDateTime } from "../../../../src/lib/dates";
+import { formatAgo, formatDateTime } from "../../../../src/lib/dates";
 import { alertFailure } from "../../../../src/lib/haptics";
 import {
   linkDestinationLabel,
@@ -33,16 +34,9 @@ import {
   isNetworkError,
   LoadingState,
 } from "../../../../src/ui/empty-state";
-import {
-  ActionRow,
-  Cell,
-  LabeledRow,
-  List,
-  Section,
-  useStackedRows,
-} from "../../../../src/ui/list";
-import { Text } from "../../../../src/ui/text";
-import { metrics, space } from "../../../../src/ui/tokens";
+import { Cell, List, Section, useStackedRows } from "../../../../src/ui/list";
+import { Text, useFontScale } from "../../../../src/ui/text";
+import { colors, metrics, space } from "../../../../src/ui/tokens";
 
 const simulatorPreview = __DEV__ && !Device.isDevice;
 const NO_TITLE = { title: "" };
@@ -51,8 +45,9 @@ type Failure = "not_found" | "network" | "other";
 
 /**
  * One notification (DESIGN.md 5.7), read like a message: who sent it and
- * when, the title, the body with tappable links, then what it opens (its web
- * app or link) and the delivery details. Opening it marks it read, except
+ * when, the title, the body on a card (technical blocks in monospace) with
+ * tappable links, a one-line strip of its details and link, then the web app
+ * it opens. Opening it marks it read, except
  * while it is only previewed from a project row (touch and hold).
  */
 export default function NotificationDetailScreen() {
@@ -253,6 +248,7 @@ export default function NotificationDetailScreen() {
 function NotificationContent({ notification }: { notification: InboxNotificationDetailDto }) {
   const { app, url } = notification;
   const received = formatDateTime(notification.createdAt);
+  const ago = formatAgo(notification.createdAt);
   // "Fieldnotes Shop · Fieldnotes Shop" says nothing twice (same rule as the Inbox).
   const projectName =
     notification.projectName &&
@@ -269,24 +265,39 @@ function NotificationContent({ notification }: { notification: InboxNotification
         accessible
         style={styles.source}
       >
-        <SourceAvatar name={notification.sourceName} size={32} url={notification.sourceImageUrl} />
-        <View style={styles.sourceCopy}>
-          <Text color="secondaryLabel" variant="subheadline">
-            <Text variant="subheadline" weight="600">
-              {notification.sourceName}
-            </Text>
-            {/* A no-break space: a wrapped line never starts with the "·". */}
-            {projectName ? ` · ${projectName}` : ""}
+        <SourceAvatar name={notification.sourceName} size={28} url={notification.sourceImageUrl} />
+        <Text
+          color="secondaryLabel"
+          numberOfLines={1}
+          style={styles.sourceName}
+          variant="subheadline"
+        >
+          <Text variant="subheadline" weight="600">
+            {notification.sourceName}
           </Text>
-          <Text color="tertiaryLabel" variant="footnote">
-            {received}
-          </Text>
-        </View>
+          {projectName ? ` · ${projectName}` : ""}
+        </Text>
+        <Text color="tertiaryLabel" tabular variant="footnote">
+          {ago}
+        </Text>
       </View>
-      <Text accessibilityRole="header" selectable style={styles.title} variant="title2">
+      <Text
+        accessibilityRole="header"
+        selectable
+        style={styles.title}
+        variant="title3"
+        weight="600"
+      >
         {notification.title}
       </Text>
-      {notification.body ? <BodyText body={notification.body} /> : null}
+      {notification.body ? <BodyCard body={notification.body} /> : null}
+
+      <MetadataStrip
+        received={received}
+        status={notification.status}
+        read={notification.readAt != null}
+        url={app ? null : url}
+      />
 
       {app ? (
         <Section footer="Signs you in with Hark. No password needed.">
@@ -313,76 +324,264 @@ function NotificationContent({ notification }: { notification: InboxNotification
             />
           </Cell>
         </Section>
-      ) : url ? (
-        // A row, not a bordered button: the button's fill disappears on the
-        // grouped background (checked in the simulator).
-        <Section>
-          <ActionRow
-            accessibilityHint="Opens in Safari or the app it belongs to"
-            onPress={() => void openTopLevelDestination(url)}
-            symbol="arrow.up.right.square"
-            title={openLinkLabel(url)}
-          />
-        </Section>
       ) : null}
-
-      <Section title="Details">
-        <LabeledRow label="Received" selectable value={received} />
-        {notification.status ? (
-          <LabeledRow label="Delivery" value={statusLabel(notification.status)} />
-        ) : null}
-        <LabeledRow label="State" value={notification.readAt ? "Read" : "Unread"} />
-      </Section>
     </>
   );
 }
 
 /**
- * Selectable plain-text body with safe URL linkification. No HTML, no
- * WebView, no remote previews; links are revalidated again on tap. Links are
- * underlined as well as tinted: the accent and the ink are both dark.
+ * One wrappable line under the body instead of a Details section and a
+ * full-width Open Link row: when it arrived, its delivery, its read state,
+ * and a compact pill to the link it opens.
  */
-function BodyText({ body }: { body: string }) {
-  const segments = linkifyBody(body.trim());
-  // Character offsets make stable keys even when segment text repeats.
-  let offset = 0;
-  const keyed = segments.map((segment) => {
-    const key = `at-${offset}`;
-    offset += segment.text.length;
-    return { ...segment, key };
-  });
+function MetadataStrip({
+  received,
+  status,
+  read,
+  url,
+}: {
+  received: string;
+  status: string | null;
+  read: boolean;
+  url: string | null;
+}) {
+  const scale = useFontScale();
+  const delivery = status ? deliveryStyle(status) : null;
+  const destination = url ? (linkDestinationLabel(url) ?? "Open Link") : null;
   return (
-    <Text selectable style={styles.body} variant="body">
-      {keyed.map((segment) =>
-        segment.url ? (
+    <View style={styles.meta}>
+      <MetaItem
+        accessibilityLabel={`Received ${received}`}
+        label={received}
+        scale={scale}
+        selectable
+        symbol="clock"
+      />
+      {delivery && status ? (
+        <MetaItem
+          accessibilityLabel={`Delivery: ${statusLabel(status)}`}
+          label={statusLabel(status)}
+          scale={scale}
+          symbol={delivery.symbol}
+          tint={delivery.tint}
+        />
+      ) : null}
+      <MetaItem
+        label={read ? "Read" : "Unread"}
+        scale={scale}
+        symbol={read ? "envelope.open" : "circle.fill"}
+        symbolSize={read ? undefined : 7}
+        tint={read ? undefined : colors.accent}
+      />
+      {url && destination ? (
+        <Pressable
+          accessibilityHint="Opens in Safari or the app it belongs to"
+          accessibilityLabel={`Open Link, ${destination}`}
+          accessibilityRole="link"
+          // A 28-pt pill with a 44-pt hit target.
+          hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+          onPress={() => void openTopLevelDestination(url)}
+          style={({ pressed }) => [styles.linkPill, pressed && styles.linkPillPressed]}
+        >
+          <SymbolView
+            name="arrow.up.right"
+            size={11 * scale}
+            tintColor={colors.accent}
+            weight="semibold"
+          />
           <Text
-            accessibilityRole="link"
             color="accent"
-            key={segment.key}
-            onPress={() => {
-              if (segment.url) void openBodyLink(segment.url);
-            }}
-            style={styles.link}
-            variant="body"
+            maxFontSizeMultiplier={1.3}
+            numberOfLines={1}
+            style={styles.linkPillText}
+            variant="footnote"
+            weight="600"
           >
-            {segment.text}
+            {destination}
           </Text>
-        ) : (
-          <Text key={segment.key} variant="body">
-            {segment.text}
-          </Text>
-        ),
-      )}
-    </Text>
+        </Pressable>
+      ) : null}
+    </View>
   );
 }
 
-/** "Open Link" plus where it goes, e.g. `Open Link · ci.example.com`. */
-function openLinkLabel(url: string): string {
-  const destination = linkDestinationLabel(url);
-  return destination ? `Open Link · ${destination}` : "Open Link";
+function MetaItem({
+  symbol,
+  label,
+  tint,
+  symbolSize = 12,
+  scale,
+  selectable,
+  accessibilityLabel,
+}: {
+  symbol: SFSymbol;
+  label: string;
+  tint?: ColorValue;
+  symbolSize?: number;
+  scale: number;
+  selectable?: boolean;
+  accessibilityLabel?: string;
+}) {
+  return (
+    <View accessibilityLabel={accessibilityLabel ?? label} accessible style={styles.metaItem}>
+      <SymbolView
+        name={symbol}
+        size={symbolSize * scale}
+        tintColor={tint ?? colors.placeholder}
+        weight="medium"
+      />
+      <Text color="secondaryLabel" selectable={selectable} tabular variant="footnote">
+        {label}
+      </Text>
+    </View>
+  );
 }
 
+type BodyBlock =
+  | { kind: "prose"; text: string }
+  /** `wrap`: key/value context reads better wrapped; code and traces scroll. */
+  | { kind: "code"; text: string; label?: string; wrap: boolean };
+
+const FENCE = /```[^\n]*\n?([\s\S]*?)(?:```|$)/g;
+const KEY_VALUE_LINE = /^\s*[A-Za-z][\w .()/-]{0,30}:\s+\S/;
+const LABEL_LINE = /^\s*[A-Z][\w .()/-]{0,30}:\s*$/;
+const TRACE_LINE = /^\s+at\s|^\s*File ".*", line \d+|^Traceback \(|^\s*#\d+\s/;
+
+/** A paragraph that is data, not prose: JSON, a stack trace, or `Key: value` lines. */
+function technicalParagraph(paragraph: string): BodyBlock | null {
+  const trimmed = paragraph.trim();
+  const lines = trimmed.split("\n");
+  const first = lines[0] ?? "";
+  // "Context:" on its own line heads the block that follows it.
+  if (lines.length > 1 && LABEL_LINE.test(first)) {
+    const rest = lines.slice(1).join("\n");
+    const inner = technicalParagraph(rest);
+    return {
+      kind: "code",
+      label: first.trim().replace(/:$/, ""),
+      text: rest,
+      wrap: inner?.kind === "code" ? inner.wrap : true,
+    };
+  }
+  if (/^[[{][\s\S]*[\]}]$/.test(trimmed) && lines.length > 1) {
+    return { kind: "code", text: trimmed, wrap: false };
+  }
+  if (lines.some((line) => TRACE_LINE.test(line))) {
+    return { kind: "code", text: trimmed, wrap: false };
+  }
+  const filled = lines.filter((line) => line.trim().length > 0);
+  if (filled.length >= 2 && filled.every((line) => KEY_VALUE_LINE.test(line))) {
+    return { kind: "code", text: trimmed, wrap: true };
+  }
+  return null;
+}
+
+/** Splits a plain-text body into prose paragraphs and technical blocks. */
+function bodyBlocks(body: string): BodyBlock[] {
+  const blocks: BodyBlock[] = [];
+  const addProse = (text: string) => {
+    for (const paragraph of text.split(/\n\s*\n/)) {
+      if (!paragraph.trim()) continue;
+      blocks.push(technicalParagraph(paragraph) ?? { kind: "prose", text: paragraph.trim() });
+    }
+  };
+  let last = 0;
+  for (const match of body.matchAll(FENCE)) {
+    const index = match.index ?? 0;
+    addProse(body.slice(last, index));
+    const code = (match[1] ?? "").replace(/\n$/, "");
+    if (code.trim()) blocks.push({ kind: "code", text: code, wrap: false });
+    last = index + match[0].length;
+  }
+  addProse(body.slice(last));
+  return blocks;
+}
+
+/**
+ * The body on a white card: calm 15-pt prose with room between paragraphs,
+ * and fenced code, JSON, stack traces and `Key: value` context on a tinted
+ * monospaced surface. Plain text only: no HTML, no WebView, no remote
+ * previews; links are revalidated again on tap. Everything stays selectable.
+ */
+function BodyCard({ body }: { body: string }) {
+  const blocks = bodyBlocks(body.trim());
+  let offset = 0;
+  return (
+    <View style={styles.bodyCard}>
+      {blocks.map((block) => {
+        const key = `block-${offset}`;
+        offset += block.text.length + 1;
+        if (block.kind === "prose") {
+          return (
+            <Text key={key} selectable style={styles.prose} variant="subheadline" weight="400">
+              <LinkedSegments mono={false} text={block.text} />
+            </Text>
+          );
+        }
+        const code = (
+          <Text selectable style={styles.code} variant="footnote">
+            <LinkedSegments mono text={block.text} />
+          </Text>
+        );
+        return (
+          <View key={key} style={styles.codeBlock}>
+            {block.label ? (
+              <Text color="secondaryLabel" variant="caption1" weight="600">
+                {block.label}
+              </Text>
+            ) : null}
+            <View style={styles.codeSurface}>
+              {block.wrap ? (
+                <View style={styles.codePadding}>{code}</View>
+              ) : (
+                <ScrollView
+                  contentContainerStyle={styles.codePadding}
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                >
+                  {code}
+                </ScrollView>
+              )}
+            </View>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+/** Text with tappable, underlined links (the accent and the ink are both dark). */
+function LinkedSegments({ text, mono }: { text: string; mono: boolean }) {
+  const segments = linkifyBody(text);
+  // Character offsets make stable keys even when segment text repeats.
+  let offset = 0;
+  return segments.map((segment) => {
+    const key = `at-${offset}`;
+    offset += segment.text.length;
+    return segment.url ? (
+      <Text
+        accessibilityRole="link"
+        color="accent"
+        key={key}
+        onPress={() => {
+          if (segment.url) void openBodyLink(segment.url);
+        }}
+        style={mono ? [styles.code, styles.link] : [styles.prose, styles.link]}
+        variant={mono ? "footnote" : "subheadline"}
+      >
+        {segment.text}
+      </Text>
+    ) : (
+      <Text
+        key={key}
+        style={mono ? styles.code : styles.prose}
+        variant={mono ? "footnote" : "subheadline"}
+      >
+        {segment.text}
+      </Text>
+    );
+  });
+}
 /** Host plus path of the page an app notification opens, e.g. `app.example.com/builds/185`. */
 function appDestinationLabel(origin: string, url: string | null): string {
   try {
@@ -391,6 +590,25 @@ function appDestinationLabel(origin: string, url: string | null): string {
     return `${target.host}${path}`;
   } catch {
     return origin;
+  }
+}
+
+/** A delivery status's glyph and tint in the metadata strip. */
+function deliveryStyle(status: string): { symbol: SFSymbol; tint?: ColorValue } {
+  switch (status) {
+    case "accepted":
+      return { symbol: "checkmark.circle.fill", tint: colors.accent };
+    case "partial":
+      return { symbol: "checkmark.circle", tint: colors.warning };
+    case "failed":
+      return { symbol: "exclamationmark.triangle", tint: colors.danger };
+    case "no_devices":
+      return { symbol: "iphone.slash" };
+    case "withdrawn":
+    case "withdraw_partial":
+      return { symbol: "arrow.uturn.backward" };
+    default:
+      return { symbol: "clock" };
   }
 }
 
@@ -407,30 +625,100 @@ function statusLabel(status: string): string {
     case "withdrawn":
     case "withdraw_partial":
       return "Withdrawn";
+    case "pending":
+    case "processing":
+      return "Processing";
     default:
       return status;
   }
 }
 
+/** The code surface's tint: a touch warmer than the grouped background. */
+const CODE_SURFACE = "#F5F4F0";
+const CODE_BORDER = "rgba(0,0,0,0.06)";
+const MONOSPACE = "Menlo";
+
 const styles = StyleSheet.create({
   source: {
     flexDirection: "row",
     alignItems: "center",
-    gap: space.s,
+    gap: space.xs,
     marginTop: space.xs,
   },
-  sourceCopy: {
+  sourceName: {
     minWidth: 0,
     flex: 1,
   },
   title: {
-    marginTop: space.l,
+    marginTop: space.m,
   },
-  body: {
-    marginTop: space.s,
+  bodyCard: {
+    marginTop: space.m,
+    padding: space.m,
+    gap: space.s,
+    borderRadius: 14,
+    borderCurve: "continuous",
+    backgroundColor: colors.cell,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.separator,
+  },
+  prose: {
+    fontSize: 15,
+    lineHeight: 22,
+  },
+  codeBlock: {
+    gap: space.xxs,
+  },
+  codeSurface: {
+    borderRadius: 10,
+    borderCurve: "continuous",
+    backgroundColor: CODE_SURFACE,
+    borderWidth: 1,
+    borderColor: CODE_BORDER,
+    overflow: "hidden",
+  },
+  codePadding: {
+    paddingHorizontal: space.s,
+    paddingVertical: 10,
+  },
+  code: {
+    fontFamily: MONOSPACE,
+    fontSize: 12.5,
+    lineHeight: 18,
   },
   link: {
     textDecorationLine: "underline",
+  },
+  meta: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    columnGap: space.m,
+    rowGap: space.xs,
+    marginTop: space.s,
+    paddingHorizontal: space.xxs,
+  },
+  metaItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  linkPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.xxs,
+    minHeight: 28,
+    maxWidth: "100%",
+    paddingHorizontal: 10,
+    borderRadius: 14,
+    borderCurve: "continuous",
+    backgroundColor: colors.accentSoft,
+  },
+  linkPillPressed: {
+    opacity: 0.6,
+  },
+  linkPillText: {
+    flexShrink: 1,
   },
   appCell: {
     flexDirection: "column",

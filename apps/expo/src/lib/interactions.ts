@@ -503,7 +503,13 @@ export async function registerInteractionCategories(): Promise<void> {
 
 /** Where a notification tap goes: a route in the router's object form. */
 export interface NotificationDestination {
-  pathname: "/pages/[id]" | "/join/[code]" | "/notification/[id]" | "/web/[id]" | "/asks/[id]";
+  pathname:
+    | "/pages/[id]"
+    | "/join/[code]"
+    | "/notification/[id]"
+    | "/web/[id]"
+    | "/asks/[id]"
+    | "/asks/deck";
   params: Record<string, string>;
 }
 
@@ -586,9 +592,13 @@ function openNotificationDetail(compositeId: string): void {
   );
 }
 
+/**
+ * An ask opens the swipeable deck straight on it, the other open asks
+ * stacked behind; a closed one turns into its sheet there.
+ */
 function openAsk(interactionId: string): void {
   navigateSoon(() =>
-    notificationNavigation.open({ pathname: "/asks/[id]", params: { id: interactionId } }),
+    notificationNavigation.open({ pathname: "/asks/deck", params: { askId: interactionId } }),
   );
 }
 
@@ -617,7 +627,7 @@ export async function handleNotificationResponse(
     | undefined;
   if (await handlePageResponse(response)) return;
   if (response.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER) {
-    // An ask opens its sheet (SPEC 6.4); asks carry no tap URL. Classic
+    // An ask opens the deck on its card; asks carry no tap URL. Classic
     // prompts keep opening the app as they did.
     if (
       data?.format === "ask" &&

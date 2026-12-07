@@ -15,35 +15,50 @@ import {
   useRoute,
 } from "expo-router/react-navigation";
 import * as SecureStore from "expo-secure-store";
-import { SymbolView } from "expo-symbols";
-import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import { type SFSymbol, SymbolView } from "expo-symbols";
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   AccessibilityInfo,
   ActionSheetIOS,
+  ActivityIndicator,
   Alert,
   AppState,
+  type ColorValue,
   findNodeHandle,
+  Keyboard,
+  type KeyboardEvent,
+  Pressable,
   StyleSheet,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AttachmentsSection } from "../../src/components/asks/attachments";
 import { Markdown } from "../../src/components/asks/markdown";
 import { OptionRow } from "../../src/components/asks/option-row";
-import { SessionRow } from "../../src/components/asks/session-row";
+import { SessionMeta, showSessionDetails } from "../../src/components/asks/session-row";
 import { ApiError, api } from "../../src/lib/api";
 import {
   type AskInteraction,
   answeredOptions,
   answerNote,
   answerText,
+  type BinaryAction,
   binaryAnswers,
   type ClosedReason,
   closedReason,
   hasSession,
   isAsk,
   onAskClosed,
-  PRIORITY_WORDS,
   previewAskById,
   readableText,
   selectedLabels,
@@ -75,9 +90,10 @@ import { closeSheetsFrom, setLeaveGuard } from "../../src/lib/navigation";
 import { spoken } from "../../src/ui/a11y";
 import { SourceAvatar } from "../../src/ui/avatar";
 import { EmptyState, ErrorState, isNetworkError, LoadingState } from "../../src/ui/empty-state";
-import { ActionRow, Cell, LabeledRow, List, Row, Section, useStackedRows } from "../../src/ui/list";
-import { Text } from "../../src/ui/text";
-import { colors, metrics, palette, space, typography } from "../../src/ui/tokens";
+import { List, readingColumn, useScreenMargin, useStackedRows } from "../../src/ui/list";
+import { Text, useFontScale } from "../../src/ui/text";
+import { Timeline, type TimelineEntry, type TimelineTone } from "../../src/ui/timeline";
+import { colors, palette, radius, space, typography } from "../../src/ui/tokens";
 
 const simulatorPreview = __DEV__ && !Device.isDevice;
 /** While the sheet is up it asks the server every 15 s, like the Inbox (SPEC 6.2 Data). */
@@ -92,12 +108,16 @@ const FOCUS_FALLBACK_MS = 700;
  */
 /** Cancel's frame: the draft prompt's popover points at it on iPad (as in Reply). */
 const CANCEL_FRAME = { left: 16, top: 12, width: 44, height: 44 } as const;
+/** The `···` button's frame: Dismiss's confirmation points at it on iPad. */
+const MORE_FRAME = { right: 16, top: 12, width: 44, height: 44 } as const;
 
 type DraftChoice = "delete" | "save" | "keep";
 type Loaded = AskInteraction | "loading" | "missing" | "network" | "failed";
-type Sending = "send" | "more_context" | "dismiss" | null;
+type SendKind = "send" | "more_context" | "dismiss";
+/** What is on its way, and which answer, so only the tapped button says "Sending…". */
+type Sending = { kind: SendKind; action: RequestAnswer } | null;
 
-/** The toolbar's one item once the request closed while open (SPEC 6.2). */
+/** The bottom bar's one item once the request closed while open (SPEC 6.2). */
 const CLOSED_WORDS: Record<Exclude<ClosedReason, "replaced">, string> = {
   answeredHere: "Answer Sent",
   answeredElsewhere: "Answered Elsewhere",
@@ -132,19 +152,15 @@ const CLOSED_LINES: Record<ClosedReason, string> = {
   replaced: "Updated by the agent",
 };
 
-/** The closed sheet's "Status" words (SPEC 6.2 "Opened closed"). */
-const STATUS_WORDS: Partial<Record<AskInteraction["status"], string>> = {
-  expired: "Expired",
-  dismissed: "Dismissed",
-  more_context: "Asked for More Context",
-};
-
 /**
- * An ask (SPEC 6.2): what the agent asks, with its body, attachments,
- * links and the session it came from, and the answers. A page sheet over
- * the Inbox (full height on iPad in portrait); Send is the bottom
- * toolbar's one item and stays in its place in every state. A new version
- * of the request (`Show New Version`) remounts the content for its id.
+ * An ask (SPEC 6.2): who asks (inline in the bar), the prompt, its body,
+ * attachments, links and a quiet session line, and the answers. A page
+ * sheet over the Inbox (full height on iPad in portrait). Close is always
+ * leading; `···` trailing holds Ask for More Context, Session Details and
+ * Dismiss. An open ask commits from a pinned bottom bar that stays in its
+ * place in every state; a closed one shows its outcome and a timeline. A
+ * new version of the request (`Show New Version`) remounts the content
+ * for its id.
  */
 export default function AskSheet() {
   const params = useLocalSearchParams<{ id: string; focus?: string; from?: string }>();
@@ -417,6 +433,11 @@ function AskContent({
     router.back();
   };
 
+  // --- Layout --------------------------------------------------------------------
+
+  const root = useRef<View>(null);
+  const keyboard = useKeyboardOverlap(root);
+
   // --- Focus (Reply… on a reply ask) -----------------------------------------
 
   const input = useRef<TextInput>(null);
@@ -479,12 +500,12 @@ function AskContent({
   const words = item ? sendWords(item, selected, noteText) : null;
 
   const submit = async (
-    kind: Exclude<Sending, null>,
+    kind: SendKind,
     given: { input: InteractionAnswer; action: RequestAnswer; text?: string },
   ) => {
     if (!item || busy.current || !open) return;
     busy.current = true;
-    setSending(kind);
+    setSending({ kind, action: given.action });
     try {
       const sent = simulatorPreview ? "sent" : await sendAnswer(item, given.input);
       if (sent === "taken") {
@@ -545,6 +566,17 @@ function AskContent({
     if (given) void submit("send", given);
   };
 
+  /** Approve/Deny and Yes/No send at once, with the note when there is one. */
+  const sendBinary = (action: BinaryAction) => {
+    if (guarded || !item) return;
+    setSelected([action]);
+    void submit("send", {
+      input: { action, ...(noteText ? { note: noteText } : {}) },
+      action,
+      text: answerText(item, { action }),
+    });
+  };
+
   const askForMoreContext = () => {
     if (guarded) return;
     void submit("more_context", {
@@ -553,17 +585,17 @@ function AskContent({
     });
   };
 
-  const dismissRow = useRef<View>(null);
+  const moreAnchor = useRef<View>(null);
   const dismiss = () => {
-    if (guarded) return;
+    if (guarded || busy.current) return;
     ActionSheetIOS.showActionSheetWithOptions(
       {
-        title: "Dismiss This Request?",
+        title: "Dismiss This Ask?",
         message: "The agent stops waiting and decides without you.",
-        options: ["Dismiss", "Cancel"],
+        options: ["Dismiss Ask", "Cancel"],
         destructiveButtonIndex: 0,
         cancelButtonIndex: 1,
-        anchor: findNodeHandle(dismissRow.current) ?? undefined,
+        anchor: findNodeHandle(moreAnchor.current) ?? undefined,
       },
       (index) => {
         if (index === 0)
@@ -588,190 +620,185 @@ function AskContent({
 
   if (!isPending && !session && !simulatorPreview) return <Redirect href="/" />;
 
-  // A request open when the sheet came up is a task: Cancel leading, the one
-  // commit slot trailing and prominent, above the keyboard (DESIGN 3.12 rule 7,
-  // like Reply). One opened after it closed only reads: Close trailing.
+  // A request open when the sheet came up is a task: Close leading, `···`
+  // trailing, the one commit slot pinned to the bottom above the keyboard
+  // (DESIGN 3.12 rule 7). One opened after it closed only reads: the same
+  // Close leading, `···` only for Session Details.
   const readOnly =
     effectiveOpenedOpen === false ||
     loaded === "missing" ||
     loaded === "network" ||
     loaded === "failed";
+  const interactive = effectiveOpenedOpen === true && item !== null && ask !== null;
+  const context = ask?.context ?? null;
+  const sessionAvailable = item !== null && context !== null && hasSession(context);
+  const inert = !open || sending !== null || guarded;
   return (
     <>
-      {readOnly ? (
-        <Stack.Toolbar placement="right">
+      <AskHeaderTitle item={item} />
+      <Stack.Toolbar placement="left">
+        {!readOnly && hasDraft ? (
+          // With a note, Cancel asks from the button itself, like Reply's.
+          <Stack.Toolbar.Menu accessibilityLabel="Cancel" disabled={sending !== null} icon="xmark">
+            <Stack.Toolbar.MenuAction
+              destructive
+              disabled={sending !== null}
+              icon="trash"
+              onPress={() => leave("delete")}
+            >
+              Delete Draft
+            </Stack.Toolbar.MenuAction>
+            <Stack.Toolbar.MenuAction
+              disabled={sending !== null}
+              icon="tray.and.arrow.down"
+              onPress={() => leave("save")}
+            >
+              Save Draft
+            </Stack.Toolbar.MenuAction>
+          </Stack.Toolbar.Menu>
+        ) : (
           <Stack.Toolbar.Button
-            accessibilityLabel="Close"
+            accessibilityLabel={readOnly ? "Close" : "Cancel"}
             disabled={sending !== null}
             icon="xmark"
             onPress={close}
           />
-        </Stack.Toolbar>
-      ) : (
-        <Stack.Toolbar placement="left">
-          {hasDraft ? (
-            // With a note, Cancel asks from the button itself, like Reply's.
-            <Stack.Toolbar.Menu
-              accessibilityLabel="Cancel"
-              disabled={sending !== null}
-              icon="xmark"
-            >
-              <Stack.Toolbar.MenuAction
-                destructive
-                disabled={sending !== null}
-                icon="trash"
-                onPress={() => leave("delete")}
-              >
-                Delete Draft
-              </Stack.Toolbar.MenuAction>
-              <Stack.Toolbar.MenuAction
-                disabled={sending !== null}
-                icon="tray.and.arrow.down"
-                onPress={() => leave("save")}
-              >
-                Save Draft
-              </Stack.Toolbar.MenuAction>
-            </Stack.Toolbar.Menu>
-          ) : (
-            <Stack.Toolbar.Button
-              accessibilityLabel="Cancel"
-              disabled={sending !== null}
-              icon="xmark"
-              onPress={close}
-            />
-          )}
-        </Stack.Toolbar>
-      )}
-      {!readOnly && item ? (
+        )}
+      </Stack.Toolbar>
+      {interactive || sessionAvailable ? (
         <Stack.Toolbar placement="right">
-          {/*
-            One item, always in the same place: Send while the request
-            waits; once it closed, what happened, in place (a newer version
-            opens from here).
-          */}
-          {closed === "replaced" && item.ask.replacedById ? (
-            <Stack.Toolbar.Button
-              accessibilityHint="Opens the agent’s newer version of this request"
-              onPress={showNewVersion}
-              tintColor={palette.accent}
-              variant="prominent"
+          <Stack.Toolbar.Menu accessibilityLabel="More" icon="ellipsis">
+            <Stack.Toolbar.MenuAction
+              disabled={inert}
+              hidden={!interactive}
+              icon="questionmark.bubble"
+              onPress={askForMoreContext}
+              subtitle={noteText ? "Sends your note too" : undefined}
             >
-              Show New Version
-            </Stack.Toolbar.Button>
-          ) : closed ? (
-            <Stack.Toolbar.Button disabled>
-              {CLOSED_WORDS[closed === "replaced" ? "withdrawn" : closed]}
-            </Stack.Toolbar.Button>
-          ) : (
-            <Stack.Toolbar.Button
-              accessibilityLabel={
-                sending === "send" ? "Sending Answer" : (words?.spoken ?? "Send Answer")
-              }
-              disabled={!ready || sending !== null || guarded}
-              onPress={send}
-              tintColor={palette.accent}
-              variant="prominent"
+              Ask for More Context
+            </Stack.Toolbar.MenuAction>
+            <Stack.Toolbar.MenuAction
+              hidden={!sessionAvailable}
+              icon="terminal"
+              onPress={() => {
+                if (context && item) showSessionDetails(context, item.sourceName);
+              }}
             >
-              {sending === "send" ? "Sending…" : (words?.title ?? "Send")}
-            </Stack.Toolbar.Button>
-          )}
+              Session Details
+            </Stack.Toolbar.MenuAction>
+            <Stack.Toolbar.MenuAction
+              destructive
+              disabled={inert}
+              hidden={!interactive}
+              icon="xmark.circle"
+              onPress={dismiss}
+            >
+              Dismiss Ask
+            </Stack.Toolbar.MenuAction>
+          </Stack.Toolbar.Menu>
         </Stack.Toolbar>
       ) : null}
-      <List automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive" reading>
-        {loaded === "loading" ? (
-          <LoadingState />
-        ) : loaded === "network" || loaded === "failed" ? (
-          <ErrorState
-            network={loaded === "network"}
-            onRetry={() => setLoaded("loading")}
-            title="Couldn’t Load Request"
-          />
-        ) : loaded === "missing" || !item || !ask ? (
-          <EmptyState
-            message="It was answered, withdrawn or it expired."
-            symbol="questionmark.bubble"
-            title="Request Unavailable"
-          />
-        ) : (
-          <>
-            <Header
-              closed={effectiveOpenedOpen === true ? closed : null}
-              item={item}
-              now={now}
-              openedOpen={effectiveOpenedOpen !== false}
-              stacked={stacked}
+      <View ref={root} style={[styles.root, { paddingBottom: keyboard }]}>
+        <List keyboardDismissMode="interactive" reading>
+          {loaded === "loading" ? (
+            <LoadingState />
+          ) : loaded === "network" || loaded === "failed" ? (
+            <ErrorState
+              network={loaded === "network"}
+              onRetry={() => setLoaded("loading")}
+              title="Couldn’t Load Request"
             />
-            <AttachmentsSection attachments={ask.attachments} onOpen={openAttachment} />
-            {ask.links.length > 0 ? (
-              <Section title="Links">
-                {ask.links.map((link) => (
-                  <Row
-                    accessibilityHint="Opens the link"
-                    key={`${link.url}-${link.title}`}
-                    onPress={() => void openExternalLink(link.url)}
-                    subtitle={linkDestinationLabel(link.url) ?? undefined}
-                    subtitleLines={1}
-                    // A host breaks only at its dots: at 2× its longest part
-                    // still fits a 375-pt line, never "appstoreconnec/t" (AV-15).
-                    subtitleMaxScale={2}
-                    symbol="link"
-                    title={link.title}
-                    trailing={
-                      <SymbolView name="arrow.up.right" size={13} tintColor={colors.placeholder} />
-                    }
-                  />
-                ))}
-              </Section>
-            ) : null}
-            {ask.context && hasSession(ask.context) ? (
-              <Section title="Session">
-                <SessionRow context={ask.context} sourceName={item.sourceName} />
-              </Section>
-            ) : null}
-            {effectiveOpenedOpen ? (
-              <AnswerSection
-                binary={binary}
-                choose={choose}
-                closed={closed !== null}
-                footer={closed ? closedFooter(item, closed) : undefined}
-                input={input}
+          ) : loaded === "missing" || !item || !ask ? (
+            <EmptyState
+              message="It was answered, withdrawn or it expired."
+              symbol="questionmark.bubble"
+              title="Request Unavailable"
+            />
+          ) : (
+            <>
+              <Hero
+                closed={effectiveOpenedOpen === true ? closed : null}
                 item={item}
-                note={note}
-                onNote={setNote}
-                selected={selected}
-                sending={sending !== null}
+                now={now}
+                openedOpen={effectiveOpenedOpen !== false}
               />
-            ) : (
-              <ClosedAnswer item={item} now={now} />
-            )}
-            {effectiveOpenedOpen ? (
-              <Section footer="Ask for More Context sends your note too.">
-                <ActionRow
-                  accessibilityHint="Tells the agent you need more before you answer"
-                  disabled={!open || sending !== null}
-                  onPress={askForMoreContext}
-                  symbol="questionmark.bubble"
-                  title="Ask for More Context"
+              <AttachmentsSection attachments={ask.attachments} onOpen={openAttachment} />
+              <LinkPills links={ask.links} />
+              {effectiveOpenedOpen ? (
+                <AnswerControls
+                  choose={choose}
+                  closed={closed !== null}
+                  footer={closed ? closedFooter(item, closed) : undefined}
+                  input={input}
+                  item={item}
+                  note={note}
+                  onNote={setNote}
+                  selected={selected}
+                  sending={sending !== null}
                 />
-                <View collapsable={false} ref={dismissRow}>
-                  <ActionRow
-                    accessibilityHint="Asks first"
-                    disabled={!open || sending !== null}
-                    onPress={dismiss}
-                    symbol="xmark.circle"
-                    title="Dismiss"
-                  />
-                </View>
-              </Section>
-            ) : null}
-          </>
-        )}
-      </List>
+              ) : (
+                <ClosedSummary deviceId={deviceId} item={item} now={now} />
+              )}
+            </>
+          )}
+        </List>
+        {interactive && item ? (
+          <BottomBar
+            binary={binary}
+            closed={closed}
+            guarded={guarded}
+            item={item}
+            keyboardOpen={keyboard > 0}
+            note={note}
+            onBinary={sendBinary}
+            onNote={setNote}
+            onSend={send}
+            onShowNewVersion={showNewVersion}
+            ready={ready}
+            sending={sending}
+            stacked={stacked}
+            words={words}
+          />
+        ) : null}
+      </View>
       <View collapsable={false} pointerEvents="none" ref={anchor} style={styles.cancelAnchor} />
+      <View collapsable={false} pointerEvents="none" ref={moreAnchor} style={styles.moreAnchor} />
     </>
   );
 }
 
+/**
+ * How far the keyboard covers the sheet, in points. Measured against the
+ * sheet's own frame in the window: a page sheet starts below the status bar,
+ * so the keyboard's screen position alone overstates the room it leaves.
+ * Changes ride the keyboard's own animation.
+ */
+function useKeyboardOverlap(root: RefObject<View | null>): number {
+  const [overlap, setOverlap] = useState(0);
+  useEffect(() => {
+    const change = (event: KeyboardEvent) => {
+      const top = event.endCoordinates.screenY;
+      const view = root.current;
+      if (!view) return;
+      view.measureInWindow((_x, y, _width, height) => {
+        const next = Math.max(0, Math.round(y + height - top));
+        Keyboard.scheduleLayoutAnimation(event);
+        setOverlap(next);
+      });
+    };
+    const hide = (event: KeyboardEvent) => {
+      Keyboard.scheduleLayoutAnimation(event);
+      setOverlap(0);
+    };
+    const changed = Keyboard.addListener("keyboardWillChangeFrame", change);
+    const hidden = Keyboard.addListener("keyboardWillHide", hide);
+    return () => {
+      changed.remove();
+      hidden.remove();
+    };
+  }, [root]);
+  return overlap;
+}
 /** This device's registration id, to tell its own answers from another device's (AR1-02). */
 function useDeviceId(): string | null {
   const [deviceId, setDeviceId] = useState<string | null>(null);
@@ -803,77 +830,6 @@ function closedFromOutcome(outcome: RequestOutcome): ClosedReason | null {
   }
 }
 
-/** Who asks, when, the title and prompt, and the Markdown body (SPEC 6.2 items 1–2). */
-function Header({
-  item,
-  now,
-  openedOpen,
-  stacked,
-  closed,
-}: {
-  item: AskInteraction;
-  now: number;
-  openedOpen: boolean;
-  stacked: boolean;
-  /** Closed while the sheet was open: the header says so first (AV-04). */
-  closed: ClosedReason | null;
-}) {
-  const repo = item.ask.context?.repo ?? null;
-  const ago = formatAgo(item.createdAt, now);
-  const asked = `Asked ${ago === "now" ? "just now" : ago === "Yesterday" ? "yesterday" : ago}`;
-  const meta = closed
-    ? `${CLOSED_LINES[closed]} · Asked ${formatDateTime(item.createdAt, now)}`
-    : openedOpen && item.status === "pending"
-      ? [
-          // A new version says so (orchestrator ruling, round 1).
-          item.ask.replacesId ? "Updated by the agent" : null,
-          PRIORITY_WORDS[item.ask.priority],
-          asked,
-          formatTimeLeft(item.expiresAt, now),
-        ]
-          .filter(Boolean)
-          .join(" · ")
-      : `Asked ${formatDateTime(item.createdAt, now)}`;
-  return (
-    <View style={styles.header}>
-      <View
-        accessibilityLabel={spoken(item.sourceName, repo, spokenTime(meta))}
-        accessible
-        style={styles.headerSource}
-      >
-        <View style={styles.sourceLine}>
-          <SourceAvatar name={item.sourceName} size={32} url={item.sourceImageUrl} />
-          <Text
-            color="secondaryLabel"
-            numberOfLines={stacked ? undefined : 2}
-            style={styles.flex}
-            variant="subheadline"
-          >
-            <Text color="label" variant="subheadline" weight="600">
-              {item.sourceName}
-            </Text>
-            {repo ? ` · ${repo}` : ""}
-          </Text>
-        </View>
-        <Text color={closed ? "secondaryLabel" : "tertiaryLabel"} tabular variant="footnote">
-          {meta}
-        </Text>
-      </View>
-      <Text accessibilityRole="header" selectable variant="title2">
-        {item.title}
-      </Text>
-      <Text selectable variant="body">
-        {readableText(item.prompt, { lines: true })}
-      </Text>
-      {item.ask.body ? (
-        <View style={styles.body}>
-          <Markdown source={item.ask.body} />
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
 /** The Your Answer footer once the request closed while the sheet was open (AV-04). */
 function closedFooter(item: AskInteraction, closed: ClosedReason): string {
   switch (closed) {
@@ -898,10 +854,256 @@ function closedFooter(item: AskInteraction, closed: ClosedReason): string {
   }
 }
 
-/** "Your Answer" (options and a note) or "Your Reply", while the request was open (SPEC 6.2 item 6). */
-function AnswerSection({
+/** The sheet's title: who asks, inline in the bar beside Close (no empty row above the content). */
+function AskHeaderTitle({ item }: { item: AskInteraction | null }) {
+  const title = item?.title ?? "";
+  const sourceName = item?.sourceName ?? "";
+  const image = item ? (item.imageUrl ?? item.sourceImageUrl) : null;
+  const subtitle = item ? identitySubtitle(item) : null;
+  const shown = item !== null;
+  // The identity only changes with these, not with every poll.
+  const options = useMemo(
+    () =>
+      shown
+        ? {
+            headerTitle: () => (
+              <HeaderIdentity
+                image={image}
+                sourceName={sourceName}
+                subtitle={subtitle}
+                title={title}
+              />
+            ),
+          }
+        : { title: "" },
+    [image, shown, sourceName, subtitle, title],
+  );
+  return <Stack.Screen options={options} />;
+}
+
+/** The quiet second line of the identity: the source and the project or client, never the title again. */
+function identitySubtitle(item: AskInteraction): string | null {
+  const seen = new Set([item.title.trim().toLowerCase()]);
+  const parts: string[] = [];
+  for (const part of [item.sourceName, item.projectName, item.ask.context?.client]) {
+    const value = part?.trim();
+    if (!value || seen.has(value.toLowerCase())) continue;
+    seen.add(value.toLowerCase());
+    parts.push(value);
+  }
+  return parts.length > 0 ? parts.slice(0, 2).join(" · ") : null;
+}
+
+function HeaderIdentity({
+  title,
+  subtitle,
+  sourceName,
+  image,
+}: {
+  title: string;
+  subtitle: string | null;
+  sourceName: string;
+  image: string | null;
+}) {
+  const { width } = useWindowDimensions();
+  return (
+    <View
+      accessibilityLabel={spoken(title, subtitle)}
+      accessibilityRole="header"
+      accessible
+      style={[styles.identity, { maxWidth: Math.max(160, Math.min(340, width - 140)) }]}
+    >
+      <SourceAvatar name={sourceName} size={28} url={image} />
+      <View style={styles.identityCopy}>
+        <Text maxFontSizeMultiplier={1.3} numberOfLines={1} variant="subheadline" weight="600">
+          {title}
+        </Text>
+        {subtitle ? (
+          <Text
+            color="secondaryLabel"
+            maxFontSizeMultiplier={1.3}
+            numberOfLines={1}
+            variant="caption1"
+          >
+            {subtitle}
+          </Text>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+/** The prompt, its body and the quiet session line; while open, its urgency and time left first. */
+function Hero({
   item,
-  binary,
+  now,
+  openedOpen,
+  closed,
+}: {
+  item: AskInteraction;
+  now: number;
+  openedOpen: boolean;
+  /** Closed while the sheet was open: the hero says so first (AV-04). */
+  closed: ClosedReason | null;
+}) {
+  const pending = openedOpen && item.status === "pending" && !closed;
+  const ago = formatAgo(item.createdAt, now);
+  const timing = pending
+    ? [
+        // A new version says so (orchestrator ruling, round 1).
+        item.ask.replacesId ? "Updated" : null,
+        `Asked ${ago === "now" ? "just now" : ago === "Yesterday" ? "yesterday" : ago}`,
+        formatTimeLeft(item.expiresAt, now),
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : null;
+  const priority = pending ? PRIORITY_PILLS[item.ask.priority] : null;
+  return (
+    <View style={styles.hero}>
+      {closed ? (
+        <View style={styles.eyebrow}>
+          <Pill label={CLOSED_LINES[closed]} symbol="info.circle" tone="neutral" />
+        </View>
+      ) : timing ? (
+        <View
+          accessibilityLabel={spoken(priority?.label, spokenTime(timing))}
+          accessible
+          style={styles.eyebrow}
+        >
+          {priority ? (
+            <Pill label={priority.label} symbol={priority.symbol} tone={priority.tone} />
+          ) : null}
+          <Text color="tertiaryLabel" style={styles.flexShrink} tabular variant="footnote">
+            {timing}
+          </Text>
+        </View>
+      ) : null}
+      <Text accessibilityRole="header" selectable variant="title3" weight="600">
+        {readableText(item.prompt, { lines: true })}
+      </Text>
+      {item.ask.body ? (
+        <View style={styles.body}>
+          <Markdown source={item.ask.body} />
+        </View>
+      ) : null}
+      <SessionMeta context={item.ask.context} sourceName={item.sourceName} />
+    </View>
+  );
+}
+
+/** Only the ends of the scale speak up: "now" is Urgent, "later" is Quiet; "soon" says nothing. */
+const PRIORITY_PILLS: Record<
+  AskInteraction["ask"]["priority"],
+  { label: string; symbol: SFSymbol; tone: PillTone } | null
+> = {
+  now: { label: "Urgent", symbol: "bolt.fill", tone: "danger" },
+  soon: null,
+  later: { label: "Quiet", symbol: "moon.fill", tone: "neutral" },
+};
+
+type PillTone = "accent" | "danger" | "warning" | "neutral";
+
+const PILL_COLORS: Record<
+  PillTone,
+  {
+    background: ColorValue;
+    ink: ColorValue;
+    text: "accent" | "danger" | "label" | "secondaryLabel";
+  }
+> = {
+  accent: { background: colors.accentSoft, ink: colors.accent, text: "accent" },
+  danger: { background: colors.dangerSoft, ink: colors.danger, text: "danger" },
+  warning: { background: "rgba(212, 138, 22, 0.13)", ink: colors.warning, text: "label" },
+  neutral: { background: colors.fill, ink: colors.secondaryLabel, text: "secondaryLabel" },
+};
+
+/** A tinted capsule: a status, an answer or a priority. */
+function Pill({
+  label,
+  symbol,
+  tone,
+  large,
+}: {
+  label: string;
+  symbol?: SFSymbol;
+  tone: PillTone;
+  /** The outcome pill of a closed ask. */
+  large?: boolean;
+}) {
+  const scale = useFontScale();
+  const tint = PILL_COLORS[tone];
+  return (
+    <View
+      style={[styles.pill, large ? styles.pillLarge : null, { backgroundColor: tint.background }]}
+    >
+      {symbol ? (
+        <SymbolView
+          name={symbol}
+          size={Math.round((large ? 14 : 11) * Math.min(scale, 1.3))}
+          tintColor={tint.ink}
+          weight="bold"
+        />
+      ) : null}
+      <Text
+        color={tint.text}
+        maxFontSizeMultiplier={1.3}
+        variant={large ? "subheadline" : "caption1"}
+        weight="600"
+      >
+        {label}
+      </Text>
+    </View>
+  );
+}
+
+/** The ask's links as compact pills that open in the browser. */
+function LinkPills({ links }: { links: AskInteraction["ask"]["links"] }) {
+  if (links.length === 0) return null;
+  return (
+    <View style={styles.links}>
+      {links.map((link) => {
+        const host = linkDestinationLabel(link.url);
+        return (
+          <Pressable
+            accessibilityHint="Opens the link"
+            accessibilityLabel={spoken(link.title, host)}
+            accessibilityRole="link"
+            hitSlop={5}
+            key={`${link.url}-${link.title}`}
+            onPress={() => void openExternalLink(link.url)}
+            style={({ pressed }) => [styles.linkPill, pressed ? styles.linkPressed : null]}
+          >
+            <SymbolView name="link" size={12} tintColor={colors.accent} weight="semibold" />
+            <Text numberOfLines={1} style={styles.flexShrink} variant="footnote" weight="600">
+              {link.title}
+            </Text>
+            {host && host !== link.title ? (
+              <Text
+                color="tertiaryLabel"
+                numberOfLines={1}
+                style={styles.linkHost}
+                variant="footnote"
+              >
+                {host}
+              </Text>
+            ) : null}
+            <SymbolView
+              name="arrow.up.right"
+              size={10}
+              tintColor={colors.placeholder}
+              weight="semibold"
+            />
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/** The options of a choice, or the reply field, while the ask was open (SPEC 6.2 item 6). */
+function AnswerControls({
+  item,
   selected,
   choose,
   note,
@@ -912,9 +1114,8 @@ function AnswerSection({
   input,
 }: {
   item: AskInteraction;
-  /** Once closed: why, in the footer's place (AV-04). */
+  /** Once closed: why, under the controls (AV-04). */
   footer?: string;
-  binary: ReturnType<typeof binaryAnswers>;
   selected: readonly string[];
   choose: (key: string) => void;
   note: string;
@@ -923,178 +1124,716 @@ function AnswerSection({
   sending: boolean;
   input: RefObject<TextInput | null>;
 }) {
-  const reply = item.kind === "reply";
   const inert = closed || sending;
-  const field = (
-    <Cell style={closed ? styles.disabled : null}>
-      <TextInput
-        accessibilityLabel={reply ? "Reply" : "Note"}
-        editable={!inert}
-        maxLength={reply ? 4_000 : 2_000}
-        multiline
-        onChangeText={onNote}
-        placeholder={reply ? "Write a reply" : "Add a note"}
-        placeholderTextColor={colors.secondaryLabel}
-        ref={input}
-        scrollEnabled={false}
-        selectionColor={palette.accent}
-        style={[styles.input, reply && styles.replyInput]}
-        value={note}
-      />
-    </Cell>
-  );
-  if (reply) {
+  const footnote = footer ? (
+    <Text color="secondaryLabel" style={styles.controlsFooter} variant="footnote">
+      {footer}
+    </Text>
+  ) : null;
+  if (item.kind === "reply") {
     return (
-      <Section footer={footer} title="Your Reply">
-        {field}
-      </Section>
+      <View style={styles.controls}>
+        <View style={[styles.replyCard, closed ? styles.disabled : null]}>
+          <TextInput
+            accessibilityLabel="Reply"
+            editable={!inert}
+            maxLength={4_000}
+            multiline
+            onChangeText={onNote}
+            placeholder="Write a reply"
+            placeholderTextColor={colors.secondaryLabel}
+            ref={input}
+            scrollEnabled={false}
+            selectionColor={palette.accent}
+            style={styles.replyInput}
+            value={note}
+          />
+        </View>
+        {footnote}
+      </View>
     );
   }
-  const options =
-    item.kind === "choice"
-      ? item.ask.options.map((option) => ({
-          key: option.label,
-          label: option.label,
-          detail: option.detail,
-          recommended: option.recommended,
-        }))
-      : binary
-        ? [
-            {
-              key: binary.primary.action,
-              label: binary.primary.label,
-              detail: null,
-              recommended: false,
-            },
-            {
-              key: binary.secondary.action,
-              label: binary.secondary.label,
-              detail: null,
-              recommended: false,
-            },
-          ]
-        : [];
+  if (item.kind !== "choice")
+    return footnote ? <View style={styles.controls}>{footnote}</View> : null;
+  const multiple = item.ask.multiple;
   return (
-    <Section footer={footer ?? "The agent sees your note with your answer."} title="Your Answer">
-      {options.map((option) => (
+    <View style={styles.controls}>
+      <Text color="secondaryLabel" style={styles.controlsHint} variant="footnote" weight="500">
+        {multiple ? "Choose any that apply" : "Choose one"}
+      </Text>
+      {item.ask.options.map((option) => (
         <OptionRow
           detail={option.detail ? readableText(option.detail) : null}
           disabled={closed}
-          key={option.key}
+          key={option.label}
           label={option.label}
-          multiple={item.kind === "choice" && item.ask.multiple}
+          multiple={multiple}
           onPress={() => {
-            if (!inert) choose(option.key);
+            if (!inert) choose(option.label);
           }}
           recommended={option.recommended}
-          selected={selected.includes(option.key)}
+          selected={selected.includes(option.label)}
         />
       ))}
-      {field}
-    </Section>
+      {footnote}
+    </View>
   );
 }
 
-/** What happened, for a request opened after it closed (History, an old push). */
-function ClosedAnswer({ item, now }: { item: AskInteraction; now: number }) {
-  const ask = item.ask;
-  const answer = ask.answer;
-  const note = answerNote(answer);
-  const status =
-    item.status === "canceled"
-      ? ask.cancelReason === "replaced"
-        ? "Updated"
-        : "Withdrawn"
-      : STATUS_WORDS[item.status];
-  const closedAt = ask.closedAt ?? item.respondedAt ?? item.canceledAt;
-  if (status) {
-    return (
-      <Section title="Result">
-        <LabeledRow label="Status" value={status} />
-        {note ? <TextRow label="Note" text={note} /> : null}
-        {item.status === "canceled" && ask.withdrawReason ? (
-          <TextRow label="Reason" text={ask.withdrawReason} />
-        ) : null}
-        {closedAt ? <LabeledRow label="Closed" value={formatDateTime(closedAt, now)} /> : null}
-      </Section>
+/**
+ * The open ask's commit bar, pinned above the home indicator and the
+ * keyboard: Deny | Approve (or the custom labels) side by side, or one
+ * full-width Send. A quiet "Add a note" opens a slim field just above it.
+ * Once the ask closed while open, its one button says what happened (or
+ * opens the newer version) in the same place.
+ */
+function BottomBar({
+  item,
+  binary,
+  closed,
+  guarded,
+  sending,
+  ready,
+  words,
+  note,
+  onNote,
+  onSend,
+  onBinary,
+  onShowNewVersion,
+  keyboardOpen,
+  stacked,
+}: {
+  item: AskInteraction;
+  binary: ReturnType<typeof binaryAnswers>;
+  closed: ClosedReason | null;
+  guarded: boolean;
+  sending: Sending;
+  ready: boolean;
+  words: { title: string; spoken: string } | null;
+  note: string;
+  onNote: (value: string) => void;
+  onSend: () => void;
+  onBinary: (action: BinaryAction) => void;
+  onShowNewVersion: () => void;
+  keyboardOpen: boolean;
+  stacked: boolean;
+}) {
+  const insets = useSafeAreaInsets();
+  const margin = useScreenMargin();
+  const busy = sending !== null;
+  const blocked = busy || guarded;
+  const reply = item.kind === "reply";
+  let buttons: ReactNode;
+  if (closed === "replaced" && item.ask.replacedById) {
+    buttons = (
+      <PillButton
+        accessibilityHint="Opens the agent’s newer version of this request"
+        disabled={busy}
+        onPress={onShowNewVersion}
+        title="Show New Version"
+        tone="primary"
+      />
+    );
+  } else if (closed) {
+    buttons = (
+      <PillButton
+        disabled
+        onPress={() => {}}
+        title={CLOSED_WORDS[closed === "replaced" ? "withdrawn" : closed]}
+        tone="secondary"
+      />
+    );
+  } else if (binary) {
+    const pair = [binary.secondary, binary.primary] as const;
+    buttons = (
+      <View style={stacked ? styles.pairStacked : styles.pair}>
+        {(stacked ? [...pair].reverse() : pair).map((option) => {
+          const primary = option === binary.primary;
+          const mine = sending?.kind === "send" && sending.action === option.action;
+          return (
+            <PillButton
+              accessibilityLabel={mine ? "Sending Answer" : `Send ${option.label}`}
+              busy={mine}
+              disabled={blocked}
+              key={option.action}
+              onPress={() => onBinary(option.action)}
+              style={stacked ? null : styles.flex}
+              title={option.label}
+              tone={primary ? "primary" : "secondary"}
+            />
+          );
+        })}
+      </View>
+    );
+  } else {
+    const mine = sending?.kind === "send";
+    const idle = reply
+      ? "Send Reply"
+      : item.kind === "choice" && item.ask.multiple
+        ? "Select Options"
+        : "Select an Option";
+    buttons = (
+      <PillButton
+        accessibilityLabel={mine ? "Sending Answer" : (words?.spoken ?? idle)}
+        busy={mine}
+        disabled={!ready || blocked}
+        onPress={onSend}
+        symbol={ready ? "arrow.up" : undefined}
+        title={words?.title ?? idle}
+        tone="primary"
+      />
     );
   }
-  const words =
-    answer?.type === "options"
-      ? answeredOptions(answer).join(", ")
-      : answer?.type === "text"
-        ? "Replied"
-        : answer && "label" in answer
-          ? answer.label
-          : (item.response ?? "Answered");
   return (
-    <Section title="Result">
-      <TextRow label="Answer" text={words} />
-      {answer?.type === "text" ? <TextRow label="Reply" text={answer.text} /> : null}
-      {note ? <TextRow label="Note" text={note} /> : null}
-      {closedAt ? <LabeledRow label="Answered" value={formatDateTime(closedAt, now)} /> : null}
-    </Section>
+    <View
+      style={[
+        styles.bar,
+        { paddingBottom: keyboardOpen ? space.s : Math.max(insets.bottom, space.m) },
+      ]}
+    >
+      <View style={[readingColumn, styles.barColumn, { paddingHorizontal: margin }]}>
+        {!reply && !closed ? <NoteField disabled={busy} note={note} onNote={onNote} /> : null}
+        {buttons}
+      </View>
+    </View>
   );
 }
 
-/** A label over text that may be long (an answer, a note, a reply), selectable. */
-function TextRow({ label, text }: { label: string; text: string }) {
+/** "Add a note": a quiet link until tapped, then one slim field that grows with the note. */
+function NoteField({
+  note,
+  onNote,
+  disabled,
+}: {
+  note: string;
+  onNote: (value: string) => void;
+  disabled: boolean;
+}) {
+  // "draft": a saved note brought it back open; "typing": opened by a tap, so it takes focus.
+  const [state, setState] = useState<"closed" | "draft" | "typing">(() =>
+    note.length > 0 ? "draft" : "closed",
+  );
+  if (state === "closed") {
+    return (
+      <Pressable
+        accessibilityHint="The agent sees your note with your answer"
+        accessibilityRole="button"
+        disabled={disabled}
+        hitSlop={8}
+        onPress={() => setState("typing")}
+        style={({ pressed }) => [styles.addNote, pressed ? styles.linkPressed : null]}
+      >
+        <SymbolView name="plus" size={12} tintColor={colors.accent} weight="bold" />
+        <Text color="accent" variant="footnote" weight="600">
+          Add a note
+        </Text>
+      </Pressable>
+    );
+  }
   return (
-    <Cell accessibilityLabel={spoken(label, text)} accessible>
-      <View style={styles.textRow}>
-        <Text color="secondaryLabel" variant="subheadline">
-          {label}
-        </Text>
-        <Text selectable variant="body">
-          {text}
-        </Text>
-      </View>
-    </Cell>
+    <TextInput
+      accessibilityHint="The agent sees your note with your answer"
+      accessibilityLabel="Note"
+      autoFocus={state === "typing"}
+      editable={!disabled}
+      maxLength={2_000}
+      multiline
+      onBlur={() => {
+        if (!note.trim()) setState("closed");
+      }}
+      onChangeText={onNote}
+      placeholder="Add a note for the agent"
+      placeholderTextColor={colors.secondaryLabel}
+      selectionColor={palette.accent}
+      style={styles.noteInput}
+      value={note}
+    />
   );
 }
+
+/** A full-width tactile capsule for the bottom bar: emerald primary or white secondary. */
+function PillButton({
+  title,
+  tone,
+  onPress,
+  disabled,
+  busy,
+  symbol,
+  style,
+  accessibilityLabel,
+  accessibilityHint,
+}: {
+  title: string;
+  tone: "primary" | "secondary";
+  onPress: () => void;
+  disabled?: boolean;
+  busy?: boolean;
+  symbol?: SFSymbol;
+  style?: object | null;
+  accessibilityLabel?: string;
+  accessibilityHint?: string;
+}) {
+  const primary = tone === "primary";
+  const inactive = Boolean(disabled || busy);
+  const ink = primary ? colors.onAccent : colors.label;
+  return (
+    <Pressable
+      accessibilityHint={accessibilityHint}
+      accessibilityLabel={accessibilityLabel ?? title}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: inactive, busy: Boolean(busy) }}
+      disabled={inactive}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.cta,
+        primary ? styles.ctaPrimary : styles.ctaSecondary,
+        pressed ? (primary ? styles.ctaPrimaryPressed : styles.ctaSecondaryPressed) : null,
+        pressed ? styles.ctaPressed : null,
+        disabled && !busy ? styles.disabled : null,
+        style,
+      ]}
+    >
+      {busy ? (
+        <ActivityIndicator color={ink} size="small" />
+      ) : symbol ? (
+        <SymbolView name={symbol} size={15} tintColor={ink} weight="bold" />
+      ) : null}
+      <Text
+        align="center"
+        color={primary ? "onAccent" : "label"}
+        style={styles.flexShrink}
+        variant="headline"
+        weight="600"
+      >
+        {busy ? "Sending…" : title}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** How a closed ask ended, as its outcome pill and its timeline say it. */
+function outcomeOf(item: AskInteraction): {
+  label: string;
+  symbol: SFSymbol;
+  tone: PillTone;
+  event: string;
+} {
+  switch (item.status) {
+    case "approved":
+      return { label: "Approved", symbol: "checkmark", tone: "accent", event: "Answered" };
+    case "denied":
+      return { label: "Denied", symbol: "xmark", tone: "danger", event: "Answered" };
+    case "yes":
+      return { label: "Yes", symbol: "checkmark", tone: "accent", event: "Answered" };
+    case "no":
+      return { label: "No", symbol: "xmark", tone: "danger", event: "Answered" };
+    case "answered":
+      return { label: "Answered", symbol: "checkmark", tone: "accent", event: "Answered" };
+    case "replied":
+      return {
+        label: "Replied",
+        symbol: "arrowshape.turn.up.left.fill",
+        tone: "accent",
+        event: "Replied",
+      };
+    case "more_context":
+      return {
+        label: "More context requested",
+        symbol: "questionmark.bubble.fill",
+        tone: "warning",
+        event: "Asked for more context",
+      };
+    case "dismissed":
+      return { label: "Dismissed", symbol: "xmark.circle", tone: "neutral", event: "Dismissed" };
+    case "expired":
+      return { label: "Expired", symbol: "clock", tone: "neutral", event: "Expired" };
+    case "canceled":
+      return item.ask.cancelReason === "replaced"
+        ? {
+            label: "Updated by the agent",
+            symbol: "arrow.triangle.2.circlepath",
+            tone: "neutral",
+            event: "Updated by the agent",
+          }
+        : {
+            label: "Withdrawn",
+            symbol: "arrow.uturn.backward",
+            tone: "neutral",
+            event: "Withdrawn by the agent",
+          };
+    default:
+      return { label: "Waiting", symbol: "clock", tone: "neutral", event: "Waiting" };
+  }
+}
+
+const TIMELINE_TONES: Record<PillTone, TimelineTone> = {
+  accent: "accent",
+  danger: "danger",
+  warning: "warning",
+  neutral: "muted",
+};
+
+/** The default words of a yes/no or approval answer; a custom label differs and is shown. */
+const DEFAULT_BINARY = new Set(["approve", "approved", "deny", "denied", "yes", "no"]);
+
+/**
+ * What happened, for an ask opened after it closed (History, an old push):
+ * the outcome pill with the exact answer (chosen options, the reply, a
+ * custom label) and the note, then one timeline from asked to closed.
+ */
+function ClosedSummary({
+  item,
+  now,
+  deviceId,
+}: {
+  item: AskInteraction;
+  now: number;
+  deviceId: string | null;
+}) {
+  const ask = item.ask;
+  const answer = ask.answer;
+  const outcome = outcomeOf(item);
+  const note = answerNote(answer);
+  const options = answeredOptions(answer);
+  const reply =
+    answer?.type === "text" ? answer.text : item.status === "replied" ? item.response : null;
+  const custom =
+    answer && "label" in answer && !DEFAULT_BINARY.has(answer.label.trim().toLowerCase())
+      ? answer.label
+      : null;
+  const fallback =
+    item.status === "answered" && options.length === 0 && item.response ? item.response : null;
+  const reason = item.status === "canceled" ? ask.withdrawReason : null;
+  return (
+    <View style={styles.closed}>
+      <View
+        accessibilityLabel={spoken(
+          outcome.label,
+          custom,
+          options.length > 0 ? options.join(", ") : fallback,
+          reply,
+          note ? `Note: ${note}` : null,
+          reason,
+        )}
+        accessible
+        style={styles.outcomeCard}
+      >
+        <Pill label={outcome.label} large symbol={outcome.symbol} tone={outcome.tone} />
+        {custom ? (
+          <Text selectable variant="headline">
+            “{custom}”
+          </Text>
+        ) : null}
+        {options.length > 0 || fallback ? (
+          <View style={styles.chips}>
+            {(options.length > 0 ? options : [fallback ?? ""]).map((option) => (
+              <View key={option} style={styles.chip}>
+                <SymbolView name="checkmark" size={11} tintColor={colors.accent} weight="bold" />
+                <Text selectable style={styles.flexShrink} variant="subheadline" weight="500">
+                  {option}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+        {reply ? (
+          <View style={styles.replyBubble}>
+            <Text selectable variant="body">
+              {reply}
+            </Text>
+          </View>
+        ) : null}
+        {note ? (
+          <View style={styles.noteQuote}>
+            <Text color="secondaryLabel" variant="caption1" weight="600">
+              Your note
+            </Text>
+            <Text selectable variant="subheadline">
+              {note}
+            </Text>
+          </View>
+        ) : null}
+        {reason ? (
+          <Text color="secondaryLabel" selectable variant="subheadline">
+            {reason}
+          </Text>
+        ) : null}
+      </View>
+      <Timeline entries={timelineOf(item, now, deviceId, outcome)} />
+    </View>
+  );
+}
+
+/** Asked, then how it closed, with where it was answered when that's known. */
+function timelineOf(
+  item: AskInteraction,
+  now: number,
+  deviceId: string | null,
+  outcome: ReturnType<typeof outcomeOf>,
+): TimelineEntry[] {
+  const client = item.ask.context?.client?.trim();
+  const entries: TimelineEntry[] = [
+    {
+      id: "asked",
+      label: item.ask.replacesId ? "Asked (new version)" : "Asked",
+      detail:
+        client && client.toLowerCase() !== item.sourceName.toLowerCase() ? `via ${client}` : null,
+      timestamp: formatDateTime(item.createdAt, now),
+      tone: "neutral",
+    },
+  ];
+  const at =
+    item.ask.closedAt ??
+    item.respondedAt ??
+    item.canceledAt ??
+    (item.status === "expired" ? item.expiresAt : null);
+  const byPerson = item.status !== "expired" && item.status !== "canceled";
+  // Only once this device's id is known, so it never says "another device" first.
+  const where =
+    byPerson && item.respondingDeviceId && deviceId !== null
+      ? item.respondingDeviceId === deviceId
+        ? `on this ${deviceNoun}`
+        : "on another device"
+      : null;
+  if (item.status !== "pending") {
+    entries.push({
+      id: "closed",
+      label: outcome.event,
+      detail: where,
+      timestamp: at ? formatDateTime(at, now) : null,
+      tone: TIMELINE_TONES[outcome.tone],
+    });
+  }
+  return entries;
+}
+
+const CARD_RADIUS = 20;
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: colors.groupedBackground,
+  },
   cancelAnchor: {
     position: "absolute",
     ...CANCEL_FRAME,
   },
-  header: {
-    gap: space.xs,
-    marginTop: space.s,
-    paddingHorizontal: metrics.rowPaddingHorizontal,
+  moreAnchor: {
+    position: "absolute",
+    ...MORE_FRAME,
   },
-  headerSource: {
-    gap: space.xxs,
-    marginBottom: space.xxs,
-  },
-  sourceLine: {
+  identity: {
     flexDirection: "row",
     alignItems: "center",
     gap: space.xs,
+  },
+  identityCopy: {
+    minWidth: 0,
+    flexShrink: 1,
+  },
+  hero: {
+    gap: space.xs,
+    marginTop: space.xs,
+  },
+  eyebrow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: space.xs,
+    marginBottom: 2,
+  },
+  body: {
+    marginTop: 2,
   },
   flex: {
     minWidth: 0,
     flex: 1,
   },
-  body: {
-    marginTop: space.xs,
+  flexShrink: {
+    flexShrink: 1,
   },
-  input: {
-    minHeight: 44,
-    flex: 1,
-    padding: 0,
-    color: colors.label,
-    fontSize: typography.body.fontSize,
-    lineHeight: typography.body.lineHeight,
-    textAlignVertical: "top",
+  pill: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    gap: 4,
+    minHeight: 22,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    borderCurve: "continuous",
+  },
+  pillLarge: {
+    gap: 6,
+    minHeight: 32,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+  },
+  links: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: space.xs,
+    marginTop: space.l,
+  },
+  linkPill: {
+    maxWidth: "100%",
+    minHeight: 34,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: space.s,
+    paddingVertical: 6,
+    borderRadius: radius.capsule(34),
+    borderCurve: "continuous",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.separator,
+    backgroundColor: colors.cell,
+  },
+  linkPressed: {
+    opacity: 0.55,
+  },
+  linkHost: {
+    flexShrink: 2,
+  },
+  controls: {
+    gap: space.xs,
+    marginTop: space.xl,
+  },
+  controlsHint: {
+    marginBottom: 2,
+    marginLeft: space.xxs,
+  },
+  controlsFooter: {
+    marginTop: space.xxs,
+    marginHorizontal: space.xxs,
+  },
+  replyCard: {
+    minHeight: 132,
+    paddingHorizontal: space.m,
+    paddingVertical: space.s,
+    borderRadius: CARD_RADIUS,
+    borderCurve: "continuous",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.separator,
+    backgroundColor: colors.cell,
   },
   replyInput: {
-    minHeight: 120,
+    minHeight: 108,
+    padding: 0,
+    color: colors.label,
+    fontSize: typography.callout.fontSize,
+    lineHeight: typography.callout.lineHeight,
+    textAlignVertical: "top",
   },
-  textRow: {
-    minWidth: 0,
-    flex: 1,
+  bar: {
+    paddingTop: space.s,
+    backgroundColor: colors.groupedBackground,
+  },
+  barColumn: {
+    gap: space.s,
+  },
+  pair: {
+    flexDirection: "row",
+    gap: space.s,
+  },
+  pairStacked: {
+    gap: space.xs,
+  },
+  addNote: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    gap: 5,
+    minHeight: 28,
+    paddingHorizontal: space.xxs,
+  },
+  noteInput: {
+    minHeight: 42,
+    maxHeight: 120,
+    paddingHorizontal: space.s,
+    paddingTop: 10,
+    paddingBottom: 10,
+    borderRadius: 14,
+    borderCurve: "continuous",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.separator,
+    backgroundColor: colors.cell,
+    color: colors.label,
+    fontSize: typography.callout.fontSize,
+    lineHeight: typography.callout.lineHeight,
+  },
+  cta: {
+    minHeight: 52,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: space.xs,
+    paddingHorizontal: space.l,
+    paddingVertical: 13,
+    borderRadius: radius.capsule(52),
+    borderCurve: "continuous",
+  },
+  ctaPrimary: {
+    backgroundColor: colors.accent,
+  },
+  ctaPrimaryPressed: {
+    backgroundColor: colors.accentPressed,
+  },
+  ctaSecondary: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.separator,
+    backgroundColor: colors.cell,
+  },
+  ctaSecondaryPressed: {
+    backgroundColor: colors.fill,
+  },
+  ctaPressed: {
+    transform: [{ scale: 0.98 }],
+  },
+  closed: {
+    gap: space.s,
+    marginTop: space.xl,
+  },
+  outcomeCard: {
+    gap: space.s,
+    padding: space.m,
+    borderRadius: CARD_RADIUS,
+    borderCurve: "continuous",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.separator,
+    backgroundColor: colors.cell,
+  },
+  chips: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: space.xs,
+  },
+  chip: {
+    maxWidth: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: space.s,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderCurve: "continuous",
+    backgroundColor: colors.accentSoft,
+  },
+  replyBubble: {
+    paddingHorizontal: 14,
+    paddingVertical: space.s,
+    borderRadius: 16,
+    borderCurve: "continuous",
+    backgroundColor: colors.fill,
+  },
+  noteQuote: {
     gap: 2,
+    paddingHorizontal: space.s,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderCurve: "continuous",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.separator,
   },
   disabled: {
     opacity: 0.4,
