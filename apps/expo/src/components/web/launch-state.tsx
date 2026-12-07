@@ -14,7 +14,7 @@ import { AppIcon } from "../app-icon";
  */
 
 export function SigningInView({ app }: { app: AppDto | null }) {
-  const detail = app ? `Getting your Hark pass for ${new URL(app.origin).host}` : "Opening app";
+  const detail = app ? `Getting your Sidetone pass for ${new URL(app.origin).host}` : "Opening app";
   return (
     <View style={styles.screen}>
       <View
@@ -82,7 +82,7 @@ export function LaunchErrorView({
           <Button
             onPress={onClose}
             size="large"
-            title="Back to Hark"
+            title="Back to Sidetone"
             variant={onRetry ? "plain" : "prominent"}
           />
         </View>

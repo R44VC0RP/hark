@@ -171,7 +171,7 @@ async function replyIfCurrent(client, original, reply) {
       sessionID: original.sessionID,
       requestID: original.id,
       reply,
-      ...(reply === "reject" ? { message: "Denied through Hark." } : {}),
+      ...(reply === "reject" ? { message: "Denied through Sidetone." } : {}),
     });
   } catch {
     // The exact request may have been answered by another client.

@@ -24,7 +24,7 @@ describe("SEO metadata", () => {
 
     for (const page of pages) {
       expect(page.index).toBe(true);
-      expect(absoluteUrl(page.path)).toMatch(/^https:\/\/hark\.fyi\//);
+      expect(absoluteUrl(page.path)).toMatch(/^https:\/\/sidetone\.page\//);
     }
   });
 
@@ -44,7 +44,7 @@ describe("SEO metadata", () => {
     expect(json).toContain('"VideoObject"');
     expect(json).toContain('"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}');
     expect(json).not.toContain("/pricing");
-    expect(SOCIAL_IMAGE_URL).toBe("https://hark.fyi/ogimage.png");
+    expect(SOCIAL_IMAGE_URL).toBe("https://sidetone.page/ogimage.png");
   });
 
   it("adds breadcrumbs to indexable child pages without marking private pages up", () => {
@@ -58,7 +58,7 @@ describe("SEO metadata", () => {
     expect(json).toContain('"@type":"Article"');
     expect(json).toContain('"datePublished":"2026-08-01T12:00:00-04:00"');
     expect(json).toContain('"mainEntityOfPage"');
-    expect(json).toContain('"author":{"@id":"https://hark.fyi/#provider"}');
+    expect(json).toContain('"author":{"@id":"https://sidetone.page/#provider"}');
   });
 });
 
@@ -82,7 +82,7 @@ describe("crawler files", () => {
   it("points crawlers to the sitemap without hiding pages that carry noindex", async () => {
     const robots = await readFile(resolve(publicDir, "robots.txt"), "utf8");
     expect(robots).toContain("User-agent: *");
-    expect(robots).toContain("Sitemap: https://hark.fyi/sitemap.xml");
+    expect(robots).toContain("Sitemap: https://sidetone.page/sitemap.xml");
     expect(robots).not.toContain("Disallow: /dashboard");
     expect(robots).not.toContain("Disallow: /cli/authorize");
   });

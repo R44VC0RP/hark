@@ -72,7 +72,7 @@ export function AppsSection({
   const revoke = async (app: AppDto) => {
     const confirmed = await confirm({
       title: "Stop signing in",
-      message: `${app.name} stops receiving Hark sign-in passes. You can approve it again the next time you open it.`,
+      message: `${app.name} stops receiving Sidetone sign-in passes. You can approve it again the next time you open it.`,
       confirmLabel: "Stop signing in",
     });
     if (!confirmed) return;
@@ -84,7 +84,7 @@ export function AppsSection({
       title: "Remove app",
       message: app.team
         ? `Remove ${app.name} from ${app.team.name}? It disappears for everyone on the team and stops receiving sign-in passes.`
-        : `Remove ${app.name} from Hark? It disappears from your iPhone and stops receiving sign-in passes.`,
+        : `Remove ${app.name} from Sidetone? It disappears from your iPhone and stops receiving sign-in passes.`,
       confirmLabel: "Remove",
       destructive: true,
     });
@@ -223,7 +223,7 @@ export function AppsSection({
       {apps === null ? <p className="py-4 text-small text-fg-muted">Loading apps…</p> : null}
       {apps?.length === 0 ? (
         <EmptyState title="No apps yet">
-          Any web page can open in Hark, signed in as you.{" "}
+          Any web page can open in Sidetone, signed in as you.{" "}
           <Link className="link" to="/dashboard/setup/app">
             Add your first app
           </Link>
@@ -325,7 +325,7 @@ function ShareAppModal({
   return (
     <Modal
       busy={busy}
-      description={`Everyone on the team can open ${app.name} in Hark, signed in as themselves.`}
+      description={`Everyone on the team can open ${app.name} in Sidetone, signed in as themselves.`}
       onClose={onClose}
       onSubmit={submit}
       title="Share with team"

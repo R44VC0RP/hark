@@ -113,7 +113,7 @@ function explainUploadAuth(config, error) {
     (error.status === 401 || error.status === 403)
   ) {
     error.message =
-      "Hark refused the upload token: it expired (they last 15 minutes) or isn't valid for this server. Get a new one with asks_upload_token and run the command it returns.";
+      "Sidetone refused the upload token: it expired (they last 15 minutes) or isn't valid for this server. Get a new one with asks_upload_token and run the command it returns.";
   }
   return error;
 }

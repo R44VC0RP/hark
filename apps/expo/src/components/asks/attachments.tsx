@@ -70,7 +70,7 @@ export const FAILURE_WORDS: Record<DownloadFailure, { title: string; message: st
   // A 429 is the server's concurrent or daily limit; its Retry-After doesn't reach the app.
   busy: {
     title: "Download Limit Reached",
-    message: "Hark can’t download more attachments right now. Try again later.",
+    message: "Sidetone can’t download more attachments right now. Try again later.",
   },
   unavailable: {
     // "Right Now" kept together, so the title never ends on an orphan.

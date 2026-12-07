@@ -1,7 +1,7 @@
 import { env } from "../env";
 
 /** Inbox project the operator's alerts are filed under. */
-const OPS_PROJECT = "Hark ops";
+const OPS_PROJECT = "Sidetone ops";
 /** At most one error alert per this window; later errors are counted into the next one. */
 const ERROR_ALERT_INTERVAL_MS = 10 * 60 * 1000;
 const OPS_TIMEOUT_MS = 5000;
@@ -66,7 +66,7 @@ export function reportServerError(where: string, error: unknown): void {
   const text = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
   const more = earlier > 0 ? `\n\nPlus ${earlier} more since the last alert.` : "";
   void notifyOps({
-    title: "Hark server error",
+    title: "Sidetone server error",
     body: `${where}\n${text.slice(0, 1000)}${more}\n\nLogs: journalctl CONTAINER_NAME=hark-hark-1 on the host.`,
     summary: `${where}: ${text.slice(0, 120)}`,
   });

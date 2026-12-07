@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { askCommand, askExitCode } from "./ask.mjs";
 import { main as permissionsMain } from "./permissions/cli.mjs";
 
-export const DEFAULT_API_URL = "https://hark.fyi";
+export const DEFAULT_API_URL = "https://sidetone.page";
 const DEFAULT_SCOPES = [
   "notifications:send",
   "interactions:create",
@@ -337,7 +337,7 @@ export async function loadConfig(env = process.env) {
     throw new RequestError(`Invalid JSON in ${path}.`, 401);
   }
   if (typeof parsed.token !== "string" || !parsed.token.startsWith("hark_")) {
-    throw new RequestError(`Missing Hark token in ${path}.`, 401);
+    throw new RequestError(`Missing Sidetone token in ${path}.`, 401);
   }
   const apiUrl = typeof parsed.apiUrl === "string" ? parsed.apiUrl : DEFAULT_API_URL;
   // The stored token is bound to the API it was minted for; an environment
@@ -853,7 +853,7 @@ replaced; 13 no answer yet (still open). 10: upload refused (too large, over quo
 the upload token's limits, or too slow). Without --wait, ask create exits 0 once the ask is sent.
 
 notify bodies can hold up to 8,000 characters (16 KiB of UTF-8). --project files the
-notification into a named project in the Hark app inbox, --summary sets the short
+notification into a named project in the Sidetone app inbox, --summary sets the short
 push/preview text for a long body, and --markdown (or --body-format markdown) records
 how the body should eventually render. Project names are case-insensitive per account.
 
@@ -862,18 +862,18 @@ it read; "harkctl notify -- withdraw" sends the literal body "withdraw". interac
 shows every pending prompt on the account; agents can read prompts but only a human on the
 phone can answer them. inbox read-all marks only notifications that existed when it ran.
 
-apps registers a web app (an HTTPS site you control) that opens full-screen in the Hark
-iPhone app, which hands the page a short-lived signed Hark pass. Creating an app with an
+apps registers a web app (an HTTPS site you control) that opens full-screen in the Sidetone
+iPhone app, which hands the page a short-lived signed Sidetone pass. Creating an app with an
 existing URL updates it. notify --app <app_id> opens that app when tapped; --url must
 then be on the app's origin.
 
 apps update changes metadata only; sharing and sign-in approval are decided on the phone,
 and moving an app to a new origin asks for approval again. apps revoke signs the app out.
 
-teams share apps and on-call groups with other Hark users. Inviting returns a join link;
+teams share apps and on-call groups with other Sidetone users. Inviting returns a join link;
 only a signed-in person can accept it. apps share --team moves an app you added into a
 team (every member then approves sign-in on their own phone); --personal moves it back.
-Hark is free, teams included.
+Sidetone is free, teams included.
 
 --device (deviceIds) routes to specific iPhones; leave it out to reach every active iPhone.
 
@@ -905,7 +905,7 @@ Default logins exclude events:read (activity feed) and tokens:manage (tokens lis
 request them with --scope. No command creates tokens: new tokens always need a signed-in
 human (harkctl auth login).
 
-feedback sends a bug report or request about Hark itself to the Hark team (--kind defaults
+feedback sends a bug report or request about Sidetone itself to the Sidetone team (--kind defaults
 to bug). Put the command and the exact error in --context; never include secrets.
 
 Authentication: run harkctl auth login, or set HARK_TOKEN for an advanced manual setup.
@@ -1874,7 +1874,7 @@ export async function execute(argv, env = process.env, overrides = {}) {
       }
       const payload = {
         ...stdin,
-        title: options.title ?? stdin.title ?? "Hark",
+        title: options.title ?? stdin.title ?? "Sidetone",
         prompt,
         kind: selectors[0],
         expiresInSeconds,

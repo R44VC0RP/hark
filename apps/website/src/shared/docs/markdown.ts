@@ -80,8 +80,8 @@ function blockToMarkdown(block: DocBlock): string {
 /** The full documentation as markdown, mirroring the `/docs` page exactly. */
 export function docsMarkdown(): string {
   const parts: string[] = [
-    `# Hark — ${DOCS_TITLE}`,
-    `Hark documentation. HTML version: ${DOCS_URL}`,
+    `# Sidetone — ${DOCS_TITLE}`,
+    `Sidetone documentation. HTML version: ${DOCS_URL}`,
     agentPrimer(),
   ];
 
@@ -98,11 +98,11 @@ export function docsMarkdown(): string {
   return `${parts.join("\n\n")}\n`;
 }
 
-/** The /llms.txt pointer file: what Hark is, and where the docs live. */
+/** The /llms.txt pointer file: what Sidetone is, and where the docs live. */
 export function llmsTxt(): string {
-  return `# Hark
+  return `# Sidetone
 
-> Hark turns an HTTP request into a source-branded iPhone notification. Create a service in the
+> Sidetone turns an HTTP request into a source-branded iPhone notification. Create a service in the
 > dashboard, then POST JSON to its secret webhook URL. A Notification API sends one-shot pushes and
 > optional approval prompts; an Activity API drives a stateful Live Activity on the Lock Screen and
 > in the Dynamic Island.
@@ -113,26 +113,26 @@ ${agentPrimer()}
 
 - [Documentation](${DOCS_URL}): ${DOCS_TITLE} — quickstart, Notification API, Activity API, CLI, and coding-agent permissions.
 - [Documentation as markdown](${DOCS_MARKDOWN_URL}): the same content as plain markdown.
-- [Agent documentation](https://hark.fyi/agents.md): agent-oriented alias of the complete Markdown docs.
-- [Critical Alerts setup skill](https://hark.fyi/paging.md): standalone SKILL.md teaching any coding agent to wire free iOS Critical Alert on-call paging into an app.
-- [Coding-agent permission setup](https://hark.fyi/docs#cli-permissions): Claude Code, Codex, OpenCode V1, and OpenCode V2.
-- [Agent API OpenAPI document](https://hark.fyi/api/agent/openapi.json): every token-authenticated route with its scopes and schemas.
+- [Agent documentation](https://sidetone.page/agents.md): agent-oriented alias of the complete Markdown docs.
+- [Critical Alerts setup skill](https://sidetone.page/paging.md): standalone SKILL.md teaching any coding agent to wire free iOS Critical Alert on-call paging into an app.
+- [Coding-agent permission setup](https://sidetone.page/docs#cli-permissions): Claude Code, Codex, OpenCode V1, and OpenCode V2.
+- [Agent API OpenAPI document](https://sidetone.page/api/agent/openapi.json): every token-authenticated route with its scopes and schemas.
 
 ## Product
 
-- [Home](https://hark.fyi/): product overview and webhook example.
-- [Hark for iPhone](https://apps.apple.com/us/app/hark-developer-notifications/id6794121509): required iOS app.
-- [Source](https://github.com/R44VC0RP/hark): Hark website, iOS app, CLI, and agent skill.
+- [Home](https://sidetone.page/): product overview and webhook example.
+- [Sidetone for iPhone](https://apps.apple.com/us/app/hark-developer-notifications/id6794121509): required iOS app.
+- [Source](https://github.com/R44VC0RP/hark): Sidetone website, iOS app, CLI, and agent skill.
 
 ## Agent tools
 
-- [Hark agent skill](https://skills.sh/r44vc0rp/hark/hark): install Hark for compatible coding agents (\`npx skills add R44VC0RP/hark --skill hark\`).
-- [Remote MCP server](https://hark.fyi/docs#mcp): \`https://hark.fyi/mcp\`, OAuth sign-in.
+- [Sidetone agent skill](https://skills.sh/r44vc0rp/hark/hark): install Sidetone for compatible coding agents (\`npx skills add R44VC0RP/hark --skill hark\`).
+- [Remote MCP server](https://sidetone.page/docs#mcp): \`https://sidetone.page/mcp\`, OAuth sign-in.
 - [harkctl](https://www.npmjs.com/package/harkctl): CLI for notifications, approvals, replies, Live Activities, and webhook services.
 
 ## Notes
 
 - Webhook API requests are authenticated by the token in the URL; harkctl uses a scoped agent token. Treat both as credentials.
-- Hark is free. Interactive responses, response callbacks, Live Activities, web apps, teams, and on-call work on both the webhook and agent APIs.
+- Sidetone is free. Interactive responses, response callbacks, Live Activities, web apps, teams, and on-call work on both the webhook and agent APIs.
 `;
 }

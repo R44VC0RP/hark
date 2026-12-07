@@ -14,7 +14,7 @@ import { useDashboard, usePoll } from "../../../lib/dashboard";
 import { buttonStyles, CopyField, SegmentedControl } from "../../../ui";
 import { agentNames, isAgentNotification } from "./progress";
 
-const TEST_PROMPT = "Send me a test notification with Hark.";
+const TEST_PROMPT = "Send me a test notification with Sidetone.";
 
 /**
  * `/dashboard/setup/agent`: connect an agent, then have it send a
@@ -59,7 +59,7 @@ export function AgentRecipe() {
               title: "Connect your agent",
               done: connected,
               summary:
-                "Give it Hark's MCP server or the harkctl command line, then approve it here.",
+                "Give it Sidetone's MCP server or the harkctl command line, then approve it here.",
               result: `Connected: ${nameList(names)}.`,
               content: <ConnectAgent />,
             },
@@ -103,7 +103,7 @@ export function AgentRecipe() {
 
       <AskAgent
         note="Paste this to your agent and it does the setup itself. You only approve the connection."
-        prompt={`Set up Hark so you can reach me on my iPhone. If you have the Hark MCP server at ${window.location.origin}/mcp, connect to it; otherwise run "harkctl auth login" and wait while I approve it in the browser. Then send me a notification that says "Hark is connected".`}
+        prompt={`Set up Sidetone so you can reach me on my iPhone. If you have the Sidetone MCP server at ${window.location.origin}/mcp, connect to it; otherwise run "harkctl auth login" and wait while I approve it in the browser. Then send me a notification that says "Sidetone is connected".`}
       />
     </RecipePage>
   );

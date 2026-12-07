@@ -184,7 +184,7 @@ export function escalationPolicySummary(
   return summary;
 }
 
-/** Pulls the join code out of `hark://join/<code>` or `https://…/join/<code>`. */
+/** Pulls the join code out of `sidetone://join/<code>`, `hark://join/<code>`, or `https://…/join/<code>`. */
 export function joinCodeFromUrl(value: unknown): string | null {
   if (typeof value !== "string") return null;
   let url: URL;
@@ -195,7 +195,7 @@ export function joinCodeFromUrl(value: unknown): string | null {
   }
   // `hark://join/abc` parses with host "join"; web links carry it in the path.
   const segments =
-    url.protocol === "hark:"
+    url.protocol === "hark:" || url.protocol === "sidetone:"
       ? [url.host, ...url.pathname.split("/")].filter(Boolean)
       : url.protocol === "https:"
         ? url.pathname.split("/").filter(Boolean)
@@ -205,11 +205,17 @@ export function joinCodeFromUrl(value: unknown): string | null {
   return /^[A-Za-z0-9_-]{4,128}$/.test(code) ? code : null;
 }
 
-/** Hosts whose `/join/<code>` links are Hark invites: the site, its `www`, and the former domain. */
-const INVITE_HOSTS = new Set(["hark.fyi", "www.hark.fyi", "hark.ryan.ceo"]);
+/** Hosts whose `/join/<code>` links are Sidetone invites: the site, its `www`, and legacy domains. */
+const INVITE_HOSTS = new Set([
+  "sidetone.page",
+  "www.sidetone.page",
+  "hark.fyi",
+  "www.hark.fyi",
+  "hark.ryan.ceo",
+]);
 
 /**
- * `hark://join/<code>` for an invite's web link (`https://hark.fyi/join/<code>`),
+ * `hark://join/<code>` for an invite's web link (`https://sidetone.page/join/<code>`),
  * else `null`. Web links reach the app as universal links (builds with
  * `HARK_ASSOCIATED_DOMAINS=1`) and, in every build, from the invite page's
  * Smart App Banner, whose Open hands the app its `app-argument` after an

@@ -8,7 +8,7 @@
       "developmentClient": true,
       "distribution": "internal",
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://hark.fyi",
+        "EXPO_PUBLIC_API_URL": "https://sidetone.page",
         "EXPO_PUBLIC_APNS_ENVIRONMENT": "sandbox",
         "HARK_CRITICAL_ALERTS": "1",
         "HARK_ASSOCIATED_DOMAINS": "1"
@@ -21,7 +21,7 @@
         "simulator": true
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://hark.fyi",
+        "EXPO_PUBLIC_API_URL": "https://sidetone.page",
         "EXPO_PUBLIC_APNS_ENVIRONMENT": "sandbox",
         "HARK_CRITICAL_ALERTS": "1",
         "HARK_ASSOCIATED_DOMAINS": "1"
@@ -34,7 +34,7 @@
         "buildConfiguration": "Release"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://hark.fyi",
+        "EXPO_PUBLIC_API_URL": "https://sidetone.page",
         "EXPO_PUBLIC_APNS_ENVIRONMENT": "production",
         "HARK_CRITICAL_ALERTS": "1",
         "HARK_ASSOCIATED_DOMAINS": "1"
@@ -45,11 +45,11 @@
     "production": {
       "ios": {
         "appleTeamId": "9G68SMNHEU",
-        "appName": "Hark",
-        "ascAppId": "6794121509",
-        "bundleIdentifier": "ceo.ryan.hark",
+        "appName": "Sidetone - Alerts & Paging",
+        "ascAppId": "6844212542",
+        "bundleIdentifier": "page.sidetone.app",
         "language": "en-US",
-        "sku": "hark-ios"
+        "sku": "sidetone-page-ios"
       }
     }
   }

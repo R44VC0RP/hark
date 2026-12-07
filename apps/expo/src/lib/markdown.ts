@@ -91,7 +91,15 @@ function decodeEntities(text: string): string {
 }
 
 /** Schemes that re-enter Hark or its dev launcher: never a link (like `openExternalLink`). */
-const SELF_SCHEMES = new Set(["hark:", "ceo.ryan.hark:", "exp+hark:", "exp:", "exps:"]);
+const SELF_SCHEMES = new Set([
+  "sidetone:",
+  "hark:",
+  "page.sidetone.app:",
+  "ceo.ryan.hark:",
+  "exp+hark:",
+  "exp:",
+  "exps:",
+]);
 
 /**
  * Whether the app would open `href` at all; anything else stays plain text.

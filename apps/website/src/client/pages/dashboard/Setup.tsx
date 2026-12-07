@@ -26,7 +26,7 @@ const ICONS: Record<RecipeId, React.ReactNode> = {
 };
 
 /**
- * `/dashboard/setup`: one place to start anything Hark can do, reachable from
+ * `/dashboard/setup`: one place to start anything Sidetone can do, reachable from
  * the shell at any time. Each card reads what the account already has, so it
  * offers the next step rather than starting over. A new account sees the
  * same cards on its home.
@@ -37,7 +37,7 @@ export function Setup() {
   return (
     <div className="max-w-[56rem]">
       <PageHeader
-        description="Pick what you want Hark to do. Each takes a few steps, in any order, and ends with proof on your iPhone."
+        description="Pick what you want Sidetone to do. Each takes a few steps, in any order, and ends with proof on your iPhone."
         title="Set up"
       />
       <PendingInvites className="mb-5" />
@@ -49,7 +49,7 @@ export function Setup() {
   );
 }
 
-/** The recipes as cards: what each gives you, what Hark already sees, and the next step. */
+/** The recipes as cards: what each gives you, what Sidetone already sees, and the next step. */
 export function RecipeCards({
   recipes,
   headingLevel = 2,

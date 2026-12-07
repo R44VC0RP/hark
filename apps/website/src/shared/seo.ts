@@ -1,9 +1,9 @@
-export const SITE_URL = "https://hark.fyi";
+export const SITE_URL = "https://sidetone.page";
 export const SOCIAL_IMAGE_URL = `${SITE_URL}/ogimage.png`;
 export const SOCIAL_IMAGE_WIDTH = 1200;
 export const SOCIAL_IMAGE_HEIGHT = 630;
 export const SOCIAL_IMAGE_ALT =
-  "Hark, the everything app for developer teams: notifications, approvals, Live Activities, on-call and mini apps. hark.fyi";
+  "Sidetone, the everything app for developer teams: notifications, approvals, Live Activities, on-call and mini apps. sidetone.page";
 export const DEMO_POSTER_URL = `${SITE_URL}/notifications-demo-poster.jpg`;
 export const DEMO_VIDEO_URL = `${SITE_URL}/notifications-demo.mp4`;
 
@@ -30,24 +30,24 @@ export interface PageSeo {
 export const PAGE_SEO: Record<SeoPage, PageSeo> = {
   home: {
     path: "/",
-    title: "Hark — The Everything App for Developer Teams",
+    title: "Sidetone — The Everything App for Developer Teams",
     description:
       "Webhook notifications, agent approvals, Live Activities, on-call paging and mini apps on your iPhone, for you and your team. Free.",
     index: true,
   },
   docs: {
     path: "/docs",
-    title: "Hark API Docs — Notifications, Approvals, and Live Activities",
+    title: "Sidetone API Docs — Notifications, Approvals, and Live Activities",
     description:
-      "Use the Hark webhook API and CLI to send iPhone notifications, request approvals or replies, and update Live Activities from agents and automation.",
+      "Use the Sidetone webhook API and CLI to send iPhone notifications, request approvals or replies, and update Live Activities from agents and automation.",
     index: true,
     markdownAlternate: `${SITE_URL}/docs.md`,
   },
   launched: {
     path: "/a/launched",
-    title: "Hark Is Live on the App Store",
+    title: "Sidetone Is Live on the App Store",
     description:
-      "Install or update Hark for iPhone from the App Store, with direct support if anything goes wrong.",
+      "Install or update Sidetone for iPhone from the App Store, with direct support if anything goes wrong.",
     index: true,
     type: "article",
     publishedTime: "2026-08-01T12:00:00-04:00",
@@ -55,27 +55,27 @@ export const PAGE_SEO: Record<SeoPage, PageSeo> = {
   },
   privacy: {
     path: "/privacy",
-    title: "Privacy Policy — Hark",
+    title: "Privacy Policy — Sidetone",
     description:
-      "How Hark processes account, webhook, notification, device, interaction, and Live Activity information.",
+      "How Sidetone processes account, webhook, notification, device, interaction, and Live Activity information.",
     index: true,
   },
   terms: {
     path: "/terms",
-    title: "Terms of Service — Hark",
-    description: "The terms governing Hark webhook notifications and agent interactions.",
+    title: "Terms of Service — Sidetone",
+    description: "The terms governing Sidetone webhook notifications and agent interactions.",
     index: true,
   },
   dashboard: {
     path: "/dashboard",
-    title: "Dashboard — Hark",
-    description: "Manage your private Hark services, devices, activity, and agent connections.",
+    title: "Dashboard — Sidetone",
+    description: "Manage your private Sidetone services, devices, activity, and agent connections.",
     index: false,
   },
   cliAuthorize: {
     path: "/cli/authorize",
-    title: "Authorize Hark CLI",
-    description: "Review and authorize a Hark CLI connection.",
+    title: "Authorize Sidetone CLI",
+    description: "Review and authorize a Sidetone CLI connection.",
     index: false,
   },
 };
@@ -86,22 +86,22 @@ export const PRIVATE_SEO_PAGES = ["dashboard", "cliAuthorize"] as const;
 /** Private client-routed shells that reuse dashboard/index.html; never indexed. */
 export const JOIN_SEO: PageSeo = {
   path: "/join",
-  title: "Join a team — Hark",
-  description: "Accept an invite to a Hark team to share apps and on-call rotations.",
+  title: "Join a team — Sidetone",
+  description: "Accept an invite to a Sidetone team to share apps and on-call rotations.",
   index: false,
 };
 
 export const OAUTH_CONSENT_SEO: PageSeo = {
   path: "/oauth/consent",
-  title: "Authorize connection — Hark",
-  description: "Review and approve permissions for an application connecting to Hark.",
+  title: "Authorize connection — Sidetone",
+  description: "Review and approve permissions for an application connecting to Sidetone.",
   index: false,
 };
 
 export const UNSUBSCRIBE_SEO: PageSeo = {
   path: "/unsubscribe",
-  title: "Email preferences — Hark",
-  description: "Manage Hark product update and announcement email preferences.",
+  title: "Email preferences — Sidetone",
+  description: "Manage Sidetone product update and announcement email preferences.",
   index: false,
 };
 
@@ -134,7 +134,7 @@ export function homeStructuredData(): Record<string, unknown> {
         "@type": "WebSite",
         "@id": `${SITE_URL}/#website`,
         url: `${SITE_URL}/`,
-        name: "Hark",
+        name: "Sidetone",
         description: PAGE_SEO.home.description,
         inLanguage: "en-US",
         publisher: { "@id": `${SITE_URL}/#provider` },
@@ -142,8 +142,8 @@ export function homeStructuredData(): Record<string, unknown> {
       {
         "@type": ["SoftwareApplication", "MobileApplication"],
         "@id": `${SITE_URL}/#app`,
-        name: "Hark",
-        alternateName: "Hark for iPhone",
+        name: "Sidetone",
+        alternateName: "Sidetone for iPhone",
         url: `${SITE_URL}/`,
         description: PAGE_SEO.home.description,
         applicationCategory: "CommunicationApplication",
@@ -165,8 +165,8 @@ export function homeStructuredData(): Record<string, unknown> {
       {
         "@type": "VideoObject",
         "@id": `${SITE_URL}/#demo-video`,
-        name: "Hark iPhone notification demo",
-        description: "A demonstration of Hark delivering project notifications to an iPhone.",
+        name: "Sidetone iPhone notification demo",
+        description: "A demonstration of Sidetone delivering project notifications to an iPhone.",
         thumbnailUrl: DEMO_POSTER_URL,
         uploadDate: "2026-07-23T19:23:02-04:00",
         duration: "PT7.466S",
@@ -215,13 +215,13 @@ export function structuredDataForPage(page: SeoPage): Record<string, unknown> | 
         {
           "@type": "ListItem",
           position: 1,
-          name: "Hark",
+          name: "Sidetone",
           item: `${SITE_URL}/`,
         },
         {
           "@type": "ListItem",
           position: 2,
-          name: seo.title.replace(/\s+[—-]\s+Hark$/, ""),
+          name: seo.title.replace(/\s+[—-]\s+Sidetone$/, ""),
           item: url,
         },
       ],

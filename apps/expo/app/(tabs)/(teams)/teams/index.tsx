@@ -173,7 +173,7 @@ export default function TeamsScreen() {
           )
         ) : teams === null ? (
           <EmptyState
-            message="This Hark server doesn’t support teams yet."
+            message="This Sidetone server doesn’t support teams yet."
             symbol="person.2"
             title="Teams Aren’t Available"
           />

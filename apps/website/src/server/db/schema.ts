@@ -173,6 +173,8 @@ export const device = sqliteTable(
     expoPushToken: text("expo_push_token").notNull().unique(),
     apnsToken: text("apns_token"),
     platform: text("platform").notNull().default("ios"),
+    /** iOS bundle identifier reported on registration; null on legacy pre-migration rows. */
+    bundleId: text("bundle_id"),
     deviceName: text("device_name"),
     active: integer("active", { mode: "boolean" }).notNull().default(true),
     liveActivityPushToStartTokenCiphertext: text("live_activity_push_to_start_token_ciphertext"),

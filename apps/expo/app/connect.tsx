@@ -20,7 +20,7 @@ import { ActionRow, Cell, List, Row, Section } from "../src/ui/list";
 import { Text } from "../src/ui/text";
 import { colors, metrics, palette, radius, space } from "../src/ui/tokens";
 
-const DOCS_URL = "https://hark.fyi/docs";
+const DOCS_URL = "https://sidetone.page/docs";
 /** The sender name notifications show until a webhook sends its own `title`. */
 const SERVICE_TITLE = "Webhook";
 /** How often the sheet looks for the first delivery while it waits. */
@@ -206,7 +206,7 @@ export default function ConnectServiceSheet() {
             ) : (
               <Section footer={createError ?? undefined}>
                 <Row
-                  subtitle="Hark makes a private URL for you. Anyone with it can notify you, so keep it secret."
+                  subtitle="Sidetone makes a private URL for you. Anyone with it can notify you, so keep it secret."
                   subtitleLines={3}
                   symbol="lock"
                   title="Your Own Webhook URL"

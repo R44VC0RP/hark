@@ -939,11 +939,11 @@ describe("test pages", () => {
     expect(body).toMatchObject({ deduplicated: false, accepted: 1 });
     expect(body.page).toMatchObject({
       title: "Test Page",
-      body: "This is a test from Hark. Acknowledge it to finish.",
+      body: "This is a test from Sidetone. Acknowledge it to finish.",
       status: "triggered",
       urgency: "high",
       test: true,
-      source: "Hark",
+      source: "Sidetone",
       escalationStep: 0,
       nextEscalationAt: null,
     });

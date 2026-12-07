@@ -21,7 +21,7 @@ import type { DocItemId, DocSectionId } from "./nav";
 import { PAGING_AGENT_PROMPT, PAGING_SKILL_URL } from "./paging-skill";
 
 /** Placeholder webhook URL used throughout the docs samples. */
-export const EXAMPLE_ENDPOINT = "https://hark.fyi/hooks/whk_your_token";
+export const EXAMPLE_ENDPOINT = "https://sidetone.page/hooks/whk_your_token";
 
 export interface DocFieldRow {
   name: string;
@@ -75,45 +75,45 @@ export interface DocSection {
 
 /** Page title, reused by the HTML `<h1>`, the prerendered `<title>`, and the markdown. */
 export const DOCS_TITLE = "Webhooks to iPhone notifications";
-export const DOCS_URL = "https://hark.fyi/docs";
-export const DOCS_MARKDOWN_URL = "https://hark.fyi/docs.md";
-export const AGENT_OPENAPI_URL = "https://hark.fyi/api/agent/openapi.json";
+export const DOCS_URL = "https://sidetone.page/docs";
+export const DOCS_MARKDOWN_URL = "https://sidetone.page/docs.md";
+export const AGENT_OPENAPI_URL = "https://sidetone.page/api/agent/openapi.json";
 
 /** The remote MCP server. */
-export const MCP_SERVER_URL = "https://hark.fyi/mcp";
+export const MCP_SERVER_URL = "https://sidetone.page/mcp";
 
 /** Where people and agents report problems. */
 export const ISSUES_URL = "https://github.com/R44VC0RP/hark/issues";
-export const SUPPORT_EMAIL = "support@hark.fyi";
+export const SUPPORT_EMAIL = "support@sidetone.page";
 
 /**
  * "For agents" primer at the top of `/docs.md`, `/agents.md` and `/llms.txt`:
- * what Hark is, the fastest way in, limits and where to report problems.
+ * what Sidetone is, the fastest way in, limits and where to report problems.
  * Markdown only; the HTML docs start at the quickstart.
  */
 export const AGENT_PRIMER: string[] = [
-  "Hark puts an agent's messages on its person's iPhone: notifications, approval / yes-no / text-reply prompts you can wait on, Live Activities, web apps that open signed in inside the Hark app, and team on-call paging. The person needs the Hark iPhone app and an account at https://hark.fyi.",
+  "Sidetone puts an agent's messages on its person's iPhone: notifications, approval / yes-no / text-reply prompts you can wait on, Live Activities, web apps that open signed in inside the Sidetone app, and team on-call paging. The person needs the Sidetone iPhone app and an account at https://sidetone.page.",
   "Fastest paths, pick one:",
-  "- MCP: add `https://hark.fyi/mcp` (Streamable HTTP) to your MCP client; it signs in with OAuth in the browser, no token to paste. Every agent API operation is a tool.",
+  "- MCP: add `https://sidetone.page/mcp` (Streamable HTTP) to your MCP client; it signs in with OAuth in the browser, no token to paste. Every agent API operation is a tool.",
   '- CLI: `npm install -g harkctl` then `harkctl auth login` (browser device authorization; Node.js 22+), then e.g. `harkctl notify "Deploy finished"` or `harkctl notify ask "Ship it?" --approval --wait`.',
-  "- REST: a scoped agent token (`Authorization: Bearer hark_…`) against `https://hark.fyi/api/agent`, described by the OpenAPI document at https://hark.fyi/api/agent/openapi.json. Webhook services (`POST https://hark.fyi/hooks/whk_…`) need no token beyond the secret URL.",
-  "- Skill: `npx skills add R44VC0RP/hark --skill hark` installs the Hark agent skill.",
-  "Hark is free: no plans or seat limits. The only limits are 300 requests a minute per service and 1,500 per account.",
+  "- REST: a scoped agent token (`Authorization: Bearer hark_…`) against `https://sidetone.page/api/agent`, described by the OpenAPI document at https://sidetone.page/api/agent/openapi.json. Webhook services (`POST https://sidetone.page/hooks/whk_…`) need no token beyond the secret URL.",
+  "- Skill: `npx skills add R44VC0RP/hark --skill hark` installs the Sidetone agent skill.",
+  "Sidetone is free: no plans or seat limits. The only limits are 300 requests a minute per service and 1,500 per account.",
   "Human-only (no tool or route can do these): answering prompts, approving web app sign-in, accepting team invites, acknowledging or escalating pages, creating API tokens, and registering devices.",
-  `Problems: report a Hark bug or request straight to the Hark team with the \`feedback_submit\` MCP tool, \`harkctl feedback "<what happened>" --context "<command and error>"\` or \`POST /api/agent/feedback\` (any agent token), with the user's go-ahead. Or open an issue at ${ISSUES_URL} or email ${SUPPORT_EMAIL}. Never include a token or webhook URL.`,
+  `Problems: report a Sidetone bug or request straight to the Sidetone team with the \`feedback_submit\` MCP tool, \`harkctl feedback "<what happened>" --context "<command and error>"\` or \`POST /api/agent/feedback\` (any agent token), with the user's go-ahead. Or open an issue at ${ISSUES_URL} or email ${SUPPORT_EMAIL}. Never include a token or webhook URL.`,
 ];
 
 export const DOC_CONTENT: DocSection[] = [
   {
     id: "quickstart",
-    lead: "Hark turns an HTTP request into a source-branded iPhone notification. Create a service, then POST JSON to its secret webhook URL.",
+    lead: "Sidetone turns an HTTP request into a source-branded iPhone notification. Create a service, then POST JSON to its secret webhook URL.",
     subsections: [
       {
         id: "what-hark-is",
         blocks: [
           {
             kind: "p",
-            text: "Anything that can send an HTTP request can notify your phone: CI jobs, coding agents, cron scripts, monitors. Each service carries its own name, avatar, and tap destination, and Hark fills in any field you omit from those service defaults.",
+            text: "Anything that can send an HTTP request can notify your phone: CI jobs, coding agents, cron scripts, monitors. Each service carries its own name, avatar, and tap destination, and Sidetone fills in any field you omit from those service defaults.",
           },
           {
             kind: "p",
@@ -127,8 +127,8 @@ export const DOC_CONTENT: DocSection[] = [
           {
             kind: "steps",
             items: [
-              "Sign in at [hark.fyi](https://hark.fyi).",
-              "Register your iPhone with [Hark for iPhone](https://apps.apple.com/us/app/hark-developer-notifications/id6794121509).",
+              "Sign in at [sidetone.page](https://sidetone.page).",
+              "Register your iPhone with [Sidetone for iPhone](https://apps.apple.com/us/app/hark-developer-notifications/id6794121509).",
               "Create a service in the dashboard and give it a title, avatar, and tap URL.",
               "Copy the secret webhook URL it returns.",
             ],
@@ -277,7 +277,7 @@ export const DOC_CONTENT: DocSection[] = [
                 name: "project",
                 type: "string",
                 detail:
-                  "Project display name, up to 80 characters. Files the notification into that project in the Hark app inbox, creating it on first use.",
+                  "Project display name, up to 80 characters. Files the notification into that project in the Sidetone app inbox, creating it on first use.",
               },
               {
                 name: "summary",
@@ -295,7 +295,7 @@ export const DOC_CONTENT: DocSection[] = [
                 name: "appId",
                 type: "string",
                 detail:
-                  "A [web app](https://hark.fyi/docs#web-apps) ID (`app_…`) on your account. Tapping opens that app in Hark, at `url` when given; `url` must then share the app's origin. Not combinable with `response`.",
+                  "A [web app](https://sidetone.page/docs#web-apps) ID (`app_…`) on your account. Tapping opens that app in Sidetone, at `url` when given; `url` must then share the app's origin. Not combinable with `response`.",
               },
             ],
           },
@@ -306,7 +306,7 @@ export const DOC_CONTENT: DocSection[] = [
         blocks: [
           {
             kind: "p",
-            text: "Send an optional `project` display name to group notifications in the Hark app inbox. Project identity is case-insensitive and Unicode-normalized within your account, so `Acme App` and `acme app` are the same project; the first spelling you send becomes the display name. Notifications without a project land in a shared Other bucket.",
+            text: "Send an optional `project` display name to group notifications in the Sidetone app inbox. Project identity is case-insensitive and Unicode-normalized within your account, so `Acme App` and `acme app` are the same project; the first spelling you send becomes the display name. Notifications without a project land in a shared Other bucket.",
           },
           {
             kind: "p",
@@ -343,7 +343,7 @@ export const DOC_CONTENT: DocSection[] = [
           },
           {
             kind: "note",
-            text: "`accepted` means Expo accepted the silent removal command; it does not guarantee that iOS ran it. Background delivery is best effort and may be delayed or skipped, particularly after the user force-quits Hark. The same webhook token must own the event. Repeating a completed withdrawal is idempotent and does not send another command.",
+            text: "`accepted` means Expo accepted the silent removal command; it does not guarantee that iOS ran it. Background delivery is best effort and may be delayed or skipped, particularly after the user force-quits Sidetone. The same webhook token must own the event. Repeating a completed withdrawal is idempotent and does not send another command.",
           },
         ],
       },
@@ -352,13 +352,13 @@ export const DOC_CONTENT: DocSection[] = [
         blocks: [
           {
             kind: "p",
-            text: "Set `url` per notification or as the service default. Hark opens it only after the recipient explicitly taps the notification; receiving a push does not launch an app or run background automation.",
+            text: "Set `url` per notification or as the service default. Sidetone opens it only after the recipient explicitly taps the notification; receiving a push does not launch an app or run background automation.",
           },
           {
             kind: "bullets",
             items: [
               "Use an `https://` universal link when the destination app supports one. iOS opens the installed app and otherwise falls back to its website.",
-              "Use the destination app's documented custom scheme for app-only routes, such as `your-app://incidents/INC-42`. If no installed app handles the scheme, Hark remains open.",
+              "Use the destination app's documented custom scheme for app-only routes, such as `your-app://incidents/INC-42`. If no installed app handles the scheme, Sidetone remains open.",
               "Percent-encode names, paths, and query values that contain spaces or reserved characters.",
             ],
           },
@@ -384,7 +384,7 @@ export const DOC_CONTENT: DocSection[] = [
           },
           {
             kind: "note",
-            text: "iOS may require the device to be unlocked, and the shortcut can still show its own permission or confirmation prompts. Hark cannot run a shortcut merely because a notification arrived. Unsafe local or executable schemes such as `javascript:`, `data:`, `file:`, `blob:`, and `about:` are rejected.",
+            text: "iOS may require the device to be unlocked, and the shortcut can still show its own permission or confirmation prompts. Sidetone cannot run a shortcut merely because a notification arrived. Unsafe local or executable schemes such as `javascript:`, `data:`, `file:`, `blob:`, and `about:` are rejected.",
           },
         ],
       },
@@ -528,7 +528,8 @@ export const DOC_CONTENT: DocSection[] = [
               {
                 name: "callback.token",
                 type: "string",
-                detail: "16 to 512 characters, sent back as a bearer token so you can verify Hark.",
+                detail:
+                  "16 to 512 characters, sent back as a bearer token so you can verify Sidetone.",
               },
             ],
           },
@@ -596,7 +597,7 @@ curl -X POST ${EXAMPLE_ENDPOINT}/events/evt_Cxns2IdbF4H0TJYq/cancel`,
         blocks: [
           {
             kind: "p",
-            text: "When a callback is configured, Hark POSTs the answer to your URL with `Authorization: Bearer <callback.token>`, `Content-Type: application/json`, and a `Hark-Callbacks/1` user agent. Redirects are not followed and the request times out after 10 seconds.",
+            text: "When a callback is configured, Sidetone POSTs the answer to your URL with `Authorization: Bearer <callback.token>`, `Content-Type: application/json`, and a `Hark-Callbacks/1` user agent. Redirects are not followed and the request times out after 10 seconds.",
           },
           {
             kind: "code",
@@ -618,7 +619,7 @@ curl -X POST ${EXAMPLE_ENDPOINT}/events/evt_Cxns2IdbF4H0TJYq/cancel`,
           },
           {
             kind: "p",
-            text: "Any response outside the 2xx range is a failure. Hark makes up to five attempts: once immediately, then after 30 seconds, 2 minutes, 10 minutes, and 1 hour. After the last attempt the callback is marked failed and is not retried, so treat the callback as at-least-once and key your handler on `eventId`.",
+            text: "Any response outside the 2xx range is a failure. Sidetone makes up to five attempts: once immediately, then after 30 seconds, 2 minutes, 10 minutes, and 1 hour. After the last attempt the callback is marked failed and is not retried, so treat the callback as at-least-once and key your handler on `eventId`.",
           },
           {
             kind: "note",
@@ -699,7 +700,7 @@ curl -X POST ${EXAMPLE_ENDPOINT}/events/evt_Cxns2IdbF4H0TJYq/cancel`,
           },
           {
             kind: "note",
-            text: "Live Activities need a device running a Hark build that has registered a push-to-start token. If no device qualifies, the start still returns `201` with `accepted: 0` and an explanatory `message`.",
+            text: "Live Activities need a device running a Sidetone build that has registered a push-to-start token. If no device qualifies, the start still returns `201` with `accepted: 0` and an explanatory `message`.",
           },
         ],
       },
@@ -879,7 +880,7 @@ curl -X POST ${EXAMPLE_ENDPOINT}/events/evt_Cxns2IdbF4H0TJYq/cancel`,
         blocks: [
           {
             kind: "p",
-            text: "A device can host one Hark Live Activity at a time. Starting another while one is still live on a target device returns `409`:",
+            text: "A device can host one Sidetone Live Activity at a time. Starting another while one is still live on a target device returns `409`:",
           },
           {
             kind: "code",
@@ -897,7 +898,7 @@ curl -X POST ${EXAMPLE_ENDPOINT}/events/evt_Cxns2IdbF4H0TJYq/cancel`,
           },
           {
             kind: "p",
-            text: "To take the slot instead, pass `replace: true` in the start payload. Hark silently ends whatever occupies each target device — the old card is dismissed immediately, showing its last state — and then starts your activity. The success response reports how many activities were displaced as `replaced`; with nothing to displace the start behaves normally and `replaced` is `0`.",
+            text: "To take the slot instead, pass `replace: true` in the start payload. Sidetone silently ends whatever occupies each target device — the old card is dismissed immediately, showing its last state — and then starts your activity. The success response reports how many activities were displaced as `replaced`; with nothing to displace the start behaves normally and `replaced` is `0`.",
           },
           {
             kind: "p",
@@ -910,7 +911,7 @@ curl -X POST ${EXAMPLE_ENDPOINT}/events/evt_Cxns2IdbF4H0TJYq/cancel`,
         blocks: [
           {
             kind: "p",
-            text: "A start carries an alert, so it may notify the user like a normal notification. Updates and ends carry no alert and are silent. Hark sends every Live Activity push at high APNs priority, which affects delivery speed only, not sound or haptics.",
+            text: "A start carries an alert, so it may notify the user like a normal notification. Updates and ends carry no alert and are silent. Sidetone sends every Live Activity push at high APNs priority, which affects delivery speed only, not sound or haptics.",
           },
           {
             kind: "p",
@@ -943,7 +944,7 @@ curl -X POST ${EXAMPLE_ENDPOINT}/events/evt_Cxns2IdbF4H0TJYq/cancel`,
           {
             kind: "steps",
             items: [
-              "The CLI prints a short code and opens [hark.fyi](https://hark.fyi) in your browser.",
+              "The CLI prints a short code and opens [sidetone.page](https://sidetone.page) in your browser.",
               "Sign in and approve the requested scopes; every scope is shown before you approve.",
               "Credentials are written to an OS config file with mode `0600`, and the CLI polls until the approval lands.",
             ],
@@ -963,7 +964,7 @@ curl -X POST ${EXAMPLE_ENDPOINT}/events/evt_Cxns2IdbF4H0TJYq/cancel`,
         blocks: [
           {
             kind: "p",
-            text: "Route permission requests from Claude Code, Codex, OpenCode V1, and OpenCode V2 to Hark with one setup command. Only an explicit phone approval grants a request, and it grants it once. Denial, timeout, malformed input, authentication failure, network failure, and no-device delivery deny.",
+            text: "Route permission requests from Claude Code, Codex, OpenCode V1, and OpenCode V2 to Sidetone with one setup command. Only an explicit phone approval grants a request, and it grants it once. Denial, timeout, malformed input, authentication failure, network failure, and no-device delivery deny.",
           },
           {
             kind: "code",
@@ -977,11 +978,11 @@ harkctl permissions doctor`,
           },
           {
             kind: "p",
-            text: "Use `permissions setup claude`, `permissions setup codex`, or `permissions setup opencode` for one integration. After Codex setup, review and trust the hook through `/hooks`. OpenCode setup installs both a V1 plugin connector and the V2 background connector on macOS. `harkctl permissions uninstall all` removes only Hark-owned hooks and services.",
+            text: "Use `permissions setup claude`, `permissions setup codex`, or `permissions setup opencode` for one integration. After Codex setup, review and trust the hook through `/hooks`. OpenCode setup installs both a V1 plugin connector and the V2 background connector on macOS. `harkctl permissions uninstall all` removes only Sidetone-owned hooks and services.",
           },
           {
             kind: "p",
-            text: "Phone prompts contain only the agent name, permission or tool name, project directory basename, and resource count. Raw commands, patches, prompts, file contents, URLs, environment variables, transcript paths, and absolute paths are not sent to Hark.",
+            text: "Phone prompts contain only the agent name, permission or tool name, project directory basename, and resource count. Raw commands, patches, prompts, file contents, URLs, environment variables, transcript paths, and absolute paths are not sent to Sidetone.",
           },
         ],
       },
@@ -1009,7 +1010,7 @@ harkctl permissions doctor`,
     "title": "Release bot",
     "imageUrl": "https://example.com/bot.png"
   },
-  "webhookUrl": "https://hark.fyi/hooks/whk_..."
+  "webhookUrl": "https://sidetone.page/hooks/whk_..."
 }`,
           },
           {
@@ -1042,7 +1043,7 @@ harkctl permissions doctor`,
             variant: "flag",
             caption: "notify flags",
             rows: [
-              { name: "--title", type: "string", detail: "Sender name. Defaults to `Hark`." },
+              { name: "--title", type: "string", detail: "Sender name. Defaults to `Sidetone`." },
               {
                 name: "--image",
                 type: "url",
@@ -1061,7 +1062,7 @@ harkctl permissions doctor`,
               {
                 name: "--project",
                 type: "string",
-                detail: "File the notification into a named project in the Hark app inbox.",
+                detail: "File the notification into a named project in the Sidetone app inbox.",
               },
               {
                 name: "--summary",
@@ -1079,7 +1080,7 @@ harkctl permissions doctor`,
                 name: "--app",
                 type: "app id",
                 detail:
-                  "Open this [web app](https://hark.fyi/docs#web-apps) in Hark when tapped; `--url` must stay on its origin.",
+                  "Open this [web app](https://sidetone.page/docs#web-apps) in Sidetone when tapped; `--url` must stay on its origin.",
               },
               {
                 name: "--idempotency-key",
@@ -1205,14 +1206,14 @@ fi`,
   },
   {
     id: "web-apps",
-    lead: "Open any HTTPS site you control full-screen in the Hark iPhone app. Hark hands the page a short-lived signed Hark pass, so your site can identify the viewer without building its own login.",
+    lead: "Open any HTTPS site you control full-screen in the Sidetone iPhone app. Sidetone hands the page a short-lived signed Sidetone pass, so your site can identify the viewer without building its own login.",
     subsections: [
       {
         id: "apps-register",
         blocks: [
           {
             kind: "p",
-            text: "Register an app with `harkctl apps create`. Registering the same URL again updates its name, icon, or project. Apps appear in the Hark iPhone app, which asks you to approve sign-in the first time one opens; you can revoke that approval or choose whether your name and email are shared at any time.",
+            text: "Register an app with `harkctl apps create`. Registering the same URL again updates its name, icon, or project. Apps appear in the Sidetone iPhone app, which asks you to approve sign-in the first time one opens; you can revoke that approval or choose whether your name and email are shared at any time.",
           },
           {
             kind: "code",
@@ -1235,15 +1236,15 @@ harkctl apps remove app_...`,
           {
             kind: "steps",
             items: [
-              "Inside the Hark app, your page calls `await window.hark.getToken()`, which resolves to a pass string. `window.hark` exists only in Hark; `window.hark.close()` returns to the app.",
-              "The page sends the pass to your server, which verifies it as an ES256 JWT against [the Hark JWKS](https://hark.fyi/.well-known/jwks.json) — for example with `jwtVerify` from `jose`.",
-              "Require issuer `https://hark.ryan.ceo` (passes keep this issuer after the move to hark.fyi), audience equal to your app's origin, `typ` `hark-pass+jwt`, and algorithm `ES256`, then start your own session.",
+              "Inside the Sidetone app, your page calls `await window.hark.getToken()`, which resolves to a pass string. `window.hark` exists only in Sidetone; `window.hark.close()` returns to the app.",
+              "The page sends the pass to your server, which verifies it as an ES256 JWT against [the Sidetone JWKS](https://sidetone.page/.well-known/jwks.json) — for example with `jwtVerify` from `jose`.",
+              "Require issuer `https://hark.ryan.ceo` (passes keep this issuer after the move to sidetone.page), audience equal to your app's origin, `typ` `hark-pass+jwt`, and algorithm `ES256`, then start your own session.",
             ],
           },
           {
             kind: "table",
             variant: "field",
-            caption: "Hark pass claims",
+            caption: "Sidetone pass claims",
             rows: [
               {
                 name: "sub",
@@ -1269,7 +1270,7 @@ harkctl apps remove app_...`,
               {
                 name: "app_id",
                 type: "string",
-                detail: "The Hark app ID the pass was issued for.",
+                detail: "The Sidetone app ID the pass was issued for.",
               },
               {
                 name: "name / email",
@@ -1313,7 +1314,7 @@ harkctl apps remove app_...`,
   },
   {
     id: "teams",
-    lead: "A team shares web apps and on-call groups between Hark accounts. Teams are free, with any number of members. Everyone keeps their own phone, inbox, and sign-in decisions; the team only decides what is shared.",
+    lead: "A team shares web apps and on-call groups between Sidetone accounts. Teams are free, with any number of members. Everyone keeps their own phone, inbox, and sign-in decisions; the team only decides what is shared.",
     subsections: [
       {
         id: "teams-roles",
@@ -1349,7 +1350,7 @@ harkctl apps remove app_...`,
           },
           {
             kind: "p",
-            text: "Transferring ownership (setting someone's role to `owner`) makes the previous owner an admin. Removing a member takes effect immediately: they stop receiving Hark passes for the team's apps and leave every rotation. Services of theirs that page the team's on-call groups pass to the team owner, so alerts keep arriving.",
+            text: "Transferring ownership (setting someone's role to `owner`) makes the previous owner an admin. Removing a member takes effect immediately: they stop receiving Sidetone passes for the team's apps and leave every rotation. Services of theirs that page the team's on-call groups pass to the team owner, so alerts keep arriving.",
           },
         ],
       },
@@ -1358,13 +1359,13 @@ harkctl apps remove app_...`,
         blocks: [
           {
             kind: "p",
-            text: "Owners and admins create invite links. Each link joins one person, expires after seven days, and can be revoked. Add an email to also push the invite to an existing Hark user with that address.",
+            text: "Owners and admins create invite links. Each link joins one person, expires after seven days, and can be revoked. Add an email to also push the invite to an existing Sidetone user with that address.",
           },
           {
             kind: "code",
             language: "bash",
             code: `harkctl teams invite team_... --email teammate@example.com --role member
-# { "invite": { ... }, "code": "…", "url": "https://hark.fyi/join/…" }`,
+# { "invite": { ... }, "code": "…", "url": "https://sidetone.page/join/…" }`,
           },
           {
             kind: "p",
@@ -1400,7 +1401,7 @@ harkctl apps remove app_...`,
         blocks: [
           {
             kind: "p",
-            text: "Hand your coding agent our standalone skill file at [hark.fyi/paging.md](https://hark.fyi/paging.md) and it will wire free iOS Critical Alert paging straight into your app. It is a plain Markdown `SKILL.md` that works with Claude Code, Codex, OpenCode, and any other agent.",
+            text: "Hand your coding agent our standalone skill file at [sidetone.page/paging.md](https://sidetone.page/paging.md) and it will wire free iOS Critical Alert paging straight into your app. It is a plain Markdown `SKILL.md` that works with Claude Code, Codex, OpenCode, and any other agent.",
           },
           {
             kind: "copy",
@@ -1426,7 +1427,7 @@ harkctl apps remove app_...`,
             kind: "code",
             language: "bash",
             code: `# Fetch or save as a local agent skill directly
-curl -fsSL https://hark.fyi/paging.md -o .agents/skills/hark-critical-alerts/SKILL.md`,
+curl -fsSL https://sidetone.page/paging.md -o .agents/skills/hark-critical-alerts/SKILL.md`,
           },
         ],
       },
@@ -1603,7 +1604,7 @@ harkctl page ocg_... "Cert expires in 20 days" --urgency low`,
           },
           {
             kind: "p",
-            text: "Every page uses Hark's alarm sound and one notification per page: a repeat replaces the alert on the phone instead of stacking, and still plays the sound. Repeats do not count against your notification rate limit. A page's `ringing` list shows who is still being re-alerted, with `ringCount` and `nextRingAt`.",
+            text: "Every page uses Sidetone's alarm sound and one notification per page: a repeat replaces the alert on the phone instead of stacking, and still plays the sound. Repeats do not count against your notification rate limit. A page's `ringing` list shows who is still being re-alerted, with `ringCount` and `nextRingAt`.",
           },
           {
             kind: "p",
@@ -1651,7 +1652,7 @@ harkctl oncall settings set --ring-until-ack on --ring-interval group`,
           },
           {
             kind: "note",
-            text: "Critical Alerts are live on iOS in Hark 1.4+. Enable them under On Call → Critical Alerts (and choose from 8 built-in alarm sounds) so high-urgency pages ring through Silent and Focus; when off, pages deliver as time-sensitive alerts.",
+            text: "Critical Alerts are live on iOS in Sidetone 1.4+. Enable them under On Call → Critical Alerts (and choose from 8 built-in alarm sounds) so high-urgency pages ring through Silent and Focus; when off, pages deliver as time-sensitive alerts.",
           },
         ],
       },
@@ -1672,7 +1673,7 @@ harkctl services update svc_... --oncall ocg_...`,
           },
           {
             kind: "p",
-            text: "Paste the webhook URL into the tool. Hark recognises what these send, with no template or glue code:",
+            text: "Paste the webhook URL into the tool. Sidetone recognises what these send, with no template or glue code:",
           },
           {
             kind: "bullets",
@@ -1681,9 +1682,9 @@ harkctl services update svc_... --oncall ocg_...`,
               "Prometheus Alertmanager: a receiver with `webhook_configs`.",
               "Datadog: the Webhooks integration. Its default payload works; the payload below adds a link, the monitor's priority, and a key that stays the same from trigger to recovery.",
               "Sentry: an internal integration's webhook, for metric alerts, issue alerts, and issues.",
-              "Amazon CloudWatch: an SNS topic with an HTTPS subscription to the URL. Hark confirms the subscription itself. Add the topic to the alarm's OK action as well, so a recovery resolves the page.",
-              "Anything that can send PagerDuty Events API payloads (v1 or v2) to a URL you choose. `acknowledge` events are ignored, because a person acknowledges a Hark page.",
-              "Anything else: Hark reads other JSON, form posts, and plain text for a title, a state, and a link on a best-effort basis.",
+              "Amazon CloudWatch: an SNS topic with an HTTPS subscription to the URL. Sidetone confirms the subscription itself. Add the topic to the alarm's OK action as well, so a recovery resolves the page.",
+              "Anything that can send PagerDuty Events API payloads (v1 or v2) to a URL you choose. `acknowledge` events are ignored, because a person acknowledges a Sidetone page.",
+              "Anything else: Sidetone reads other JSON, form posts, and plain text for a title, a state, and a link on a best-effort basis.",
             ],
           },
           { kind: "code", language: "json", code: DATADOG_PAYLOAD_TEMPLATE },
@@ -1693,7 +1694,7 @@ harkctl services update svc_... --oncall ocg_...`,
           },
           {
             kind: "p",
-            text: "The response says what Hark recognised and did: `format`, `action` (`trigger` or `resolve`), `pageId`, `deduplicated` when the report merged into an open page, and `resolved` on a recovery. A request that carries several alerts is handled up to the first 20. `harkctl services received svc_...` lists what arrived, newest first, with the format and the outcome.",
+            text: "The response says what Sidetone recognised and did: `format`, `action` (`trigger` or `resolve`), `pageId`, `deduplicated` when the report merged into an open page, and `resolved` on a recovery. A request that carries several alerts is handled up to the first 20. `harkctl services received svc_...` lists what arrived, newest first, with the format and the outcome.",
           },
           {
             kind: "note",
@@ -1706,7 +1707,7 @@ harkctl services update svc_... --oncall ocg_...`,
         blocks: [
           {
             kind: "p",
-            text: "From your own code, send Hark's JSON. A service connected to a group pages that group. Any other service pages when the payload names a group with `oncall`; the service owner must belong to the group's team. A request that pages cannot carry `deviceIds` or `response`.",
+            text: "From your own code, send Sidetone's JSON. A service connected to a group pages that group. Any other service pages when the payload names a group with `oncall`; the service owner must belong to the group's team. A request that pages cannot carry `deviceIds` or `response`.",
           },
           {
             kind: "code",
@@ -1721,7 +1722,7 @@ harkctl services update svc_... --oncall ocg_...`,
           },
           {
             kind: "p",
-            text: 'Give the problem a `dedupKey` (up to 200 characters): requests with the same key merge into the open page, and the `Idempotency-Key` header is used when it is absent. Send `"action": "resolve"` with the same key when the problem is over and Hark resolves the open page; `resolved` in the response says whether one was found.',
+            text: 'Give the problem a `dedupKey` (up to 200 characters): requests with the same key merge into the open page, and the `Idempotency-Key` header is used when it is absent. Send `"action": "resolve"` with the same key when the problem is over and Sidetone resolves the open page; `resolved` in the response says whether one was found.',
           },
           {
             kind: "code",
@@ -1901,7 +1902,7 @@ harkctl services update svc_... --oncall ocg_...`,
               {
                 method: "DELETE",
                 path: "/api/agent/devices/:id",
-                detail: "Remove a device until Hark next opens on it. `devices:write`.",
+                detail: "Remove a device until Sidetone next opens on it. `devices:write`.",
               },
               {
                 method: "GET",
@@ -1998,7 +1999,7 @@ harkctl services update svc_... --oncall ocg_...`,
                 method: "POST",
                 path: "/api/agent/feedback",
                 detail:
-                  "Report a Hark bug or send a request to the Hark team: `kind` (`bug`, `feature`, `question`, `other`), `message`, optional `context`. Any agent token; 5 an hour and 20 a day per account.",
+                  "Report a Sidetone bug or send a request to the Sidetone team: `kind` (`bug`, `feature`, `question`, `other`), `message`, optional `context`. Any agent token; 5 an hour and 20 a day per account.",
               },
               {
                 method: "GET",
@@ -2039,7 +2040,7 @@ harkctl tokens list   # needs --scope tokens:manage at login`,
             items: [
               "Answering prompts: an approval means a human approved, so agents can list and cancel prompts but never respond to them.",
               "Creating API tokens: a token that could mint tokens could grant itself any scope and outlive its own revocation. Agents can list and revoke tokens with `tokens:manage`.",
-              "App sign-in: approving sign-in, issuing Hark passes, and choosing whether your name and email are shared stay on the phone. Moving an app's URL to a new origin clears its approval.",
+              "App sign-in: approving sign-in, issuing Sidetone passes, and choosing whether your name and email are shared stay on the phone. Moving an app's URL to a new origin clears its approval.",
               "Registering devices, which needs the iPhone's push token.",
               "Accepting a team invite: joining a team is your decision.",
               "Acknowledging or escalating a page: an acknowledgement tells the team a person is on it.",
@@ -2061,7 +2062,7 @@ harkctl tokens list   # needs --scope tokens:manage at login`,
   },
   {
     id: "mcp",
-    lead: "Hark is also a remote MCP server, so Claude, OpenCode, Cursor, and other MCP clients can use every agent API operation as a tool. It signs in with OAuth: there is no token to paste.",
+    lead: "Sidetone is also a remote MCP server, so Claude, OpenCode, Cursor, and other MCP clients can use every agent API operation as a tool. It signs in with OAuth: there is no token to paste.",
     subsections: [
       {
         id: "mcp-connect",
@@ -2081,7 +2082,7 @@ harkctl tokens list   # needs --scope tokens:manage at login`,
             code: `{
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
-    "hark": { "type": "remote", "url": "${MCP_SERVER_URL}" }
+    "sidetone": { "type": "remote", "url": "${MCP_SERVER_URL}" }
   }
 }`,
           },
@@ -2092,14 +2093,14 @@ harkctl tokens list   # needs --scope tokens:manage at login`,
           {
             kind: "code",
             language: "bash",
-            code: `claude mcp add --transport http hark ${MCP_SERVER_URL}`,
+            code: `claude mcp add --transport http sidetone ${MCP_SERVER_URL}`,
           },
           {
             kind: "code",
             language: "json",
             code: `{
   "mcpServers": {
-    "hark": { "url": "${MCP_SERVER_URL}" }
+    "sidetone": { "url": "${MCP_SERVER_URL}" }
   }
 }`,
           },
@@ -2111,9 +2112,9 @@ harkctl tokens list   # needs --scope tokens:manage at login`,
           {
             kind: "steps",
             items: [
-              "Your client calls the server, gets `401` with a `resource_metadata` pointer, and registers itself with Hark (dynamic client registration).",
-              "Your browser opens Hark's consent page. Sign in with Apple or Google if needed.",
-              "Review what the client asks for, untick anything you do not want, and approve. Hark remembers your answer for that client and set of permissions.",
+              "Your client calls the server, gets `401` with a `resource_metadata` pointer, and registers itself with Sidetone (dynamic client registration).",
+              "Your browser opens Sidetone's consent page. Sign in with Apple or Google if needed.",
+              "Review what the client asks for, untick anything you do not want, and approve. Sidetone remembers your answer for that client and set of permissions.",
               "The client receives a one-hour access token for `/mcp`, plus a refresh token if you left Stay connected ticked.",
             ],
           },

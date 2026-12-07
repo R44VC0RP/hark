@@ -18,9 +18,9 @@ export type SourceToolId =
   | "pagerduty"
   | "other";
 
-/** What Hark calls each payload it recognises (`format` on a received request). */
+/** What Sidetone calls each payload it recognises (`format` on a received request). */
 export const FORMAT_NAMES: Record<string, string> = {
-  hark: "Hark's own JSON",
+  hark: "Sidetone's own JSON",
   grafana: "Grafana",
   alertmanager: "Alertmanager",
   datadog: "Datadog",
@@ -40,7 +40,7 @@ interface StepContext {
 interface SourceTool {
   id: SourceToolId;
   name: string;
-  /** The vendor page the steps were checked against; for "anything else", Hark's own docs. */
+  /** The vendor page the steps were checked against; for "anything else", Sidetone's own docs. */
   docs: string;
   steps: (context: StepContext) => [React.ReactNode, React.ReactNode, React.ReactNode];
   /** One line under the steps: what happens when the alert recovers, or a caveat. */
@@ -70,7 +70,7 @@ export const SOURCE_TOOLS: SourceTool[] = [
         or in a notification policy.
       </>,
     ],
-    note: "Test, in the contact point's form, sends Hark a test notification. When an alert recovers, the page resolves itself.",
+    note: "Test, in the contact point's form, sends Sidetone a test notification. When an alert recovers, the page resolves itself.",
   },
   {
     id: "alertmanager",
@@ -140,7 +140,7 @@ export const SOURCE_TOOLS: SourceTool[] = [
         In an alert, add the action <b>Send a notification via</b> your integration.
       </>,
     ],
-    note: "A metric alert that recovers resolves its page. An issue alert reports only when it fires, so resolve those pages in Hark, or also send the integration's issue webhooks and resolving the issue in Sentry does it.",
+    note: "A metric alert that recovers resolves its page. An issue alert reports only when it fires, so resolve those pages in Sidetone, or also send the integration's issue webhooks and resolving the issue in Sentry does it.",
   },
   {
     id: "cloudwatch",
@@ -154,7 +154,7 @@ export const SOURCE_TOOLS: SourceTool[] = [
         <Address url={url} />
       </>,
       <>
-        Hark confirms the subscription by itself. Within a minute it stops showing{" "}
+        Sidetone confirms the subscription by itself. Within a minute it stops showing{" "}
         <InlineCode>PendingConfirmation</InlineCode>.
       </>,
       <>
@@ -180,7 +180,7 @@ export const SOURCE_TOOLS: SourceTool[] = [
       </>,
       <>Keep the integration key the tool asks for, and trigger an alert.</>,
     ],
-    note: "For any tool that already speaks PagerDuty's Events API, version 1 or 2. Trigger events open a page and resolve events close it. Acknowledge events are ignored: a person acknowledges a page in Hark.",
+    note: "For any tool that already speaks PagerDuty's Events API, version 1 or 2. Trigger events open a page and resolve events close it. Acknowledge events are ignored: a person acknowledges a page in Sidetone.",
   },
   {
     id: "other",
@@ -192,7 +192,7 @@ export const SOURCE_TOOLS: SourceTool[] = [
         <Address url={url} />
       </>,
       <>
-        For full control, send Hark's own JSON:
+        For full control, send Sidetone's own JSON:
         <CodeBlock
           className="mt-2"
           code={`curl -X POST ${url} \\\n  -H 'Content-Type: application/json' \\\n  -d '{ "title": "Disk almost full", "body": "db-1 is at 92%", "dedupKey": "db-1-disk" }'`}
@@ -212,7 +212,7 @@ export const SOURCE_TOOLS: SourceTool[] = [
         </span>
       </>,
     ],
-    note: "Hark reads what it can from other payloads and tells you what it recognised.",
+    note: "Sidetone reads what it can from other payloads and tells you what it recognised.",
   },
 ];
 
@@ -276,7 +276,7 @@ export function ToolSteps({
         {current.note}{" "}
         <a className="link" href={current.docs} rel="noopener noreferrer" target="_blank">
           {current.id === "other"
-            ? "Hark's docs"
+            ? "Sidetone's docs"
             : `${current.id === "pagerduty" ? "Alertmanager" : current.name}'s docs`}
         </a>
       </p>

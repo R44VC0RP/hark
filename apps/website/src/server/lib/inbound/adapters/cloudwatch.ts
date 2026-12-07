@@ -149,7 +149,10 @@ export const cloudwatch: InboundAdapter = {
         return { kind: "handshake", confirmUrl };
       }
       case "UnsubscribeConfirmation":
-        return { kind: "ignored", reason: "Hark does not act on SNS unsubscribe confirmations." };
+        return {
+          kind: "ignored",
+          reason: "Sidetone does not act on SNS unsubscribe confirmations.",
+        };
       case "Notification":
         return notification(envelope);
       default:

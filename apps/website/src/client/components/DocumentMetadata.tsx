@@ -68,9 +68,9 @@ export function DocumentMetadata() {
     document.head.append(
       meta("description", seo.description),
       meta("robots", robots),
-      meta("application-name", "Hark"),
+      meta("application-name", "Sidetone"),
       meta("og:type", seo.type ?? "website", true),
-      meta("og:site_name", "Hark", true),
+      meta("og:site_name", "Sidetone", true),
       meta("og:locale", "en_US", true),
       meta("og:title", seo.title, true),
       meta("og:description", seo.description, true),

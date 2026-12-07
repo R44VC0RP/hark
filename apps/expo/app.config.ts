@@ -18,18 +18,19 @@ const criticalAlerts = process.env.HARK_CRITICAL_ALERTS === "1";
  * hands them over too); this flag only adds the entitlement.
  */
 const associatedDomains = process.env.HARK_ASSOCIATED_DOMAINS === "1";
+const bundleIdentifier = process.env.HARK_IOS_BUNDLE_ID?.trim() || "page.sidetone.app";
 
 export default ({ config: _config }: ConfigContext): ExpoConfig => ({
-  name: "Hark",
+  name: "Sidetone",
   slug: "hark",
-  version: "1.4.1",
+  version: "1.4.2",
   icon: "./assets/icon.png",
-  scheme: "hark",
+  scheme: ["sidetone", "hark"],
   orientation: "portrait",
   userInterfaceStyle: "light",
   platforms: ["ios"],
   ios: {
-    bundleIdentifier: "ceo.ryan.hark",
+    bundleIdentifier,
     ...(process.env.HARK_IOS_BUILD_NUMBER
       ? { buildNumber: process.env.HARK_IOS_BUILD_NUMBER }
       : {}),
@@ -40,6 +41,8 @@ export default ({ config: _config }: ConfigContext): ExpoConfig => ({
     ...(associatedDomains
       ? {
           associatedDomains: [
+            "applinks:sidetone.page",
+            "applinks:www.sidetone.page",
             "applinks:hark.fyi",
             "applinks:www.hark.fyi",
             "applinks:hark.ryan.ceo",
@@ -190,8 +193,8 @@ export default ({ config: _config }: ConfigContext): ExpoConfig => ({
     [
       "expo-widgets",
       {
-        bundleIdentifier: "ceo.ryan.hark.widgets",
-        groupIdentifier: "group.ceo.ryan.hark",
+        bundleIdentifier: `${bundleIdentifier}.widgets`,
+        groupIdentifier: `group.${bundleIdentifier}`,
         enablePushNotifications: true,
         frequentUpdates: true,
       },

@@ -198,7 +198,7 @@ export default function TeamScreen() {
       try {
         const result = simulatorPreview
           ? {
-              url: "https://hark.fyi/join/preview-invite-code",
+              url: "https://sidetone.page/join/preview-invite-code",
               invite: {
                 ...(previewTeamInvites[0] as TeamInviteDto),
                 id: `inv_preview${Date.now().toString(36)}`,
@@ -213,7 +213,7 @@ export default function TeamScreen() {
         setInvites((current) => [result.invite, ...current]);
         setInviting(false);
         await Share.share({
-          message: `Join ${team.name} on Hark: ${result.url}`,
+          message: `Join ${team.name} on Sidetone: ${result.url}`,
         });
       } catch (cause) {
         alertFailure("Couldn’t Create Invite", cause);

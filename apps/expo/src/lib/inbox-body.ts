@@ -87,7 +87,15 @@ export function isHttpUrl(value: string): boolean {
  * web page must never drive the app's own routes or point a dev build at a
  * remote bundle, so these are dropped outright.
  */
-const SELF_SCHEMES = new Set(["hark:", "ceo.ryan.hark:", "exp+hark:", "exp:", "exps:"]);
+const SELF_SCHEMES = new Set([
+  "sidetone:",
+  "hark:",
+  "page.sidetone.app:",
+  "ceo.ryan.hark:",
+  "exp+hark:",
+  "exp:",
+  "exps:",
+]);
 const DEV_LAUNCHER_HOST = "expo-development-client";
 
 /** True for URLs that point back into Hark or at the Expo dev launcher. */
@@ -155,7 +163,7 @@ export async function openExternalLink(
   const label = linkDestinationLabel(validated.data);
   if (!label) return false;
   if (isSelfUrl(validated.data)) {
-    console.warn(`Hark ignored a link back into the app (${label})`);
+    console.warn(`Sidetone ignored a link back into the app (${label})`);
     return false;
   }
   if (options.confirmHttp || !isHttpUrl(validated.data)) {

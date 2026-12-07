@@ -231,7 +231,7 @@ export function TeamPageDetail() {
                   ) : null}
                   {page.app && !page.url ? (
                     <span className="text-small text-fg-muted">
-                      Opens {page.app.name} in the Hark app.
+                      Opens {page.app.name} in the Sidetone app.
                     </span>
                   ) : null}
                 </div>

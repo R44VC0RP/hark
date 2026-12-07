@@ -29,7 +29,7 @@ export const SITE_FRAME = "mx-auto w-full max-w-6xl px-6";
 const navLink = "text-ink-muted transition-colors duration-150 hover:text-white";
 
 /**
- * The Hark mark, linking home. On the homepage itself (where the link would
+ * The Sidetone mark, linking home. On the homepage itself (where the link would
  * go nowhere) it flips the Halloween theme instead, with a bat swarm.
  */
 export function Brand() {
@@ -51,7 +51,7 @@ export function Brand() {
       <span aria-hidden="true" className="relative size-[18px] rounded-[5px] bg-white">
         <span className="absolute -top-[3px] -right-[3px] size-[8px] rounded-full bg-mint ring-2 ring-paper" />
       </span>
-      Hark
+      Sidetone
     </Link>
   );
 }
@@ -59,7 +59,7 @@ export function Brand() {
 type NavPage = "docs";
 
 /**
- * Site header: the Hark mark, Docs, and a session-aware action (Open
+ * Site header: the Sidetone mark, Docs, and a session-aware action (Open
  * dashboard when signed in, a Sign in menu otherwise). Narrow screens keep
  * both, a little smaller and closer together.
  */
@@ -210,7 +210,7 @@ export function SiteFooter({ className = PAGE_COLUMN }: { className?: string }) 
   return (
     <footer className={className}>
       <div className="flex flex-wrap justify-between gap-4 border-t border-line pt-6 pb-9 text-sm text-ink-faint">
-        <span>© 2026 Hark</span>
+        <span>© 2026 Sidetone</span>
         <nav aria-label="Footer" className="flex flex-wrap gap-[22px]">
           <Link className="transition-colors hover:text-white" to="/docs">
             Docs

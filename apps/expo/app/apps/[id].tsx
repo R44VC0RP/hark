@@ -127,7 +127,7 @@ export default function AppInfoSheet() {
     if (!app) return;
     Alert.alert(
       `Stop Signing In to ${app.name}?`,
-      `Hark will stop sending passes to ${hostOf(app.origin)}. You’ll be asked again the next time you open it.`,
+      `Sidetone will stop sending passes to ${hostOf(app.origin)}. You’ll be asked again the next time you open it.`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -222,7 +222,7 @@ export default function AppInfoSheet() {
       app.team ? `Remove ${app.name} from ${app.team.name}?` : `Remove ${app.name}?`,
       app.team
         ? `It disappears for everyone on ${app.team.name}. Agents can add it again later.`
-        : "It disappears from Hark on every device. Agents can add it again later.",
+        : "It disappears from Sidetone on every device. Agents can add it again later.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -297,7 +297,7 @@ export default function AppInfoSheet() {
                 </View>
               </View>
               <Button
-                accessibilityHint="Opens the app, signed in with Hark"
+                accessibilityHint="Opens the app, signed in with Sidetone"
                 accessibilityLabel={`Open ${app.name}`}
                 onPress={open}
                 style={stacked ? styles.openStacked : null}
@@ -320,15 +320,15 @@ export default function AppInfoSheet() {
               />
               <LabeledRow
                 label="Sign-In"
-                value={consented ? "Signed in with Hark" : "Asks before signing in"}
+                value={consented ? "Signed in with Sidetone" : "Asks before signing in"}
               />
             </Section>
 
             <Section
-              footer={`Hark gives ${app.name} a private ID made just for this app. Name and email are shared only when they are on.`}
+              footer={`Sidetone gives ${app.name} a private ID made just for this app. Name and email are shared only when they are on.`}
               title={`Shared with ${app.name}`}
             >
-              <LabeledRow label="Hark ID" value="Always" />
+              <LabeledRow label="Sidetone ID" value="Always" />
               <SwitchRow
                 disabled={saving}
                 onValueChange={(value) => void updateSharing({ shareName: value })}

@@ -2,6 +2,7 @@
 module.exports = {
   type: "notification-service",
   name: "HarkNotificationService",
+  bundleIdentifier: ".notification-service",
   deploymentTarget: "16.4",
   frameworks: ["UserNotifications", "Intents"],
   entitlements: {

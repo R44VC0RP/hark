@@ -14,6 +14,7 @@ import { db } from "../db";
 import { device, liveActivity, liveActivityDelivery, user as userTable } from "../db/schema";
 import { track } from "../lib/analytics";
 import { getBilling } from "../lib/billing";
+import { allowedApnsBundleIds, defaultLegacyApnsBundleId } from "../lib/bundle-ids";
 import { newId } from "../lib/id";
 import { buildWelcomePushMessages, sendPushMessages } from "../lib/push";
 import { encryptLiveActivityToken } from "../lib/token";
@@ -45,7 +46,7 @@ function mayClaimDevice(
 }
 
 const deviceOwnedElsewhereError =
-  "This device is registered to another Hark account. Sign out of Hark there first.";
+  "This device is registered to another Sidetone account. Sign out of Sidetone there first.";
 
 function toDto(row: typeof device.$inferSelect): DeviceDto {
   return {
@@ -246,7 +247,7 @@ export const devicesRoute = new Hono<AuthedEnv>()
       return c.json(
         {
           error:
-            "Activity token association is ambiguous; reopen Hark after other pending starts resolve.",
+            "Activity token association is ambiguous; reopen Sidetone after other pending starts resolve.",
         },
         409,
       );
@@ -259,6 +260,13 @@ export const devicesRoute = new Hono<AuthedEnv>()
     if (!parsed.success) {
       return c.json({ error: "Invalid device registration", issues: parsed.error.issues }, 400);
     }
+    if (
+      parsed.data.bundleId !== undefined &&
+      !allowedApnsBundleIds().includes(parsed.data.bundleId)
+    ) {
+      return c.json({ error: "Invalid device bundle identifier" }, 400);
+    }
+    const defaultBundleId = defaultLegacyApnsBundleId();
     const existing = await db
       .select({
         id: device.id,
@@ -312,6 +320,7 @@ export const devicesRoute = new Hono<AuthedEnv>()
           expoPushToken: parsed.data.expoPushToken,
           apnsToken: parsed.data.apnsToken ?? null,
           platform: "ios",
+          bundleId: parsed.data.bundleId ?? defaultBundleId,
           deviceName: parsed.data.deviceName ?? null,
           interactionSchemaVersion: parsed.data.interactionSchemaVersion ?? null,
           liveActivityInteractionVersion: parsed.data.liveActivityInteractionVersion ?? null,
@@ -329,6 +338,8 @@ export const devicesRoute = new Hono<AuthedEnv>()
             interactionSchemaVersion: parsed.data.interactionSchemaVersion ?? null,
             liveActivityInteractionVersion: parsed.data.liveActivityInteractionVersion ?? null,
             // Older builds omit it; keep the last report rather than forgetting it.
+            ...(parsed.data.bundleId ? { bundleId: parsed.data.bundleId } : {}),
+            ...(ownerChanged && !parsed.data.bundleId ? { bundleId: defaultBundleId } : {}),
             ...(parsed.data.criticalAlerts ? { criticalAlerts: parsed.data.criticalAlerts } : {}),
             ...(ownerChanged && !parsed.data.criticalAlerts ? { criticalAlerts: null } : {}),
             active: true,

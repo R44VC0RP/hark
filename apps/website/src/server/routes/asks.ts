@@ -401,7 +401,7 @@ export const asksAgentRoute = new Hono<AgentEnv>()
             kind: "limited",
             retryAfterSeconds: undelivered.retryAfterSeconds,
             body: {
-              error: `None of this account's last ${ASK_QUOTAS.undeliveredAsksPerDay} asks reached an iPhone, so new asks are paused for now. Ask the user to open Hark on their iPhone, sign in and allow notifications; meanwhile ask in the chat.`,
+              error: `None of this account's last ${ASK_QUOTAS.undeliveredAsksPerDay} asks reached an iPhone, so new asks are paused for now. Ask the user to open Sidetone on their iPhone, sign in and allow notifications; meanwhile ask in the chat.`,
               code: "no_device_reached",
               retryAfterSeconds: undelivered.retryAfterSeconds,
             },
@@ -935,7 +935,7 @@ export const uploadsAgentRoute = new Hono<UploadEnv>()
       c.header("Retry-After", String(STORAGE_RETRY_AFTER_SECONDS));
       return c.json(
         {
-          error: "Storing the file failed on Hark's side. Upload it again in a few seconds.",
+          error: "Storing the file failed on Sidetone's side. Upload it again in a few seconds.",
           code: "storage_unavailable",
         },
         503,

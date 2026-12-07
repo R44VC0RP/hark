@@ -24,7 +24,7 @@ export function VerdictLiveActivityStyle(
   const detail = props.privacyMode === "private" ? undefined : props.detail;
   const interaction = props.interaction;
   const isPending = interaction?.state === "pending";
-  const header = isPending ? "\u201CHark\u201D requests approval" : status;
+  const header = isPending ? "\u201CSidetone\u201D requests approval" : status;
   const prompt = isPending && interaction ? interaction.prompt : detail;
   const previewInteraction = props.labInteractionPreview === true;
   const harkInteractionId =

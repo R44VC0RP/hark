@@ -77,7 +77,7 @@ async function requestPage(url: URL, deadline: number): Promise<Hop> {
         method: "GET",
         headers: {
           accept: "text/html,application/xhtml+xml",
-          "user-agent": "Hark/1.0 (+https://hark.fyi)",
+          "user-agent": "Sidetone/1.0 (+https://sidetone.page)",
         },
         lookup,
         signal: AbortSignal.timeout(remaining),

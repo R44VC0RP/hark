@@ -126,8 +126,8 @@ export function CliAuthorize() {
           ) : !session ? (
             <div className="mt-6">
               <p className="mb-5 text-[15px] leading-relaxed text-ink-muted">
-                Sign in to choose whether this client may access your Hark account. Signing in does
-                not authorize it.
+                Sign in to choose whether this client may access your Sidetone account. Signing in
+                does not authorize it.
               </p>
               <div className="flex flex-wrap gap-3">
                 <AppleButton onClick={() => void signInWithApple(callbackURL)} />
@@ -209,8 +209,9 @@ function AuthorizationDetails({
   return (
     <div className="mt-6">
       <p className="mb-4 text-[15px] leading-relaxed text-ink-muted">
-        This gives a program on another computer access to your Hark account. Only continue if you
-        started it yourself, just now, with <span className="font-mono">harkctl auth login</span>.
+        This gives a program on another computer access to your Sidetone account. Only continue if
+        you started it yourself, just now, with{" "}
+        <span className="font-mono">harkctl auth login</span>.
       </p>
       <div className="rounded-2xl bg-panel p-4">
         <p className="text-[13px] text-ink-faint">Program asking for access</p>

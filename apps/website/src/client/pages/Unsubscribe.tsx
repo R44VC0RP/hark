@@ -15,7 +15,7 @@ const heading =
 const copy = "mt-3 text-[15px] leading-relaxed text-ink-muted";
 
 /**
- * `/unsubscribe?u=&t=`: opt out of (or back into) Hark product emails from
+ * `/unsubscribe?u=&t=`: opt out of (or back into) Sidetone product emails from
  * the signed link in an email. Nothing changes until the button is pressed,
  * so link scanners that open the page don't unsubscribe anyone.
  */
@@ -74,14 +74,14 @@ export function Unsubscribe() {
             <>
               <h1 className={heading}>This unsubscribe link doesn't work</h1>
               <p className={copy}>
-                Use the link from the bottom of a Hark email, or email{" "}
-                <a className={textLink} href="mailto:support@hark.fyi">
-                  support@hark.fyi
+                Use the link from the bottom of a Sidetone email, or email{" "}
+                <a className={textLink} href="mailto:support@sidetone.page">
+                  support@sidetone.page
                 </a>{" "}
                 and we'll take you off the list.
               </p>
               <Link className={`${secondaryButton} mt-6 h-11`} to="/">
-                Go to Hark
+                Go to Sidetone
               </Link>
             </>
           ) : null}
@@ -95,7 +95,7 @@ export function Unsubscribe() {
 
           {state.kind === "ready" && !state.subscription.unsubscribed ? (
             <>
-              <h1 className={heading}>Unsubscribe from Hark emails?</h1>
+              <h1 className={heading}>Unsubscribe from Sidetone emails?</h1>
               <p className={copy}>
                 {state.subscription.email} will stop getting product updates and announcements.
                 Notifications on your iPhone aren't affected.
@@ -115,8 +115,8 @@ export function Unsubscribe() {
             <>
               <h1 className={heading}>You're unsubscribed</h1>
               <p className={copy}>
-                {state.subscription.email} won't get Hark product emails anymore. Notifications on
-                your iPhone keep working.
+                {state.subscription.email} won't get Sidetone product emails anymore. Notifications
+                on your iPhone keep working.
               </p>
               <button
                 className={`${secondaryButton} mt-6 h-11 w-full`}

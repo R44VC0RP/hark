@@ -9,6 +9,7 @@ const transport = vi.hoisted(() => ({
     APPLE_TEAM_ID: "TEAM123",
     APNS_PRIVATE_KEY: "",
     APNS_BUNDLE_ID: "ceo.ryan.hark",
+    LEGACY_APNS_BUNDLE_IDS: undefined as string | undefined,
     APNS_ENVIRONMENT: "sandbox" as const,
   },
 }));
@@ -171,5 +172,60 @@ describe("Live Activity APNs payloads", () => {
     expect(request.close).toHaveBeenCalledOnce();
     expect(client.close).toHaveBeenCalledOnce();
     expect(client.destroy).toHaveBeenCalledOnce();
+  });
+
+  it("uses per-device bundleId or falls back to legacy bundleId for null rows", async () => {
+    const capturedHeaders: Array<Record<string, string>> = [];
+    transport.connect.mockImplementation(() => {
+      const req = new EventEmitter() as EventEmitter & {
+        close: ReturnType<typeof vi.fn>;
+        end: ReturnType<typeof vi.fn>;
+      };
+      req.close = vi.fn();
+      req.end = vi.fn(() => {
+        req.emit("response", { ":status": 200, "apns-id": "id-1" });
+        req.emit("end");
+      });
+      const client = new EventEmitter() as EventEmitter & {
+        close: ReturnType<typeof vi.fn>;
+        destroy: ReturnType<typeof vi.fn>;
+        request: ReturnType<typeof vi.fn>;
+        setTimeout: ReturnType<typeof vi.fn>;
+      };
+      client.close = vi.fn();
+      client.destroy = vi.fn();
+      client.setTimeout = vi.fn(() => client);
+      client.request = vi.fn((headers: Record<string, string>) => {
+        capturedHeaders.push(headers);
+        return req;
+      });
+      return client;
+    });
+
+    const prevPrimary = transport.env.APNS_BUNDLE_ID;
+    const prevLegacy = transport.env.LEGACY_APNS_BUNDLE_IDS;
+    transport.env.APNS_BUNDLE_ID = "page.sidetone.app";
+    transport.env.LEGACY_APNS_BUNDLE_IDS = "ceo.ryan.hark";
+    try {
+      await sendLiveActivityPush(
+        "aa".repeat(32),
+        "sandbox",
+        { event: "update", props, timestamp: 100 },
+        10,
+        null,
+      );
+      await sendLiveActivityPush(
+        "bb".repeat(32),
+        "sandbox",
+        { event: "update", props, timestamp: 100 },
+        10,
+        "page.sidetone.app",
+      );
+      expect(capturedHeaders[0]?.["apns-topic"]).toBe("ceo.ryan.hark.push-type.liveactivity");
+      expect(capturedHeaders[1]?.["apns-topic"]).toBe("page.sidetone.app.push-type.liveactivity");
+    } finally {
+      transport.env.APNS_BUNDLE_ID = prevPrimary;
+      transport.env.LEGACY_APNS_BUNDLE_IDS = prevLegacy;
+    }
   });
 });

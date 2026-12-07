@@ -244,7 +244,7 @@ export default function WebAppScreen() {
     if (!app) return;
     Alert.alert(
       `Stop Signing In to ${app.name}?`,
-      `Hark will stop sending passes to ${new URL(app.origin).host}. Its saved data on this ${deviceNoun} is cleared too.`,
+      `Sidetone will stop sending passes to ${new URL(app.origin).host}. Its saved data on this ${deviceNoun} is cleared too.`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -279,9 +279,9 @@ export default function WebAppScreen() {
     ActionSheetIOS.showActionSheetWithOptions(
       {
         title: app.name,
-        message: `Signed in with Hark on ${new URL(app.origin).host}`,
+        message: `Signed in with Sidetone on ${new URL(app.origin).host}`,
         options: [
-          "Back to Hark",
+          "Back to Sidetone",
           "Reload",
           "Open in Safari",
           "App Info",
@@ -367,7 +367,7 @@ export default function WebAppScreen() {
             Alert.alert(
               web ? `This Link Leaves ${appName}` : "Open in Another App?",
               web
-                ? `It opens ${label} in Safari. Your Hark sign-in stays with ${signInHost}.`
+                ? `It opens ${label} in Safari. Your Sidetone sign-in stays with ${signInHost}.`
                 : `${appName} wants to open ${target}`,
               [
                 { text: `Stay in ${appName}`, style: "cancel", onPress: () => resolve(false) },
@@ -431,8 +431,8 @@ export default function WebAppScreen() {
           // Everyone else opens the menu with a two-finger hold on the page.
           <View
             accessibilityActions={[{ name: "activate" }]}
-            accessibilityHint="Shows Hark options"
-            accessibilityLabel="Hark menu"
+            accessibilityHint="Shows Sidetone options"
+            accessibilityLabel="Sidetone menu"
             accessibilityRole="button"
             accessible
             onAccessibilityAction={(event) => {
@@ -447,8 +447,8 @@ export default function WebAppScreen() {
             VoiceOver; people open the menu with a two-finger hold on the page.
           */
           <Pressable
-            accessibilityHint="Shows Hark options"
-            accessibilityLabel="Hark menu"
+            accessibilityHint="Shows Sidetone options"
+            accessibilityLabel="Sidetone menu"
             accessibilityRole="button"
             delayLongPress={400}
             onLongPress={showMenu}
@@ -459,7 +459,7 @@ export default function WebAppScreen() {
         <WebView
           allowsBackForwardNavigationGestures={canGoBack}
           allowsInlineMediaPlayback
-          applicationNameForUserAgent="Hark"
+          applicationNameForUserAgent="Sidetone"
           // Edge to edge, WebKit gets the real safe area, so the page's
           // env(safe-area-inset-*) values are the device's, not 0.
           automaticallyAdjustContentInsets={!edgeToEdge}

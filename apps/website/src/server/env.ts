@@ -33,6 +33,8 @@ const envSchema = z.object({
   APPLE_SIGN_IN_SERVICE_ID: z.string().optional(),
   /** Native App ID / bundle identifier. This is also the native token audience. */
   APPLE_SIGN_IN_BUNDLE_ID: z.string().min(1).default("ceo.ryan.hark"),
+  /** Earlier native App IDs / bundle identifiers (comma-separated) accepted during migration. */
+  LEGACY_APPLE_SIGN_IN_BUNDLE_IDS: z.string().trim().optional(),
   APPLE_SIGN_IN_KEY_ID: z.string().optional(),
   /** Sign in with Apple .p8 key. Accepts PEM text (with \n) or base64-encoded PEM. */
   APPLE_SIGN_IN_PRIVATE_KEY: z.string().optional(),
@@ -43,6 +45,8 @@ const envSchema = z.object({
   APPLE_TEAM_ID: z.string().optional(),
   APNS_PRIVATE_KEY: z.string().optional(),
   APNS_BUNDLE_ID: z.string().min(1).default("ceo.ryan.hark"),
+  /** Earlier iOS bundle identifiers (comma-separated) kept active for APNs topics and AASA. */
+  LEGACY_APNS_BUNDLE_IDS: z.string().trim().optional(),
   APNS_ENVIRONMENT: z.enum(["sandbox", "production"]).default("sandbox"),
   /**
    * Optional Hark webhook URL (a service on the operator's account) that gets

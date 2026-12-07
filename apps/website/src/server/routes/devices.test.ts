@@ -103,7 +103,7 @@ describe("POST /api/devices onboarding", () => {
     expect(sent[0]).toMatchObject({
       to: "ExponentPushToken[welcome-a]",
       title: "Ryan",
-      body: "hey! my name is ryan and I made hark!",
+      body: "hey! my name is ryan and I made sidetone!",
       data: {
         sourceName: "Ryan",
         url: "https://x.com/ryanvogel",
@@ -111,11 +111,11 @@ describe("POST /api/devices onboarding", () => {
     });
     expect(sent[1]).toMatchObject({
       body: "easily send notifications via a webhook",
-      data: { url: "https://hark.fyi" },
+      data: { url: "https://sidetone.page" },
     });
     expect(sent[2]).toMatchObject({
       body: "get started here (click me)",
-      data: { url: "https://hark.fyi" },
+      data: { url: "https://sidetone.page" },
     });
 
     const refresh = await register("ExponentPushToken[welcome-a]");
@@ -303,5 +303,92 @@ describe("POST /api/devices/live-activity/update-token", () => {
       .where(eq(schema.liveActivityDelivery.id, "lad_new"));
     expect(oldRow?.status).toBe("ended");
     expect(newRow?.status).toBe("active");
+  });
+});
+
+describe("dual-bundle device registration and AASA", () => {
+  it("validates bundleId against primary + legacy allowlist and preserves existing bundleId when omitted", async () => {
+    const { env } = await import("../env");
+    const prevPrimary = env.APNS_BUNDLE_ID;
+    const prevLegacy = env.LEGACY_APNS_BUNDLE_IDS;
+    const prevTeam = env.APPLE_TEAM_ID;
+    env.APNS_BUNDLE_ID = "page.sidetone.app";
+    env.LEGACY_APNS_BUNDLE_IDS = "ceo.ryan.hark, page.sidetone.app, ceo.ryan.hark";
+    env.APPLE_TEAM_ID = "9G68SMNHEU";
+    try {
+      await db
+        .update(schema.user)
+        .set({ welcomeNotificationSentAt: new Date() })
+        .where(eq(schema.user.id, "welcome_user"));
+
+      const spoofed = await app.request("/api/devices", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expoPushToken: "ExponentPushToken[spoofed]",
+          platform: "ios",
+          bundleId: "com.evil.app",
+        }),
+      });
+      expect(spoofed.status).toBe(400);
+
+      const legacy = await app.request("/api/devices", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expoPushToken: "ExponentPushToken[legacy-dev]",
+          platform: "ios",
+        }),
+      });
+      expect(legacy.status).toBe(201);
+      const [legacyRow] = await db
+        .select({ bundleId: schema.device.bundleId })
+        .from(schema.device)
+        .where(eq(schema.device.expoPushToken, "ExponentPushToken[legacy-dev]"));
+      expect(legacyRow?.bundleId).toBe("ceo.ryan.hark");
+
+      const modern = await app.request("/api/devices", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expoPushToken: "ExponentPushToken[sidetone-dev]",
+          platform: "ios",
+          bundleId: "page.sidetone.app",
+        }),
+      });
+      expect(modern.status).toBe(201);
+      // Re-registering without bundleId leaves stored bundleId untouched.
+      const refresh = await app.request("/api/devices", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expoPushToken: "ExponentPushToken[sidetone-dev]",
+          platform: "ios",
+        }),
+      });
+      expect(refresh.status).toBe(201);
+      const [modernRow] = await db
+        .select({ bundleId: schema.device.bundleId })
+        .from(schema.device)
+        .where(eq(schema.device.expoPushToken, "ExponentPushToken[sidetone-dev]"));
+      expect(modernRow?.bundleId).toBe("page.sidetone.app");
+
+      const aasa = await app.request("/.well-known/apple-app-site-association");
+      expect(aasa.status).toBe(200);
+      expect(await aasa.json()).toEqual({
+        applinks: {
+          details: [
+            {
+              appIDs: ["9G68SMNHEU.page.sidetone.app", "9G68SMNHEU.ceo.ryan.hark"],
+              components: [{ "/": "/join/*" }],
+            },
+          ],
+        },
+      });
+    } finally {
+      env.APNS_BUNDLE_ID = prevPrimary;
+      env.LEGACY_APNS_BUNDLE_IDS = prevLegacy;
+      env.APPLE_TEAM_ID = prevTeam;
+    }
   });
 });

@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 const LABEL = "ceo.ryan.hark-permission-bridge";
-const STATUS_MESSAGE = "Waiting for Hark approval...";
+const STATUS_MESSAGE = "Waiting for Sidetone approval...";
 
 function digest(content) {
   return createHash("sha256").update(content).digest("hex");
@@ -139,8 +139,8 @@ function shellQuote(value) {
 
 export async function installCodex({ home = homedir(), entrypoint }) {
   const path = join(home, ".codex", "hooks.json");
-  const config = await readJson(path, { description: "Hark permission approvals.", hooks: {} });
-  config.value.description ??= "Hark permission approvals.";
+  const config = await readJson(path, { description: "Sidetone permission approvals.", hooks: {} });
+  config.value.description ??= "Sidetone permission approvals.";
   config.value.hooks ??= {};
   const groups = removeGroups(config.value.hooks.PermissionRequest, isCodexHandler);
   groups.push({
@@ -164,7 +164,7 @@ export async function installCodex({ home = homedir(), entrypoint }) {
     agent: "codex",
     path,
     warnings,
-    next: "Open Codex /hooks and trust the Hark hook.",
+    next: "Open Codex /hooks and trust the Sidetone hook.",
   };
 }
 

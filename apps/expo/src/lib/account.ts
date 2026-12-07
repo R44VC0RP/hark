@@ -88,6 +88,7 @@ export async function registerThisDevice(): Promise<void> {
           expoPushToken: expoToken,
           ...(apns ? { apnsToken: apns } : {}),
           platform: "ios",
+          bundleId: Constants.expoConfig?.ios?.bundleIdentifier ?? "page.sidetone.app",
           deviceName: Device.deviceName ?? undefined,
           interactionSchemaVersion: 1,
           ...(!isPad && Number.parseFloat(String(Platform.Version)) >= 17

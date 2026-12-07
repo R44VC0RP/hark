@@ -273,7 +273,7 @@ const server = serve(
     serverOptions: { requestTimeout: UPLOAD_PACE.deadlineMs + 60_000 },
   },
   (info) => {
-    console.log(`Hark API listening on http://localhost:${info.port} (${env.NODE_ENV})`);
+    console.log(`Sidetone API listening on http://localhost:${info.port} (${env.NODE_ENV})`);
     if (!existsSync(clientDir)) {
       console.log("No dist/client build found — expecting the Vite dev server to proxy /api.");
     }

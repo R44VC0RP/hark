@@ -401,7 +401,7 @@ function ImagePage({
       <View style={[styles.page, { width, height }]}>
         {broken ? (
           <EmptyState
-            message="The file isn’t a picture Hark can show. Share it to open it elsewhere."
+            message="The file isn’t a picture Sidetone can show. Share it to open it elsewhere."
             symbol="photo"
             title="Couldn’t Show Picture"
           />

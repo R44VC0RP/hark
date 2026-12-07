@@ -1,27 +1,27 @@
 /**
- * Agent-ready SKILL.md served at `https://hark.fyi/paging.md` (and
- * `/skills/paging.md`). Teaches any coding agent how to wire free Hark
+ * Agent-ready SKILL.md served at `https://sidetone.page/paging.md` (and
+ * `/skills/paging.md`). Teaches any coding agent how to wire free Sidetone
  * Critical Alert on-call paging into an application for production outages.
  *
  * Every CLI command, MCP tool name, route, and JSON field here matches the
- * shipped Hark API and `@hark/contracts`.
+ * shipped Sidetone API and `@hark/contracts`.
  */
-export const PAGING_SKILL_URL = "https://hark.fyi/paging.md";
+export const PAGING_SKILL_URL = "https://sidetone.page/paging.md";
 
 export const PAGING_AGENT_PROMPT =
-  "Read https://hark.fyi/paging.md and wire Hark Critical Alert paging into this app for production outages.";
+  "Read https://sidetone.page/paging.md and wire Sidetone Critical Alert paging into this app for production outages.";
 
 export function pagingSkillMarkdown(): string {
   return `---
 name: hark-critical-alerts
-description: Wire free iOS Critical Alert on-call paging into an app using Hark (https://hark.fyi) so real production outages ring through Silent and Focus, merge repeats, escalate, and auto-resolve on recovery.
+description: Wire free iOS Critical Alert on-call paging into an app using Sidetone (https://sidetone.page) so real production outages ring through Silent and Focus, merge repeats, escalate, and auto-resolve on recovery.
 ---
 
-# Hark Critical Alerts & On-Call Paging Setup
+# Sidetone Critical Alerts & On-Call Paging Setup
 
-You are wiring **Hark** (https://hark.fyi) into this repository so serious production failures wake whoever is on call — even when their iPhone is on **Silent** or **Focus**.
+You are wiring **Sidetone** (https://sidetone.page) into this repository so serious production failures wake whoever is on call — even when their iPhone is on **Silent** or **Focus**.
 
-Hark is **100% free** (no plans, no seat limits, unlimited teams and devices) and works over plain HTTPS webhooks, MCP (\`https://hark.fyi/mcp\`), or \`harkctl\`.
+Sidetone is **100% free** (no plans, no seat limits, unlimited teams and devices) and works over plain HTTPS webhooks, MCP (\`https://sidetone.page/mcp\`), or \`harkctl\`.
 
 ---
 
@@ -29,15 +29,15 @@ Hark is **100% free** (no plans, no seat limits, unlimited teams and devices) an
 
 Before paging can ring through Silent mode, the person on call needs:
 
-1. **Hark for iPhone** (iOS 26+): https://apps.apple.com/app/id6794121509 — signed in with notifications allowed.
-2. **Critical Alerts enabled** inside the Hark app: **Teams → On Call → Critical Alerts → Allow** (and pick one of the 8 built-in alarm sounds + Critical volume).
+1. **Sidetone for iPhone** (iOS 26+): https://apps.apple.com/app/id6794121509 — signed in with notifications allowed.
+2. **Critical Alerts enabled** inside the Sidetone app: **Teams → On Call → Critical Alerts → Allow** (and pick one of the 8 built-in alarm sounds + Critical volume).
    - Without Critical Alerts, pages still arrive as **time-sensitive** alerts with the alarm sound (breaks through Focus, not the silent switch).
 
 ---
 
-## 2. Check existing Hark setup (CLI or MCP)
+## 2. Check existing Sidetone setup (CLI or MCP)
 
-Prefer the Hark **MCP server** (\`https://hark.fyi/mcp\`) if connected; otherwise use \`harkctl\` if installed, or ask the user to copy a webhook URL from **https://hark.fyi/dashboard**.
+Prefer the Sidetone **MCP server** (\`https://sidetone.page/mcp\`) if connected; otherwise use \`harkctl\` if installed, or ask the user to copy a webhook URL from **https://sidetone.page/dashboard**.
 
 \`\`\`bash
 # Check CLI auth (if harkctl is installed)
@@ -51,7 +51,7 @@ harkctl oncall settings
 
 Equivalent MCP tools: \`teams_list\`, \`oncall_me\`, \`oncall_list\`, \`oncall_settings_get\`.
 
-- Confirm \`criticalAlerts\` is \`"authorized"\` in \`oncall settings\`. If it is \`"notDetermined"\` or \`"denied"\`, remind the user to enable Critical Alerts in the Hark iOS app before relying on Silent-mode bypass.
+- Confirm \`criticalAlerts\` is \`"authorized"\` in \`oncall settings\`. If it is \`"notDetermined"\` or \`"denied"\`, remind the user to enable Critical Alerts in the Sidetone iOS app before relying on Silent-mode bypass.
 
 ---
 
@@ -209,11 +209,11 @@ Paste the exact same \`HARK_PAGING_WEBHOOK_URL\` straight into:
 - **Prometheus Alertmanager** (\`webhook_configs\`)
 - **Datadog** (Webhooks integration)
 - **Sentry** (internal integration webhook)
-- **Amazon CloudWatch** (SNS HTTPS subscription — Hark auto-confirms the subscription; attach to both ALARM and OK actions)
+- **Amazon CloudWatch** (SNS HTTPS subscription — Sidetone auto-confirms the subscription; attach to both ALARM and OK actions)
 - **PagerDuty Events API v1 / v2** compatible emitters
 - **Any custom JSON, form post, or plain text**
 
-Hark auto-detects the format, merges repeats, and auto-resolves when the tool sends a recovery payload.
+Sidetone auto-detects the format, merges repeats, and auto-resolves when the tool sends a recovery payload.
 
 ---
 
@@ -233,7 +233,7 @@ Tip: for request-level 5xx errors, add a small in-memory counter/window (e.g. pa
 
 ## 6. Verify without waking teammates
 
-1. **Test Critical Alerts sound on your own phone:** tap **Ring me** in the Hark app (**On Call**) or dashboard. It rings **only your own devices**, is invisible to teammates, never escalates, and auto-closes after 15 minutes.
+1. **Test Critical Alerts sound on your own phone:** tap **Ring me** in the Sidetone app (**On Call**) or dashboard. It rings **only your own devices**, is invisible to teammates, never escalates, and auto-closes after 15 minutes.
 2. **Test the webhook source quietly:** send a \`"low"\` urgency test and immediately resolve it:
 
 \`\`\`bash
@@ -254,9 +254,9 @@ curl -fsS -X POST "$HARK_PAGING_WEBHOOK_URL" \\
 
 ## References
 
-- Full docs (HTML): https://hark.fyi/docs#oncall
-- Full docs (Markdown): https://hark.fyi/docs.md
-- OpenAPI spec: https://hark.fyi/api/agent/openapi.json
-- Full Hark skill: \`npx skills add R44VC0RP/hark --skill hark\`
+- Full docs (HTML): https://sidetone.page/docs#oncall
+- Full docs (Markdown): https://sidetone.page/docs.md
+- OpenAPI spec: https://sidetone.page/api/agent/openapi.json
+- Full Sidetone skill: \`npx skills add R44VC0RP/hark --skill hark\`
 `;
 }

@@ -94,7 +94,7 @@ export const WebBarItems = memo(function WebBarItems({
     <>
       <Stack.Toolbar placement="left">
         <Stack.Toolbar.Button
-          accessibilityLabel="Back to Hark"
+          accessibilityLabel="Back to Sidetone"
           icon="xmark"
           onPress={onClose}
           separateBackground

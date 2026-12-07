@@ -328,17 +328,16 @@ async function sendDeliveryEvent(
       accepted: false,
     };
   }
-  let encryptedToken: string | null;
-  if (eventName === "start") {
-    const [target] = await db
-      .select({ token: device.liveActivityPushToStartTokenCiphertext })
-      .from(device)
-      .where(eq(device.id, delivery.deviceId))
-      .limit(1);
-    encryptedToken = target?.token ?? null;
-  } else {
-    encryptedToken = delivery.updateTokenCiphertext;
-  }
+  const [target] = await db
+    .select({
+      token: device.liveActivityPushToStartTokenCiphertext,
+      bundleId: device.bundleId,
+    })
+    .from(device)
+    .where(eq(device.id, delivery.deviceId))
+    .limit(1);
+  const encryptedToken =
+    eventName === "start" ? (target?.token ?? null) : delivery.updateTokenCiphertext;
   if (!encryptedToken) {
     return {
       status: 0,
@@ -385,6 +384,7 @@ async function sendDeliveryEvent(
         ...(row.dismissalAt ? { dismissalDate: Math.floor(row.dismissalAt.getTime() / 1000) } : {}),
       },
       10,
+      target?.bundleId,
     );
   } catch (error) {
     return {
@@ -1534,7 +1534,7 @@ export const activitiesSessionRoute = new Hono<AuthedEnv>()
         sourceName:
           serviceName ??
           tokenName ??
-          (typeof row.props.title === "string" ? row.props.title : "Hark"),
+          (typeof row.props.title === "string" ? row.props.title : "Sidetone"),
         sourceImageUrl: serviceImageUrl,
       })),
     );

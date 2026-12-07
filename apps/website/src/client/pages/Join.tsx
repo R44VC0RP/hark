@@ -38,7 +38,7 @@ type Outcome =
 
 /**
  * `/join/:code`: a team invite. On an iPhone or iPad it hands over to the
- * Hark app, where joining needs one sign-in instead of two. Anywhere else it
+ * Sidetone app, where joining needs one sign-in instead of two. Anywhere else it
  * shows who is signed in, accepts the invite, and then says what is left
  * before that person can be paged. It knows who is looking: someone already
  * on the team, or who accepted this invite before, sees that instead of an
@@ -129,7 +129,7 @@ export function Join() {
               to="/"
             >
               <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-brand" />
-              Hark
+              Sidetone
             </Link>
             {session ? (
               <span className="min-w-0 max-w-56 truncate text-small text-fg-muted">
@@ -155,7 +155,7 @@ export function Join() {
                 you for a new link.
               </p>
               <Link className={buttonStyles({ variant: "secondary" }, "mt-6")} to="/">
-                Go to Hark
+                Go to Sidetone
               </Link>
             </>
           ) : null}
@@ -206,8 +206,8 @@ export function Join() {
                   <p className="text-body font-medium text-fg">Sign in to accept the invite.</p>
                   <p className="mt-1 mb-4 text-small text-pretty text-fg-muted">
                     {preview.invite.emailHint
-                      ? `This invite is for ${preview.invite.emailHint}, so sign in with the Apple or Google account that has that address. Use the same one in the Hark app on your iPhone.`
-                      : "Use the Apple or Google account you'll use in the Hark app on your iPhone. The team is added to that account."}
+                      ? `This invite is for ${preview.invite.emailHint}, so sign in with the Apple or Google account that has that address. Use the same one in the Sidetone app on your iPhone.`
+                      : "Use the Apple or Google account you'll use in the Sidetone app on your iPhone. The team is added to that account."}
                   </p>
                   <div className="flex flex-col gap-2.5 sm:flex-row">
                     <Button
@@ -280,13 +280,13 @@ function InviteSummary({ invite }: { invite: TeamInvitePreviewDto }) {
             Join {invite.teamName}
           </h1>
           <p className="mt-0.5 text-small text-fg-muted tabular-nums">
-            {invite.memberCount} {invite.memberCount === 1 ? "member" : "members"} on Hark
+            {invite.memberCount} {invite.memberCount === 1 ? "member" : "members"} on Sidetone
           </p>
         </div>
       </div>
       <p className="mt-4 text-small text-pretty text-fg-muted">
         {invite.invitedBy} invited you to join as {`${withArticle(invite.role)}.`} You'll get the
-        team's apps in Hark and can take a turn on call.
+        team's apps in Sidetone and can take a turn on call.
       </p>
       <KeyValueList className="mt-5">
         <KeyValueRow label="Invited by" value={invite.invitedBy} />
@@ -315,18 +315,18 @@ function OpenInApp({ code, email }: { code: string; email: string | null }) {
           className={buttonStyles({ variant: "primary" }, "h-10 w-full min-w-0 max-w-full")}
           href={`hark://join/${encodeURIComponent(code)}`}
         >
-          <span className="min-w-0 truncate">Open in Hark</span>
+          <span className="min-w-0 truncate">Open in Sidetone</span>
         </a>
         <a
           className={buttonStyles({ variant: "secondary" }, "h-10 w-full min-w-0 max-w-full")}
           href={APP_STORE_URL}
           rel="noopener noreferrer"
         >
-          <span className="min-w-0 truncate">Get Hark on the App Store</span>
+          <span className="min-w-0 truncate">Get Sidetone on the App Store</span>
         </a>
       </div>
       <p className="mt-4 text-small text-pretty text-fg-muted">
-        You join in the Hark app, where you sign in once. Don't have it yet? Get it from the App
+        You join in the Sidetone app, where you sign in once. Don't have it yet? Get it from the App
         Store, sign in, then open this link again.
       </p>
       {email ? (
@@ -417,7 +417,7 @@ function AcceptAs({
           </button>
         </p>
         <p className="mt-1.5 text-micro text-pretty text-fg-muted">
-          {provider ? `Signed in with ${provider}. ` : ""}Sign in to the Hark app on your iPhone
+          {provider ? `Signed in with ${provider}. ` : ""}Sign in to the Sidetone app on your iPhone
           with this same account, or the team won't be there.
         </p>
       </div>
@@ -498,21 +498,21 @@ function Joined({
         <div className="mt-6 border-t border-edge pt-5">
           <h2 className="text-body font-medium text-fg">Sign in on your iPhone</h2>
           <p className="mt-1 mb-4 text-small text-pretty text-fg-muted">
-            Your iPhone is signed out. Open Hark and sign in again so the team can reach you.
+            Your iPhone is signed out. Open Sidetone and sign in again so the team can reach you.
           </p>
           <SignedOutPhoneHint email={email} />
           <Listening className="mt-4">Waiting for your iPhone to sign in…</Listening>
         </div>
       ) : (
         <div className="mt-6 border-t border-edge pt-5">
-          <h2 className="text-body font-medium text-fg">Get Hark on your iPhone</h2>
+          <h2 className="text-body font-medium text-fg">Get Sidetone on your iPhone</h2>
           <p className="mt-1 mb-4 text-small text-pretty text-fg-muted">
             Pages ring your iPhone, so the team can't reach you until the app is signed in.
           </p>
           <GetTheApp email={email} />
           <p className="mt-4 text-small text-pretty text-fg-muted">
-            When Hark asks, allow notifications, and Critical Alerts so pages ring through silent
-            mode.
+            When Sidetone asks, allow notifications, and Critical Alerts so pages ring through
+            silent mode.
           </p>
           <Listening className="mt-4">Waiting for your iPhone to sign in…</Listening>
         </div>

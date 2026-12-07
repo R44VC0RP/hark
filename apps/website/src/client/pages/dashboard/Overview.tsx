@@ -86,11 +86,11 @@ function Overview() {
             ? "Loading your account…"
             : untouched
               ? "What do you want to set up first? Pick any one. Each takes a few steps and ends on your iPhone."
-              : "Here's how Hark is doing."
+              : "Here's how Sidetone is doing."
         }
         title={
           untouched
-            ? `Welcome to Hark${firstName ? `, ${firstName}` : ""}`
+            ? `Welcome to Sidetone${firstName ? `, ${firstName}` : ""}`
             : `${greeting()}${firstName ? `, ${firstName}` : ""}`
         }
       />

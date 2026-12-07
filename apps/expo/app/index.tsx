@@ -219,7 +219,7 @@ export default function SignInScreen() {
         style={styles.scroll}
       >
         <View
-          accessibilityLabel="Hark"
+          accessibilityLabel="Sidetone"
           accessibilityRole="header"
           accessible
           style={styles.wordmark}
@@ -227,7 +227,7 @@ export default function SignInScreen() {
           <View style={styles.dot} />
           {/* The dot doesn't scale, so the wordmark grows only so far. */}
           <Text maxFontSizeMultiplier={WORDMARK_MAX_SCALE} variant="brandMark">
-            Hark
+            Sidetone
           </Text>
         </View>
 
@@ -238,7 +238,7 @@ export default function SignInScreen() {
         */}
         <View style={[styles.hero, invite === undefined && styles.heroReading]}>
           <Text style={styles.headline} variant="brandHero">
-            {invite ? `Join ${invite.teamName} on Hark.` : "Let the important things find you."}
+            {invite ? `Join ${invite.teamName} on Sidetone.` : "Let the important things find you."}
           </Text>
           <Text
             color="secondaryLabel"

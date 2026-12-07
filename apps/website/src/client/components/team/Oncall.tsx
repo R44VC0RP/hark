@@ -930,7 +930,7 @@ function EscalationEditor({
           ? "Keep ringing: people paged at earlier steps keep ringing as new ones join."
           : "Hand over: a new step silences the steps before it."}{" "}
         {steps.length > 0 && loops > 0
-          ? `Hark starts again from step 1 ${loops === 1 ? "once" : `${loops} times`}, waiting ${firstWait} min after the last step.`
+          ? `Sidetone starts again from step 1 ${loops === 1 ? "once" : `${loops} times`}, waiting ${firstWait} min after the last step.`
           : null}
         {final !== "none"
           ? ` If still nobody acknowledges, ${FINAL_LABELS[final].toLowerCase()} is paged once.`
@@ -1027,7 +1027,7 @@ const CRITICAL_ALERTS: Record<
     label: "Not set up",
     tone: "neutral",
     dot: false,
-    detail: "Hark hasn't asked yet. Pages are time-sensitive with the alarm sound.",
+    detail: "Sidetone hasn't asked yet. Pages are time-sensitive with the alarm sound.",
   },
   unavailable: {
     label: "Not available",
@@ -1041,7 +1041,7 @@ const CRITICAL_ALERTS: Record<
     tone: "neutral",
     dot: false,
     detail:
-      "Update Hark on this iPhone to report it. Pages are time-sensitive with the alarm sound.",
+      "Update Sidetone on this iPhone to report it. Pages are time-sensitive with the alarm sound.",
   },
 };
 
@@ -1200,14 +1200,14 @@ export function PagingSettings() {
             </Field>
           </div>
           <p className="mt-2 text-small text-fg-muted">
-            Preview alert tones in the Hark iOS app. Critical volume applies when Critical Alerts
-            ring through silent mode.
+            Preview alert tones in the Sidetone iOS app. Critical volume applies when Critical
+            Alerts ring through silent mode.
           </p>
 
           <h4 className="mt-5 text-body font-medium text-fg">Critical Alerts</h4>
           {settings.devices.length === 0 ? (
             <p className="mt-2 text-small text-fg-muted">
-              No iPhone yet. Install Hark and sign in to get pages.
+              No iPhone yet. Install Sidetone and sign in to get pages.
             </p>
           ) : (
             <ul className="mt-2 divide-y divide-edge">

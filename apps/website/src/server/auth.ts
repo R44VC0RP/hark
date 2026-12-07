@@ -14,6 +14,7 @@ import {
   revokeAppleGrantsForUser,
 } from "./lib/apple";
 import { deleteAccountAskUploads } from "./lib/asks";
+import { allowedAppleSignInBundleIds } from "./lib/bundle-ids";
 import {
   clientDefaultScopes,
   hashOAuthToken,
@@ -140,7 +141,13 @@ const userProfileLimits = {
 } satisfies BetterAuthPlugin;
 
 const APPLE_ORIGIN = "https://appleid.apple.com";
-const STATIC_TRUSTED_ORIGINS = [...publicOrigins(), "hark://", "hark://*"];
+const STATIC_TRUSTED_ORIGINS = [
+  ...publicOrigins(),
+  "hark://",
+  "hark://*",
+  "sidetone://",
+  "sidetone://*",
+];
 
 /** Apple's cross-site form POST is trusted only on its own OAuth callback. */
 function trustedOrigins(request?: Request): string[] {
@@ -175,7 +182,7 @@ export async function beforeDeleteUser(userId: string): Promise<void> {
 }
 
 export const auth = betterAuth({
-  appName: "Hark",
+  appName: "Sidetone",
   baseURL: env.APP_URL,
   secret: env.BETTER_AUTH_SECRET,
   database: drizzleAdapter(db, {
@@ -223,8 +230,8 @@ export const auth = betterAuth({
           : "",
         appBundleIdentifier: env.APPLE_SIGN_IN_BUNDLE_ID,
         // Better Auth 1.6.25's appBundleIdentifier alone replaces the web audience;
-        // audience explicitly accepts both the Services ID and native App ID.
-        audience: [clientId, env.APPLE_SIGN_IN_BUNDLE_ID],
+        // audience explicitly accepts the Services ID and every active native App ID.
+        audience: [...new Set([clientId, ...allowedAppleSignInBundleIds()])],
       };
     },
   },

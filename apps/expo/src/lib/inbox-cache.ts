@@ -495,7 +495,7 @@ export async function sendAnswer(
   answer: InteractionAnswer,
 ): Promise<"sent" | "taken" | QueueReason> {
   const deviceId = await SecureStore.getItemAsync(DEVICE_ID_KEY);
-  if (!deviceId) throw new Error("This device isn’t registered with Hark.");
+  if (!deviceId) throw new Error("This device isn’t registered with Sidetone.");
   const input = { ...answer, actionDigest: interaction.actionDigest };
   await saveAnswerBeforeSending(interaction.id, input);
   const generation = cacheGeneration;

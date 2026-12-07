@@ -131,7 +131,7 @@ describe("docsMarkdown", () => {
   });
 
   it("emits fenced code with a language and pipe tables", () => {
-    expect(markdown).toContain("```bash\ncurl -X POST https://hark.fyi/hooks/whk_your_token");
+    expect(markdown).toContain("```bash\ncurl -X POST https://sidetone.page/hooks/whk_your_token");
     expect(markdown).toContain('```json\n{\n  "ok": true,');
     expect(markdown).toContain("| Field | Type | Description |");
     expect(markdown).toContain("| Route | Purpose |");
@@ -157,16 +157,18 @@ describe("docsMarkdown", () => {
     expect(markdown).toContain(
       "shortcuts://run-shortcut?name=Deployment%20Follow-up&input=text&text=production%20deployed",
     );
-    expect(markdown).toContain("Hark cannot run a shortcut merely because a notification arrived");
+    expect(markdown).toContain(
+      "Sidetone cannot run a shortcut merely because a notification arrived",
+    );
   });
 
   it("opens with the agent primer", () => {
     const head = markdown.slice(0, markdown.indexOf("## Quickstart"));
     expect(head).toContain("## For agents");
-    expect(head).toContain("https://hark.fyi/mcp");
+    expect(head).toContain("https://sidetone.page/mcp");
     expect(head).toContain("npx skills add R44VC0RP/hark --skill hark");
-    expect(head).toContain("https://hark.fyi/api/agent/openapi.json");
-    expect(head).toContain("Hark is free");
+    expect(head).toContain("https://sidetone.page/api/agent/openapi.json");
+    expect(head).toContain("Sidetone is free");
     expect(head).toContain("https://github.com/R44VC0RP/hark/issues");
   });
 });
@@ -174,12 +176,12 @@ describe("docsMarkdown", () => {
 describe("llmsTxt", () => {
   it("describes Hark and links its canonical machine-readable resources", () => {
     const text = llmsTxt();
-    expect(text.startsWith("# Hark")).toBe(true);
-    expect(text).toContain("https://hark.fyi/docs");
-    expect(text).toContain("https://hark.fyi/docs.md");
-    expect(text).toContain("https://hark.fyi/agents.md");
-    expect(text).toContain("https://hark.fyi/docs#cli-permissions");
-    expect(text).not.toContain("https://hark.fyi/pricing");
+    expect(text.startsWith("# Sidetone")).toBe(true);
+    expect(text).toContain("https://sidetone.page/docs");
+    expect(text).toContain("https://sidetone.page/docs.md");
+    expect(text).toContain("https://sidetone.page/agents.md");
+    expect(text).toContain("https://sidetone.page/docs#cli-permissions");
+    expect(text).not.toContain("https://sidetone.page/pricing");
     expect(text).toContain("https://skills.sh/r44vc0rp/hark/hark");
     expect(text).toContain("https://www.npmjs.com/package/harkctl");
     expect(text.indexOf("## For agents")).toBeLessThan(text.indexOf("## Docs"));

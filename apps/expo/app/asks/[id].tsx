@@ -32,9 +32,11 @@ import {
   Alert,
   AppState,
   type ColorValue,
+  Dimensions,
   findNodeHandle,
   Keyboard,
   type KeyboardEvent,
+  Platform,
   Pressable,
   StyleSheet,
   TextInput,
@@ -768,10 +770,14 @@ function AskContent({
 }
 
 /**
- * How far the keyboard covers the sheet, in points. Measured against the
- * sheet's own frame in the window: a page sheet starts below the status bar,
- * so the keyboard's screen position alone overstates the room it leaves.
- * Changes ride the keyboard's own animation.
+ * How far the keyboard covers the sheet, in points, applied as the sheet's
+ * bottom padding so the whole pinned bar (note field and Send) rides above
+ * it. Measured against the sheet's own frame in the window, which matters on
+ * iPad, where the sheet can end above the screen's bottom. On iPhone the page
+ * sheet always reaches the bottom of the screen, so the keyboard covers
+ * everything below its top edge: the sheet's measured frame came up about
+ * the sheet's top offset short there, leaving Send behind the keyboard, so
+ * the larger of the two wins. Changes ride the keyboard's own animation.
  */
 function useKeyboardOverlap(root: RefObject<View | null>): number {
   const [overlap, setOverlap] = useState(0);
@@ -780,10 +786,14 @@ function useKeyboardOverlap(root: RefObject<View | null>): number {
       const top = event.endCoordinates.screenY;
       const view = root.current;
       if (!view) return;
+      const fromScreen =
+        Platform.OS === "ios" && Platform.isPad
+          ? 0
+          : Math.max(0, Math.round(Dimensions.get("screen").height - top));
       view.measureInWindow((_x, y, _width, height) => {
-        const next = Math.max(0, Math.round(y + height - top));
+        const measured = Math.max(0, Math.round(y + height - top));
         Keyboard.scheduleLayoutAnimation(event);
-        setOverlap(next);
+        setOverlap(Math.max(measured, fromScreen));
       });
     };
     const hide = (event: KeyboardEvent) => {
@@ -854,9 +864,22 @@ function closedFooter(item: AskInteraction, closed: ClosedReason): string {
   }
 }
 
-/** The sheet's title: who asks, inline in the bar beside Close (no empty row above the content). */
+/**
+ * The bar is filled with the sheet's own background and ends in a hairline:
+ * with the clear sheet header, scrolled attachments and text ran crisp
+ * behind Close, the identity and `···`. Set on every render of the sheet
+ * (loading included), so the header never changes style mid-life.
+ */
+const OPAQUE_BAR = {
+  headerStyle: { backgroundColor: palette.groupedBackground },
+  headerShadowVisible: true,
+} as const;
+
+/**
+ * The sheet's bar: who asks, inline beside Close (no empty row above the
+ * content). The question itself is the body's first line, in full.
+ */
 function AskHeaderTitle({ item }: { item: AskInteraction | null }) {
-  const title = item?.title ?? "";
   const sourceName = item?.sourceName ?? "";
   const image = item ? (item.imageUrl ?? item.sourceImageUrl) : null;
   const subtitle = item ? identitySubtitle(item) : null;
@@ -866,26 +889,22 @@ function AskHeaderTitle({ item }: { item: AskInteraction | null }) {
     () =>
       shown
         ? {
+            ...OPAQUE_BAR,
             headerTitle: () => (
-              <HeaderIdentity
-                image={image}
-                sourceName={sourceName}
-                subtitle={subtitle}
-                title={title}
-              />
+              <HeaderIdentity image={image} sourceName={sourceName} subtitle={subtitle} />
             ),
           }
-        : { title: "" },
-    [image, shown, sourceName, subtitle, title],
+        : { ...OPAQUE_BAR, title: "" },
+    [image, shown, sourceName, subtitle],
   );
   return <Stack.Screen options={options} />;
 }
 
-/** The quiet second line of the identity: the source and the project or client, never the title again. */
+/** The quiet second line of the identity: the project or client, never the source again. */
 function identitySubtitle(item: AskInteraction): string | null {
-  const seen = new Set([item.title.trim().toLowerCase()]);
+  const seen = new Set([item.sourceName.trim().toLowerCase()]);
   const parts: string[] = [];
-  for (const part of [item.sourceName, item.projectName, item.ask.context?.client]) {
+  for (const part of [item.projectName, item.ask.context?.client]) {
     const value = part?.trim();
     if (!value || seen.has(value.toLowerCase())) continue;
     seen.add(value.toLowerCase());
@@ -895,12 +914,10 @@ function identitySubtitle(item: AskInteraction): string | null {
 }
 
 function HeaderIdentity({
-  title,
   subtitle,
   sourceName,
   image,
 }: {
-  title: string;
   subtitle: string | null;
   sourceName: string;
   image: string | null;
@@ -908,7 +925,7 @@ function HeaderIdentity({
   const { width } = useWindowDimensions();
   return (
     <View
-      accessibilityLabel={spoken(title, subtitle)}
+      accessibilityLabel={spoken(sourceName, subtitle)}
       accessibilityRole="header"
       accessible
       style={[styles.identity, { maxWidth: Math.max(160, Math.min(340, width - 140)) }]}
@@ -916,7 +933,7 @@ function HeaderIdentity({
       <SourceAvatar name={sourceName} size={28} url={image} />
       <View style={styles.identityCopy}>
         <Text maxFontSizeMultiplier={1.3} numberOfLines={1} variant="subheadline" weight="600">
-          {title}
+          {sourceName}
         </Text>
         {subtitle ? (
           <Text
@@ -933,7 +950,10 @@ function HeaderIdentity({
   );
 }
 
-/** The prompt, its body and the quiet session line; while open, its urgency and time left first. */
+/**
+ * The question in full, then the prompt, its body and the quiet session
+ * line; while open, its urgency and time left first.
+ */
 function Hero({
   item,
   now,
@@ -959,6 +979,9 @@ function Hero({
         .join(" · ")
     : null;
   const priority = pending ? PRIORITY_PILLS[item.ask.priority] : null;
+  const prompt = readableText(item.prompt, { lines: true }).trim();
+  // A request without its own title asks its prompt: then it is the question.
+  const question = readableText(item.title).trim() || prompt;
   return (
     <View style={styles.hero}>
       {closed ? (
@@ -979,9 +1002,14 @@ function Hero({
           </Text>
         </View>
       ) : null}
-      <Text accessibilityRole="header" selectable variant="title3" weight="600">
-        {readableText(item.prompt, { lines: true })}
+      <Text accessibilityRole="header" selectable variant="title2" weight="600">
+        {question}
       </Text>
+      {prompt && prompt.toLowerCase() !== question.toLowerCase() ? (
+        <Text color="secondaryLabel" selectable variant="body">
+          {prompt}
+        </Text>
+      ) : null}
       {item.ask.body ? (
         <View style={styles.body}>
           <Markdown source={item.ask.body} />
@@ -1288,27 +1316,43 @@ function BottomBar({
     <View
       style={[
         styles.bar,
-        { paddingBottom: keyboardOpen ? space.s : Math.max(insets.bottom, space.m) },
+        keyboardOpen ? styles.barKeyboard : { paddingBottom: Math.max(insets.bottom, space.m) },
       ]}
     >
-      <View style={[readingColumn, styles.barColumn, { paddingHorizontal: margin }]}>
-        {!reply && !closed ? <NoteField disabled={busy} note={note} onNote={onNote} /> : null}
+      <View
+        style={[
+          readingColumn,
+          styles.barColumn,
+          keyboardOpen ? styles.barColumnKeyboard : null,
+          { paddingHorizontal: margin },
+        ]}
+      >
+        {!reply && !closed ? (
+          <NoteField disabled={busy} keyboardOpen={keyboardOpen} note={note} onNote={onNote} />
+        ) : null}
         {buttons}
       </View>
     </View>
   );
 }
 
-/** "Add a note": a quiet link until tapped, then one slim field that grows with the note. */
+/**
+ * "Add a note": a quiet link until tapped, then one slim field that grows
+ * with the note. While it is typed in, Done beside it puts the keyboard away;
+ * Send stays in view just below it either way.
+ */
 function NoteField({
   note,
   onNote,
   disabled,
+  keyboardOpen,
 }: {
   note: string;
   onNote: (value: string) => void;
   disabled: boolean;
+  keyboardOpen: boolean;
 }) {
+  const [focused, setFocused] = useState(false);
   // "draft": a saved note brought it back open; "typing": opened by a tap, so it takes focus.
   const [state, setState] = useState<"closed" | "draft" | "typing">(() =>
     note.length > 0 ? "draft" : "closed",
@@ -1331,23 +1375,43 @@ function NoteField({
     );
   }
   return (
-    <TextInput
-      accessibilityHint="The agent sees your note with your answer"
-      accessibilityLabel="Note"
-      autoFocus={state === "typing"}
-      editable={!disabled}
-      maxLength={2_000}
-      multiline
-      onBlur={() => {
-        if (!note.trim()) setState("closed");
-      }}
-      onChangeText={onNote}
-      placeholder="Add a note for the agent"
-      placeholderTextColor={colors.secondaryLabel}
-      selectionColor={palette.accent}
-      style={styles.noteInput}
-      value={note}
-    />
+    <View style={styles.noteRow}>
+      <TextInput
+        accessibilityHint="The agent sees your note with your answer"
+        accessibilityLabel="Note"
+        autoComplete="off"
+        autoFocus={state === "typing"}
+        editable={!disabled}
+        maxLength={2_000}
+        multiline
+        onBlur={() => {
+          setFocused(false);
+          if (!note.trim()) setState("closed");
+        }}
+        onChangeText={onNote}
+        onFocus={() => setFocused(true)}
+        placeholder="Add a note for the agent"
+        placeholderTextColor={colors.secondaryLabel}
+        selectionColor={palette.accent}
+        style={[styles.noteInput, styles.flex]}
+        textContentType="none"
+        value={note}
+      />
+      {focused && keyboardOpen ? (
+        <Pressable
+          accessibilityHint="Hides the keyboard"
+          accessibilityLabel="Done"
+          accessibilityRole="button"
+          hitSlop={8}
+          onPress={() => Keyboard.dismiss()}
+          style={({ pressed }) => [styles.noteDone, pressed ? styles.linkPressed : null]}
+        >
+          <Text color="accent" maxFontSizeMultiplier={1.3} variant="subheadline" weight="600">
+            Done
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
   );
 }
 
@@ -1518,23 +1582,23 @@ function ClosedSummary({
         accessible
         style={styles.outcomeCard}
       >
-        <Pill label={outcome.label} large symbol={outcome.symbol} tone={outcome.tone} />
+        {/* The outcome and what was chosen share one line: a tinted status,
+            then the chosen options as quiet chips, not two stacked green pills. */}
+        <View style={styles.chips}>
+          <Pill label={outcome.label} large symbol={outcome.symbol} tone={outcome.tone} />
+          {(options.length > 0 ? options : fallback ? [fallback] : []).map((option) => (
+            <View key={option} style={styles.chip}>
+              <SymbolView name="checkmark" size={11} tintColor={colors.accent} weight="bold" />
+              <Text selectable style={styles.flexShrink} variant="subheadline" weight="500">
+                {option}
+              </Text>
+            </View>
+          ))}
+        </View>
         {custom ? (
           <Text selectable variant="headline">
             “{custom}”
           </Text>
-        ) : null}
-        {options.length > 0 || fallback ? (
-          <View style={styles.chips}>
-            {(options.length > 0 ? options : [fallback ?? ""]).map((option) => (
-              <View key={option} style={styles.chip}>
-                <SymbolView name="checkmark" size={11} tintColor={colors.accent} weight="bold" />
-                <Text selectable style={styles.flexShrink} variant="subheadline" weight="500">
-                  {option}
-                </Text>
-              </View>
-            ))}
-          </View>
         ) : null}
         {reply ? (
           <View style={styles.replyBubble}>
@@ -1729,8 +1793,26 @@ const styles = StyleSheet.create({
     paddingTop: space.s,
     backgroundColor: colors.groupedBackground,
   },
+  /** Tight while typing: the note and Send sit just above the keyboard. */
+  barKeyboard: {
+    paddingTop: space.xs,
+    paddingBottom: space.xs,
+  },
   barColumn: {
     gap: space.s,
+  },
+  barColumnKeyboard: {
+    gap: space.xs,
+  },
+  noteRow: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    gap: space.xs,
+  },
+  noteDone: {
+    minHeight: 42,
+    justifyContent: "center",
+    paddingHorizontal: space.xxs,
   },
   pair: {
     flexDirection: "row",
@@ -1806,18 +1888,22 @@ const styles = StyleSheet.create({
   chips: {
     flexDirection: "row",
     flexWrap: "wrap",
+    alignItems: "center",
     gap: space.xs,
   },
   chip: {
     maxWidth: "100%",
+    minHeight: 32,
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
     paddingHorizontal: space.s,
-    paddingVertical: 6,
+    paddingVertical: 5,
     borderRadius: 999,
     borderCurve: "continuous",
-    backgroundColor: colors.accentSoft,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.separator,
+    backgroundColor: colors.cell,
   },
   replyBubble: {
     paddingHorizontal: 14,

@@ -89,7 +89,7 @@ function sceneLabel(scene: Scene): string {
     case "page":
       return `A page from ${scene.page.title} rings until ${scene.page.claimedBy} claims it.`;
     case "app":
-      return `The ${scene.app.name} app opens inside Hark, already signed in.`;
+      return `The ${scene.app.name} app opens inside Sidetone, already signed in.`;
     case "approve":
       return `${scene.note.title} asks for approval on the Lock Screen; it is pressed and approved.`;
     case "team":
@@ -283,7 +283,7 @@ export function Focus({ cta, hint }: { cta: ReactNode; hint: ReactNode }) {
 
       <div className="hark-focus-nav">
         <div
-          aria-label="Who Hark is for"
+          aria-label="Who Sidetone is for"
           className="hark-focus-tabs"
           onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);

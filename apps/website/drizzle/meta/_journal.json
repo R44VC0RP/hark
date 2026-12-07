@@ -239,6 +239,13 @@
       "when": 1796477674369,
       "tag": "0033_page_sounds",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1796671554128,
+      "tag": "0034_device_bundle_id",
+      "breakpoints": true
     }
   ]
 }

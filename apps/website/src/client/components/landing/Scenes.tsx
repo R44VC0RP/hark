@@ -137,7 +137,7 @@ function NoteSwap({ id, children }: { id: string; children: ReactNode }) {
   );
 }
 
-/* Mini apps: tap your own app in Hark and it opens signed in. */
+/* Mini apps: tap your own app in Sidetone and it opens signed in. */
 
 const DAYS = ["M", "T", "W", "T", "F", "S", "S"];
 
@@ -153,7 +153,7 @@ function WebApp({ app }: { app: AppCopy }) {
         <div className="hark-webapp-kicker">{app.kicker}</div>
         <div className="hark-webapp-title">{app.headline}</div>
         <div className="hark-webapp-pass">
-          <Check size={13} /> Signed in with Hark as {app.signedInAs}
+          <Check size={13} /> Signed in with Sidetone as {app.signedInAs}
         </div>
       </div>
       <div className="hark-webapp-body">
@@ -199,7 +199,7 @@ function WebApp({ app }: { app: AppCopy }) {
       </div>
       <div className="hark-webapp-hint">
         <i />
-        Hold two fingers for Hark · swipe from the left edge to go back
+        Hold two fingers for Sidetone · swipe from the left edge to go back
       </div>
     </div>
   );
@@ -274,8 +274,8 @@ function BellIcon() {
 const APP_TAP = 1;
 
 /**
- * Hark's own Apps screen, built from the app's styles (apps/expo/app/apps):
- * light paper, Inter Tight, the Hark mark, status rows, then your apps and
+ * Sidetone's own Apps screen, built from the app's styles (apps/expo/app/apps):
+ * light paper, Inter Tight, the Sidetone mark, status rows, then your apps and
  * your team's apps as icon grids.
  */
 function AppScene({ app, step }: { app: AppCopy; step: number }) {
@@ -285,7 +285,7 @@ function AppScene({ app, step }: { app: AppCopy; step: number }) {
         <div className="hk-brand-row">
           <span className="hk-brand">
             <i />
-            Hark
+            Sidetone
           </span>
           <span className="hk-actions">
             <span className="hk-action">
@@ -375,7 +375,7 @@ export function PhoneStage({ id, scene, step }: { id: string; scene: Scene; step
           <LockNote scene={scene} step={step} />
         </NoteSwap>
       </LockScreen>
-      {/* Dark over Hark's light Apps screen, light again over the app's colour. */}
+      {/* Dark over Sidetone's light Apps screen, light again over the app's colour. */}
       <StatusBar dark={isApp && step <= APP_TAP} time={isApp} />
       <Island mode="idle" />
     </>

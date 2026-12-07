@@ -166,7 +166,7 @@ export default function Gallery() {
   return (
     <div className="scroll-area h-dvh bg-shell font-ui text-body text-fg" data-ui="dark">
       <div className="mx-auto max-w-[1200px] px-6 pt-8 pb-24">
-        <h1 className="text-title font-medium">Hark UI</h1>
+        <h1 className="text-title font-medium">Sidetone UI</h1>
         <p className="mt-1 mb-6 text-fg-muted">
           Each component on the shell (left) and on the content well (right).
         </p>
@@ -364,9 +364,13 @@ export default function Gallery() {
 
         <Specimen name="CopyField, CodeBlock">
           <div className="w-full space-y-3">
-            <CopyField label="Webhook URL" secret value="https://hark.fyi/hooks/whk_demo_token" />
+            <CopyField
+              label="Webhook URL"
+              secret
+              value="https://sidetone.page/hooks/whk_demo_token"
+            />
             <CodeBlock
-              code={`curl -X POST https://hark.fyi/hooks/whk_demo \\\n  -H 'Content-Type: application/json' \\\n  -d '{"body":"Deploy finished"}'`}
+              code={`curl -X POST https://sidetone.page/hooks/whk_demo \\\n  -H 'Content-Type: application/json' \\\n  -d '{"body":"Deploy finished"}'`}
               label="curl"
             />
           </div>
@@ -447,7 +451,7 @@ export default function Gallery() {
         <Specimen name="Card, EmptyState">
           <div className="w-full space-y-3">
             <Card>
-              <CardTitle>Get Hark on your iPhone</CardTitle>
+              <CardTitle>Get Sidetone on your iPhone</CardTitle>
               <CardText>Pages ring your iPhone. None is signed in yet.</CardText>
               <Button className="mt-3" size="sm">
                 Get the app

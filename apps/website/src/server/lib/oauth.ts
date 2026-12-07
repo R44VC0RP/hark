@@ -78,7 +78,7 @@ export function protectedResourceMetadata(origin = appOrigin()) {
     authorization_servers: [oauthIssuerUrl()],
     scopes_supported: [...OAUTH_SCOPES],
     bearer_methods_supported: ["header"],
-    resource_name: "Hark",
+    resource_name: "Sidetone",
     resource_documentation: `${appOrigin()}/docs#mcp`,
   };
 }

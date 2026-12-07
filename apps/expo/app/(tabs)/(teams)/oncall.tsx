@@ -240,7 +240,7 @@ export default function OncallScreen() {
       <List onRefresh={me || failure ? () => void onRefresh() : undefined} refreshing={refreshing}>
         {unsupported ? (
           <EmptyState
-            message="This Hark server doesn’t support on-call yet."
+            message="This Sidetone server doesn’t support on-call yet."
             symbol="bell.slash"
             title="On Call Isn’t Available"
           />

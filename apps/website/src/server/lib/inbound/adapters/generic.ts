@@ -249,5 +249,5 @@ function actionOf(value: string | null): InboundAlert["action"] {
 }
 
 function nothingToRead(): InboundResult {
-  return { kind: "ignored", reason: "The request had no content Hark could read." };
+  return { kind: "ignored", reason: "The request had no content Sidetone could read." };
 }

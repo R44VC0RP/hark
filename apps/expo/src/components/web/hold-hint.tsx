@@ -80,7 +80,7 @@ export function HoldHint({ top }: { top: number }) {
         style={[styles.capsule, { borderRadius: radius.capsule(height) }]}
       >
         <Animated.View
-          accessibilityLabel="Hold two fingers for Hark. Swipe from the left edge to go back"
+          accessibilityLabel="Hold two fingers for Sidetone. Swipe from the left edge to go back"
           accessibilityLiveRegion="polite"
           accessibilityRole="text"
           accessible
@@ -89,7 +89,7 @@ export function HoldHint({ top }: { top: number }) {
           <View style={styles.firstLine}>
             <View style={styles.dot} />
             <Text maxFontSizeMultiplier={1.3} variant="footnote" weight="600">
-              Hold two fingers for Hark
+              Hold two fingers for Sidetone
             </Text>
           </View>
           <Text align="center" maxFontSizeMultiplier={1.3} variant="footnote">

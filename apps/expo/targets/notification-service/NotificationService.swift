@@ -200,7 +200,7 @@ final class NotificationService: UNNotificationServiceExtension {
       content: content.body,
       speakableGroupName: nil,
       conversationIdentifier: conversationId,
-      serviceName: "Hark",
+      serviceName: "Sidetone",
       sender: sender,
       attachments: nil
     )

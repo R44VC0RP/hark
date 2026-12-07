@@ -116,11 +116,11 @@ export function WebhookRecipe() {
               key: "send",
               title: "Send your first request",
               done: hasReceived,
-              summary: "POST to the URL. Hark shows the request here the moment it arrives.",
+              summary: "POST to the URL. Sidetone shows the request here the moment it arrives.",
               result: latest ? (
                 <ReceivedResult event={latest} hasPhone={hasPhone} />
               ) : service?.lastReceived ? (
-                <>Hark received a request {relativeTime(service.lastReceived.at)}.</>
+                <>Sidetone received a request {relativeTime(service.lastReceived.at)}.</>
               ) : null,
               content: service ? <SendFirst key={service.id} service={service} /> : null,
             },
@@ -152,7 +152,7 @@ export function WebhookRecipe() {
       ) : null}
 
       <AskAgent
-        prompt={`Create a Hark webhook service called "${service?.title ?? "Deploys"}" for me and send one test notification through it. Store its URL as a secret and tell me where you put it; don't print it.`}
+        prompt={`Create a Sidetone webhook service called "${service?.title ?? "Deploys"}" for me and send one test notification through it. Store its URL as a secret and tell me where you put it; don't print it.`}
       />
     </RecipePage>
   );
@@ -245,7 +245,7 @@ function SendFirst({ service }: { service: ServiceDto }) {
   if (!url) {
     return (
       <p className="text-small text-fg-muted">
-        This webhook was made before Hark could show URLs again.{" "}
+        This webhook was made before Sidetone could show URLs again.{" "}
         <Link className="link" to="/dashboard/notifications">
           Rotate its token
         </Link>{" "}
@@ -263,7 +263,7 @@ function SendFirst({ service }: { service: ServiceDto }) {
           "content-type": "application/json",
           "idempotency-key": `dashboard-test-${Date.now()}`,
         },
-        body: JSON.stringify({ body: "Your first Hark notification. It works." }),
+        body: JSON.stringify({ body: "Your first Sidetone notification. It works." }),
       });
       setState(response.ok ? "sent" : "error");
       void refreshActivity();
@@ -297,7 +297,7 @@ function ReceivedResult({ event, hasPhone }: { event: EventDto; hasPhone: boolea
   const undelivered = event.status === "no_devices" || event.status === "failed";
   return (
     <span className={undelivered && !hasPhone ? "text-warning" : undefined}>
-      Hark received “{event.body}” {relativeTime(event.createdAt)}.{" "}
+      Sidetone received “{event.body}” {relativeTime(event.createdAt)}.{" "}
       {event.status === "no_devices"
         ? hasPhone
           ? "No iPhone was signed in then, so it had nowhere to go. Send another and watch it arrive."

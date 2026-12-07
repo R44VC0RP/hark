@@ -77,7 +77,7 @@ export function TeamPeople() {
   );
 }
 
-/** `/dashboard/teams/:teamId/apps`: the web apps everyone on the team can open in Hark. */
+/** `/dashboard/teams/:teamId/apps`: the web apps everyone on the team can open in Sidetone. */
 export function TeamApps() {
   const team = useTeam();
   const teamId = team.team.id;
@@ -105,7 +105,7 @@ export function TeamApps() {
   return (
     <div>
       <KitPageHeader
-        description="Web apps everyone on the team can open in Hark, each signed in as themselves."
+        description="Web apps everyone on the team can open in Sidetone, each signed in as themselves."
         title="Apps"
       />
       {apps === null ? (

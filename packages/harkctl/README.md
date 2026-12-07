@@ -1,6 +1,6 @@
 # harkctl
 
-`harkctl` sends Hark push notifications, asks approval/text questions, sends richer asks with
+`harkctl` sends Sidetone push notifications, asks approval/text questions, sends richer asks with
 choices and attachments, and controls finite agent task Live Activities from Node.js 22 or newer.
 
 ```
@@ -24,15 +24,15 @@ harkctl
 ├─ page         <group_id> <title>                page whoever is on call
 ├─ pages        list · get · resolve
 ├─ billing
-├─ feedback     <message>                         report a Hark problem to the Hark team
+├─ feedback     <message>                         report a Sidetone problem to the Sidetone team
 └─ tokens       list · revoke
 ```
 
-Prefer MCP? The same operations are available as tools from Hark's remote MCP server at
-`https://hark.fyi/mcp`, which signs in with OAuth instead of a token
-([setup](https://hark.fyi/docs#mcp)).
+Prefer MCP? The same operations are available as tools from Sidetone's remote MCP server at
+`https://sidetone.page/mcp`, which signs in with OAuth instead of a token
+([setup](https://sidetone.page/docs#mcp)).
 
-Start a browser authorization flow and approve the requested scopes with your signed-in Hark account:
+Start a browser authorization flow and approve the requested scopes with your signed-in Sidetone account:
 
 ```sh
 npm install -g harkctl@0.9.0
@@ -65,7 +65,7 @@ keeps stdout to one machine-readable object while browser instructions remain on
 ## notify
 
 `harkctl notify <body>` sends a one-shot push to your registered iPhones. `--title` sets the sender
-name (defaults to “Hark”), `--image` sets the avatar shown with the notification, `--url` is opened
+name (defaults to “Sidetone”), `--image` sets the avatar shown with the notification, `--url` is opened
 when the notification is tapped, and repeatable `--device` routes to specific device IDs.
 Use `--idempotency-key` for safe retries and `--stdin` to merge a JSON payload from stdin under any
 explicit flags. The command exits `7` when no push was accepted. `--stdin` accepts only `body`,
@@ -74,12 +74,12 @@ and `--oncall` stays flag-only) and exits `2` on any other key; a stdin `url` mu
 unless `--allow-custom-scheme` is passed.
 
 Bodies hold up to 8,000 characters (16 KiB of UTF-8); the CLI rejects anything larger before
-sending. `--project <name>` files the notification into a named project in the Hark app inbox —
+sending. `--project <name>` files the notification into a named project in the Sidetone app inbox —
 project names are case-insensitive per account and created on first use. `--summary <text>` sets
 the short text shown in the push banner and list previews while the full body stays readable in
 the app; provide one whenever the body is long. `--markdown` (or `--body-format markdown`) records
 the body as Markdown for future rendering; the app displays plain text with tappable links in V1.
-`--app <app_id>` opens that web app in Hark when the notification is tapped; `--url`, if given,
+`--app <app_id>` opens that web app in Sidetone when the notification is tapped; `--url`, if given,
 must be on the app's origin.
 
 ```bash
@@ -182,7 +182,7 @@ harkctl ask wait int_… --timeout 10m
   close your asks. Each ask has a `message` that says what happened and what to do next.
 - `ask context` prints the context harkctl would send.
 
-**Upload token.** Agents on Hark's MCP server get a 15-minute, upload-only credential from the
+**Upload token.** Agents on Sidetone's MCP server get a 15-minute, upload-only credential from the
 `asks_upload_token` tool and run the command it returns:
 
 ```bash
@@ -190,7 +190,7 @@ HARK_UPLOAD_TOKEN=hark_upl_… harkctl ask upload ./before.png ./demo.mp4
 ```
 
 With `HARK_UPLOAD_TOKEN` set, `ask upload` uses only it (and `HARK_API_URL`, default
-`https://hark.fyi`) and does not read the config file. The command `asks_upload_token` returns
+`https://sidetone.page`) and does not read the config file. The command `asks_upload_token` returns
 sets `HARK_API_URL` to the server that issued the token, and harkctl sends the token only there:
 it never follows a redirect. Without it, `ask upload` and `ask create --attach` use your login.
 The token is read only from the environment, never from arguments, and is never printed. It does
@@ -240,19 +240,19 @@ token and prints the new `webhookUrl` once; the old URL stops working immediatel
 A service can page an on-call group instead of notifying its owner's devices (`--oncall <group_id>`
 on `services create` and `services update`, `--no-oncall` to go back); the owner must belong to
 the group's team, requests to its webhook URL open a page for whoever is on call, and a recovery
-report from the tool resolves that page. Its webhook URL accepts Hark's own JSON, what Grafana,
+report from the tool resolves that page. Its webhook URL accepts Sidetone's own JSON, what Grafana,
 Alertmanager, Datadog, Sentry, CloudWatch (through SNS) and PagerDuty-format events send, and reads
 any other JSON, form or text on a best-effort basis. `services received <id> [--limit <n>]` lists
-what Hark received there, newest first, with the time, format, action and outcome.
+what Sidetone received there, newest first, with the time, format, action and outcome.
 
 ## devices
 
 `devices list` shows registered iPhones. `devices remove <id>` (scope `devices:write`) removes one;
-it registers again the next time Hark opens on that phone. Registration itself is phone-only.
+it registers again the next time Sidetone opens on that phone. Registration itself is phone-only.
 
 ## inbox
 
-The inbox commands mirror the Hark app inbox (scopes `inbox:read` and `inbox:write`):
+The inbox commands mirror the Sidetone app inbox (scopes `inbox:read` and `inbox:write`):
 `inbox projects` lists projects with unread counts, `inbox list` pages notifications newest first
 (`--project <id|unfiled>`, `--unread`, `--limit`, and `--cursor <nextCursor>`), `inbox get <id>`
 returns one notification with its full body, and `inbox read <id>` / `inbox unread <id>` toggle
@@ -265,7 +265,7 @@ dashboard's activity history, 20 entries per page (scope `events:read`).
 
 ## billing and tokens
 
-`billing` prints the account's rate limits and features (scope `billing:read`). Hark is free, so
+`billing` prints the account's rate limits and features (scope `billing:read`). Sidetone is free, so
 it is the same for everyone.
 
 `tokens list` shows the account's agent tokens (never their secrets) and `tokens revoke <id>`
@@ -276,15 +276,15 @@ human (`harkctl auth login`).
 ## feedback
 
 `feedback <message> [--kind <bug|feature|question|other>] [--context <text>]` sends a bug report
-or request about Hark itself to the Hark team (`--kind` defaults to `bug`). Put the command and
+or request about Sidetone itself to the Sidetone team (`--kind` defaults to `bug`). Put the command and
 the exact error in `--context`, and never include tokens or webhook URLs. Any login can send it,
-up to 5 an hour and 20 a day; you can also email support@hark.fyi.
+up to 5 an hour and 20 a day; you can also email support@sidetone.page.
 
 ## apps
 
 `apps create --name <name> --url <url> [--icon <url>] [--project <name>]` registers a web app that
-opens full-screen in the Hark iPhone app with a signed Hark pass (see the
-[Web Apps docs](https://hark.fyi/docs#web-apps)). Creating an app with an existing URL updates
+opens full-screen in the Sidetone iPhone app with a signed Sidetone pass (see the
+[Web Apps docs](https://sidetone.page/docs#web-apps)). Creating an app with an existing URL updates
 it and prints `(updated existing)`. `apps list`, `apps get <app_id>`, and `apps remove <app_id>`
 manage registered apps. `apps update <app_id>` changes `--name`, `--url`, `--icon` (or
 `--no-icon`), and `--project` (or `--no-project`); moving the URL to a different origin clears
@@ -298,7 +298,7 @@ again (`harkctl auth login`).
 `apps create --team <team_id>` adds the app to a team instead, and `apps share <app_id>
 (--team <team_id> | --personal) [--no-notify]` moves an app you added into a team or back to your
 own apps. Other members are notified (unless `--no-notify`) and each approves sign-in on their own
-phone; their Hark pass then carries `team_id` and `team_role`.
+phone; their Sidetone pass then carries `team_id` and `team_role`.
 
 ## teams
 
@@ -308,7 +308,7 @@ read; `teams rename`, `teams delete` (owner), and `teams leave` manage it. `team
 <user_id> <owner|admin|member>` changes a role (`owner` transfers ownership; the previous owner
 becomes an admin), and `teams remove-member <team_id> <user_id>` removes someone, which also stops
 their sign-in to the team's apps and drops them from rotations. `teams invite <team_id> [--email
-<email>] [--role member|admin]` returns a 7-day join link (`code` and `url`); a Hark user with that
+<email>] [--role member|admin]` returns a 7-day join link (`code` and `url`); a Sidetone user with that
 email also gets a push. Accepting is human-only, in the app or on the website. `teams invites` and
 `teams revoke-invite <team_id> <invite_id>` manage links. Teams are free, with any number of
 members.
@@ -369,7 +369,7 @@ is a number from 0 to 1. `--accent-color` accepts `#RRGGBB`. `--style` on `activ
 `activity update` picks the widget layout: `standard` (default), `ring`, `hero`, `terminal`, or
 `steps`; app builds that predate a style render the standard layout until updated. Activities default to an eight-hour
 expiry and become stale after four hours without an update. Repeated `--device` targets specific devices,
-and Hark permits one active task activity per device; pass `--replace` on `activity start`
+and Sidetone permits one active task activity per device; pass `--replace` on `activity start`
 to silently end whatever task occupies the device and take the slot (the response reports the count
 as `replaced`). Interactive approval activities may coexist with that task. A `--key` becomes
 reusable once its activity ends, so `activity start --key deploy --replace` works as a fixed-key
@@ -387,7 +387,7 @@ Activity flag inventory:
 
 ## permissions
 
-Route permission requests from Claude Code, Codex, OpenCode V1, and OpenCode V2 to Hark:
+Route permission requests from Claude Code, Codex, OpenCode V1, and OpenCode V2 to Sidetone:
 
 ```sh
 harkctl permissions setup all
@@ -405,21 +405,21 @@ harkctl permissions uninstall all
 
 The default login includes the required `notifications:send`, `interactions:create`, and
 `interactions:read` scopes. A narrowed login must retain all three; setup and `doctor` identify any
-missing scopes. See the [agent permission setup guide](https://hark.fyi/docs#cli-permissions)
+missing scopes. See the [agent permission setup guide](https://sidetone.page/docs#cli-permissions)
 for privacy, trust, and platform details.
 
 Claude Code and Codex use synchronous `PermissionRequest` hooks. After Codex setup, open `/hooks`
-and trust the Hark hook. OpenCode setup installs both connectors: a V1 plugin shim for current V1
+and trust the Sidetone hook. OpenCode setup installs both connectors: a V1 plugin shim for current V1
 servers (`1.0.204` or newer) and a per-user macOS LaunchAgent for the shared V2 service.
 
-Only an explicit Hark approval grants a request, and it grants it once. Denial, timeout,
+Only an explicit Sidetone approval grants a request, and it grants it once. Denial, timeout,
 authentication failure, network failure, malformed input, and no-device delivery all deny. Phone
 prompts contain only the agent name, permission/tool name, project directory basename, and resource
 count. Raw commands, patches, prompts, file contents, URLs, environment variables, transcript paths,
-and absolute paths are not sent to Hark.
+and absolute paths are not sent to Sidetone.
 
-Setup merges existing Claude and Codex JSON atomically. Uninstall removes only Hark-owned hooks,
-the V1 shim, and the V2 LaunchAgent; it never removes shared Hark credentials or unrelated agent
+Setup merges existing Claude and Codex JSON atomically. Uninstall removes only Sidetone-owned hooks,
+the V1 shim, and the V2 LaunchAgent; it never removes shared Sidetone credentials or unrelated agent
 configuration. The OpenCode background connector currently requires macOS. Permission hooks use the
 user-owned harkctl credential file and intentionally do not inherit `HARK_TOKEN` or `HARK_API_URL`.
 

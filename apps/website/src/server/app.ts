@@ -5,6 +5,7 @@ import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import { auth } from "./auth";
 import { env } from "./env";
+import { allowedApnsBundleIds } from "./lib/bundle-ids";
 import { armBodyDeadline } from "./lib/node-request";
 import { reportServerError } from "./lib/ops";
 import { canonicalOrigin, isLegacyRequest } from "./lib/origins";
@@ -319,7 +320,7 @@ app.get("/.well-known/apple-app-site-association", (c) => {
     applinks: {
       details: [
         {
-          appIDs: [`${env.APPLE_TEAM_ID}.${env.APNS_BUNDLE_ID}`],
+          appIDs: allowedApnsBundleIds().map((bundleId) => `${env.APPLE_TEAM_ID}.${bundleId}`),
           components: [{ "/": "/join/*" }],
         },
       ],

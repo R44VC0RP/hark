@@ -157,8 +157,8 @@ export function OAuthConsent() {
               ) : !session ? (
                 <div className="mt-6">
                   <p className="mb-5 text-[15px] leading-relaxed text-ink-muted">
-                    Sign in to choose what {clientName} may do with your Hark account. Signing in
-                    does not connect it.
+                    Sign in to choose what {clientName} may do with your Sidetone account. Signing
+                    in does not connect it.
                   </p>
                   <div className="flex flex-wrap gap-3">
                     <AppleButton onClick={() => void signInForOAuth("apple")} />
@@ -276,7 +276,7 @@ function ClientHeader({
       )}
       <div className="min-w-0">
         <h1 className="break-words text-[22px] leading-[1.2] font-medium tracking-[-0.01em] text-balance text-white">
-          Connect {name} to Hark
+          Connect {name} to Sidetone
         </h1>
         <p className="mt-1 text-[13px] leading-5 text-ink-faint">
           {redirectHost ? (

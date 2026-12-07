@@ -175,7 +175,7 @@ const schemas: Record<string, JsonSchema> = {
     format: {
       enum: [...INBOUND_FORMATS],
       description:
-        "Formats Hark recognises on a service's webhook URL. `hark` is Hark's own JSON; `generic` is any other request, read on a best-effort basis.",
+        "Formats Sidetone recognises on a service's webhook URL. `hark` is Sidetone's own JSON; `generic` is any other request, read on a best-effort basis.",
     },
     action: {
       enum: [...SERVICE_RECEIVED_ACTIONS],
@@ -428,7 +428,7 @@ const schemas: Record<string, JsonSchema> = {
   ),
   AppPreview: {
     ...object({ name: nullableStr, iconUrl: nullableStr }),
-    description: "What Hark read from the site; either may be null when the site does not say.",
+    description: "What Sidetone read from the site; either may be null when the site does not say.",
   },
   AppSummary: object({ id: str, name: str, origin: str, iconUrl: nullableStr }),
   App: {
@@ -548,7 +548,7 @@ const schemas: Record<string, JsonSchema> = {
           description: "When the person last acknowledged their own test page; null when never.",
         },
       }),
-      description: "Whether Hark can reach a team member, for the People list.",
+      description: "Whether Sidetone can reach a team member, for the People list.",
     },
   }),
   TeamInvite: object({
@@ -776,12 +776,12 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
       summary: "List registered devices",
       scopes: ["devices:read"],
       response: wrap("devices", arrayOf(ref("Device"))),
-      description: "Registration is phone-only: only the Hark app holds a push token.",
+      description: "Registration is phone-only: only the Sidetone app holds a push token.",
     },
   },
   "/devices/{id}": {
     delete: {
-      summary: "Remove a device; it registers again when Hark next opens on it",
+      summary: "Remove a device; it registers again when Sidetone next opens on it",
       scopes: ["devices:write"],
       params: [idParam()],
       response: ok,
@@ -826,7 +826,7 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
   },
   "/services/{id}/received": {
     get: {
-      summary: "List what Hark received on a service's webhook URL, newest first",
+      summary: "List what Sidetone received on a service's webhook URL, newest first",
       scopes: ["services:read"],
       params: [
         idParam(),
@@ -954,7 +954,7 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
       scopes: ["interactions:create"],
       status: 201,
       response: ref("UploadToken"),
-      description: `Run \`command\` with the file paths appended (harkctl streams them to Hark). The token uploads up to 20 files and 500 MB within 15 minutes and works on no other route. Files are at most ${ASK_LIMITS.fileBytes} bytes each. 503 \`uploads_unavailable\` when this server has no attachment storage; 429 \`quota_exceeded\` past 30 tokens an hour.`,
+      description: `Run \`command\` with the file paths appended (harkctl streams them to Sidetone). The token uploads up to 20 files and 500 MB within 15 minutes and works on no other route. Files are at most ${ASK_LIMITS.fileBytes} bytes each. 503 \`uploads_unavailable\` when this server has no attachment storage; 429 \`quota_exceeded\` past 30 tokens an hour.`,
     },
   },
   "/asks/{id}": {
@@ -1005,11 +1005,11 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
       rawBody: {
         contentType: "application/octet-stream",
         description:
-          "Exactly the declared number of bytes with a matching Content-Length (no chunked encoding). Hark checks the size and SHA-256 and decides the served type from the bytes.",
+          "Exactly the declared number of bytes with a matching Content-Length (no chunked encoding). Sidetone checks the size and SHA-256 and decides the served type from the bytes.",
       },
       response: wrap("upload", ref("Upload")),
       description:
-        "Only the credential that started the upload. 400 `size_mismatch` / `checksum_mismatch`, 408 `upload_too_slow` (stalled 30 s, under 64 KiB/s after the first minute, or over 15 minutes), 409 `upload_in_progress` (another request is sending it; start a new upload) or `upload_not_pending`, 411 `length_required`, 429/503 `uploads_busy` (Retry-After), 503 `storage_unavailable` (Hark couldn't store it; upload it again after Retry-After).",
+        "Only the credential that started the upload. 400 `size_mismatch` / `checksum_mismatch`, 408 `upload_too_slow` (stalled 30 s, under 64 KiB/s after the first minute, or over 15 minutes), 409 `upload_in_progress` (another request is sending it; start a new upload) or `upload_not_pending`, 411 `length_required`, 429/503 `uploads_busy` (Retry-After), 503 `storage_unavailable` (Sidetone couldn't store it; upload it again after Retry-After).",
     },
   },
   "/activities": {
@@ -1064,7 +1064,7 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
       request: appCreateSchema,
       status: 201,
       description:
-        "A new personal app sends its owner one notification that opens it in Hark. A new team app (`teamId`) notifies the team's other members instead.",
+        "A new personal app sends its owner one notification that opens it in Sidetone. A new team app (`teamId`) notifies the team's other members instead.",
       response: object({ app: ref("App"), created: bool, message: str }, ["message"]),
     },
   },
@@ -1097,7 +1097,7 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
       scopes: ["apps:write"],
       params: [idParam()],
       response: wrap("app", ref("App")),
-      description: "Agents can reduce access but never grant it: Hark passes are phone-only.",
+      description: "Agents can reduce access but never grant it: Sidetone passes are phone-only.",
     },
   },
   "/apps/{id}/share": {
@@ -1416,12 +1416,12 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
       scopes: ["billing:read"],
       response: ref("Billing"),
       description:
-        "Hark is free, so this is the same for everyone: `plan` is `free`, `features.deviceRouting` is true, and there is no device or monthly limit (`limits.devices` and `usage.notificationsRemaining` are null; `limits.notificationsPerMonth` is 0 and unused). `servicePerMinute` and `accountPerMinute` are the per-minute rate limits.",
+        "Sidetone is free, so this is the same for everyone: `plan` is `free`, `features.deviceRouting` is true, and there is no device or monthly limit (`limits.devices` and `usage.notificationsRemaining` are null; `limits.notificationsPerMonth` is 0 and unused). `servicePerMinute` and `accountPerMinute` are the per-minute rate limits.",
     },
   },
   "/feedback": {
     post: {
-      summary: "Report a Hark bug or send feedback to the Hark team",
+      summary: "Report a Sidetone bug or send feedback to the Sidetone team",
       scopes: [],
       request: feedbackCreateSchema,
       status: 201,
@@ -1429,7 +1429,7 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
         feedback: object({ id: str, kind: str, createdAt: str }),
         message: str,
       }),
-      description: `For problems with Hark itself (errors, wrong or confusing behaviour, docs that do not match, missing features), not with the user's own apps. Put what happened in \`message\` and the tool or command, the request and the exact error text in \`context\`. Never include secrets, tokens, webhook URLs or other people's personal data. The Hark team reads every report; there is no reply through the API, so tell the user they can also email support@hark.fyi. Limited to ${FEEDBACK_LIMIT_PER_HOUR} an hour and ${FEEDBACK_LIMIT_PER_DAY} a day per account (\`429\`, code \`rate_limited\`).`,
+      description: `For problems with Sidetone itself (errors, wrong or confusing behaviour, docs that do not match, missing features), not with the user's own apps. Put what happened in \`message\` and the tool or command, the request and the exact error text in \`context\`. Never include secrets, tokens, webhook URLs or other people's personal data. The Sidetone team reads every report; there is no reply through the API, so tell the user they can also email support@sidetone.page. Limited to ${FEEDBACK_LIMIT_PER_HOUR} an hour and ${FEEDBACK_LIMIT_PER_DAY} a day per account (\`429\`, code \`rate_limited\`).`,
     },
   },
 };
@@ -1497,10 +1497,10 @@ export const AGENT_API_PREFIX = "/api/agent";
 export const agentOpenApiDocument = {
   openapi: "3.1.0",
   info: {
-    title: "Hark Agent API",
+    title: "Sidetone Agent API",
     version: "1.0.0",
     description:
-      "Scoped bearer-token API for agents and scripts (`Authorization: Bearer hark_…`). Docs for agents: https://hark.fyi/agents.md. Hark is free. Every route is owner-scoped: resources of other accounts return 404. Human-only actions are deliberately absent: answering prompts, approving app sign-in or issuing Hark passes, changing app sharing, creating API tokens, registering devices, accepting team invites, and acknowledging or escalating on-call pages.",
+      "Scoped bearer-token API for agents and scripts (`Authorization: Bearer hark_…`). Docs for agents: https://sidetone.page/agents.md. Sidetone is free. Every route is owner-scoped: resources of other accounts return 404. Human-only actions are deliberately absent: answering prompts, approving app sign-in or issuing Sidetone passes, changing app sharing, creating API tokens, registering devices, accepting team invites, and acknowledging or escalating on-call pages.",
   },
   /** Relative here; the route below serves it absolute on the canonical origin. */
   servers: [{ url: AGENT_API_PREFIX }],
@@ -1509,7 +1509,7 @@ export const agentOpenApiDocument = {
       bearer: {
         type: "http",
         scheme: "bearer",
-        description: "A Hark agent token from `harkctl auth login` or the dashboard.",
+        description: "A Sidetone agent token from `harkctl auth login` or the dashboard.",
       },
     },
     schemas,

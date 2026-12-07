@@ -51,10 +51,10 @@ function seoHead(page: SeoPage): string {
     `    <title data-seo="true">${title}</title>`,
     `    <meta data-seo="true" name="description" content="${description}" />`,
     `    <meta data-seo="true" name="robots" content="${robots}" />`,
-    '    <meta data-seo="true" name="application-name" content="Hark" />',
+    '    <meta data-seo="true" name="application-name" content="Sidetone" />',
     `    <link data-seo="true" rel="canonical" href="${canonical}" />`,
     `    <meta data-seo="true" property="og:type" content="${seo.type ?? "website"}" />`,
-    '    <meta data-seo="true" property="og:site_name" content="Hark" />',
+    '    <meta data-seo="true" property="og:site_name" content="Sidetone" />',
     '    <meta data-seo="true" property="og:locale" content="en_US" />',
     `    <meta data-seo="true" property="og:title" content="${title}" />`,
     `    <meta data-seo="true" property="og:description" content="${description}" />`,
@@ -150,7 +150,7 @@ for (const page of PRIVATE_SEO_PAGES) {
   );
   const head = [
     "<!-- seo:start -->",
-    '    <title data-seo="true">Page not found — Hark</title>',
+    '    <title data-seo="true">Page not found — Sidetone</title>',
     '    <meta data-seo="true" name="description" content="This page doesn’t exist." />',
     '    <meta data-seo="true" name="robots" content="noindex, nofollow" />',
     "    <!-- seo:end -->",

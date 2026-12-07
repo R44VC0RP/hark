@@ -61,7 +61,7 @@ export const analyticsRoute = new Hono().post("/events", async (c) => {
   }
   const input = parsed.data;
   if (input.surface === "web" && !sameOrigin((name) => c.req.header(name))) {
-    return c.json({ error: "Web analytics must come from the Hark site" }, 403);
+    return c.json({ error: "Web analytics must come from the Sidetone site" }, 403);
   }
 
   const session = await auth.api

@@ -13,7 +13,7 @@ export async function readHookInput(stream = process.stdin) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
-export function hookDecision(_agent, allow, message = "Denied through Hark.") {
+export function hookDecision(_agent, allow, message = "Denied through Sidetone.") {
   return {
     hookSpecificOutput: {
       hookEventName: "PermissionRequest",
@@ -24,7 +24,7 @@ export function hookDecision(_agent, allow, message = "Denied through Hark.") {
 
 export async function handlePermissionHook(agent, input, ask = askHarkPermission) {
   if (input?.hook_event_name !== "PermissionRequest") {
-    return hookDecision(agent, false, "Invalid permission request; denied by Hark policy.");
+    return hookDecision(agent, false, "Invalid permission request; denied by Sidetone policy.");
   }
   const agentName = agent === "claude" ? "Claude Code" : "Codex";
   const summary = permissionSummary({

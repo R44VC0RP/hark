@@ -56,7 +56,7 @@ export const feedbackAgentRoute = new Hono<AgentEnv>()
     if (!row) {
       return c.json(
         {
-          error: `Feedback limit reached (${FEEDBACK_LIMIT_PER_HOUR} an hour, ${FEEDBACK_LIMIT_PER_DAY} a day). Email support@hark.fyi instead.`,
+          error: `Feedback limit reached (${FEEDBACK_LIMIT_PER_HOUR} an hour, ${FEEDBACK_LIMIT_PER_DAY} a day). Email support@sidetone.page instead.`,
           code: "rate_limited",
         },
         429,
@@ -69,7 +69,7 @@ export const feedbackAgentRoute = new Hono<AgentEnv>()
       .where(eq(user.id, token.userId))
       .get();
     void notifyOps({
-      title: `Hark ${row.kind} report`,
+      title: `Sidetone ${row.kind} report`,
       summary: row.message.slice(0, 200),
       body: [
         `From ${sender?.email ?? token.userId} via ${row.client ?? "an agent token"} (${row.id})`,
@@ -82,7 +82,7 @@ export const feedbackAgentRoute = new Hono<AgentEnv>()
     return c.json(
       {
         feedback: { id: row.id, kind: row.kind, createdAt: row.createdAt.toISOString() },
-        message: "Sent to the Hark team. Thanks!",
+        message: "Sent to the Sidetone team. Thanks!",
       },
       201,
     );

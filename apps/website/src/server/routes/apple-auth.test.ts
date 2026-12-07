@@ -114,4 +114,63 @@ describe("POST /native-token", () => {
     expect(response.status).toBe(403);
     expect(appleMocks.exchange).not.toHaveBeenCalled();
   });
+
+  it("validates explicit bundleId and falls back to the identity token aud for legacy builds", async () => {
+    const { env } = await import("../env");
+    const prevPrimary = env.APPLE_SIGN_IN_BUNDLE_ID;
+    const prevLegacy = env.LEGACY_APPLE_SIGN_IN_BUNDLE_IDS;
+    env.APPLE_SIGN_IN_BUNDLE_ID = "page.sidetone.app";
+    env.LEGACY_APPLE_SIGN_IN_BUNDLE_IDS = "ceo.ryan.hark";
+    try {
+      const bad = await route.request("/native-token", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          authorizationCode: "bad-bundle-code",
+          identityToken: "identity-token",
+          bundleId: "com.evil.app",
+        }),
+      });
+      expect(bad.status).toBe(400);
+      expect(appleMocks.exchange).not.toHaveBeenCalled();
+
+      const header = Buffer.from(JSON.stringify({ alg: "RS256" })).toString("base64url");
+      const payload = Buffer.from(
+        JSON.stringify({ aud: "ceo.ryan.hark", sub: "apple-subject" }),
+      ).toString("base64url");
+      const legacyJwt = `${header}.${payload}.sig`;
+      const legacyRes = await route.request("/native-token", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ authorizationCode: "legacy-code", identityToken: legacyJwt }),
+      });
+      expect(legacyRes.status).toBe(200);
+      expect(appleMocks.exchange).toHaveBeenLastCalledWith(
+        "legacy-code",
+        "ceo.ryan.hark",
+        "apple-subject",
+        {},
+      );
+
+      const primaryRes = await route.request("/native-token", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          authorizationCode: "primary-code",
+          identityToken: "identity-token",
+          bundleId: "page.sidetone.app",
+        }),
+      });
+      expect(primaryRes.status).toBe(200);
+      expect(appleMocks.exchange).toHaveBeenLastCalledWith(
+        "primary-code",
+        "page.sidetone.app",
+        "apple-subject",
+        {},
+      );
+    } finally {
+      env.APPLE_SIGN_IN_BUNDLE_ID = prevPrimary;
+      env.LEGACY_APPLE_SIGN_IN_BUNDLE_IDS = prevLegacy;
+    }
+  });
 });

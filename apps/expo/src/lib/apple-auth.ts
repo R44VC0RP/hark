@@ -1,4 +1,5 @@
 import * as AppleAuthentication from "expo-apple-authentication";
+import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
 import { API_URL, authClient, getCookie } from "./auth";
 
@@ -73,6 +74,7 @@ export async function signInWithApple(): Promise<"signed-in" | "cancelled"> {
       body: JSON.stringify({
         authorizationCode: credential.authorizationCode,
         identityToken: credential.identityToken,
+        bundleId: Constants.expoConfig?.ios?.bundleIdentifier ?? "page.sidetone.app",
       }),
     });
     if (!response.ok) {

@@ -608,7 +608,7 @@ describe("agent apps", () => {
     expect(first[0]).toMatchObject({
       userId: "user_a",
       title: "Personal Board is ready",
-      sourceName: "Hark",
+      sourceName: "Sidetone",
       appId: body.app.id,
     });
 

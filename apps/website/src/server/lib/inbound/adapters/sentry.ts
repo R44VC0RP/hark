@@ -87,7 +87,7 @@ function issueAlert(body: unknown): InboundResult {
   const issue = recordOf(recordOf(payload.data).issue);
   const action = text(payload.action)?.toLowerCase() ?? "unknown";
   if (action !== "created" && action !== "unresolved" && action !== "resolved") {
-    return { kind: "ignored", reason: `Hark does not act on Sentry issue ${action} events.` };
+    return { kind: "ignored", reason: `Sidetone does not act on Sentry issue ${action} events.` };
   }
   const title = text(issue.title);
   return {
@@ -149,7 +149,7 @@ export const sentry: InboundAdapter = {
       default:
         return {
           kind: "ignored",
-          reason: `Hark does not act on Sentry ${resource} webhooks.`,
+          reason: `Sidetone does not act on Sentry ${resource} webhooks.`,
         };
     }
   },

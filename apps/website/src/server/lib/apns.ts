@@ -3,6 +3,7 @@ import { connect } from "node:http2";
 import type { LiveActivityProps } from "@hark/contracts";
 import { LIVE_ACTIVITY_NAME } from "@hark/contracts";
 import { env } from "../env";
+import { defaultLegacyApnsBundleId } from "./bundle-ids";
 
 const MAX_APNS_PAYLOAD_BYTES = 4096;
 const JWT_TTL_SECONDS = 50 * 60;
@@ -83,7 +84,9 @@ export function buildLiveActivityPayload(input: LiveActivityPayloadInput): Recor
     aps.alert = {
       title: input.props.privacyMode === "private" ? "Agent task started" : input.props.title,
       body:
-        input.props.privacyMode === "private" ? "Open Hark to view progress." : input.props.status,
+        input.props.privacyMode === "private"
+          ? "Open Sidetone to view progress."
+          : input.props.status,
     };
     aps["input-push-token"] = 1;
   }
@@ -132,13 +135,13 @@ export function isInvalidApnsTokenReason(reason: string | null): boolean {
 
 let cachedJwt: { value: string; issuedAt: number } | null = null;
 
-function providerConfig(): ApnsProviderConfig | null {
+function providerConfig(bundleId?: string | null): ApnsProviderConfig | null {
   if (!env.APNS_KEY_ID || !env.APPLE_TEAM_ID || !env.APNS_PRIVATE_KEY) return null;
   return {
     keyId: env.APNS_KEY_ID,
     teamId: env.APPLE_TEAM_ID,
     privateKey: env.APNS_PRIVATE_KEY,
-    bundleId: env.APNS_BUNDLE_ID,
+    bundleId: bundleId ?? defaultLegacyApnsBundleId(),
     environment: env.APNS_ENVIRONMENT,
   };
 }
@@ -156,8 +159,9 @@ export async function sendLiveActivityPush(
   tokenEnvironment: "sandbox" | "production",
   input: LiveActivityPayloadInput,
   priority: 5 | 10,
+  bundleId?: string | null,
 ): Promise<ApnsResult> {
-  const config = providerConfig();
+  const config = providerConfig(bundleId);
   if (!config) {
     return { status: 0, apnsId: null, reason: "ProviderNotConfigured", accepted: false };
   }

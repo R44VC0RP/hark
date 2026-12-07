@@ -100,7 +100,7 @@ function agentPrompt(webhookUrl: string, devices: DeviceDto[]): string {
   };
 
   return [
-    "Configure an integration that sends notifications through this Hark webhook.",
+    "Configure an integration that sends notifications through this Sidetone webhook.",
     "",
     `Webhook endpoint: ${webhookUrl}`,
     "Method: POST",
@@ -593,7 +593,7 @@ export function AppsTab() {
             Add an app
           </Link>
         }
-        description="Web apps that open in Hark, already signed in. Each gets a private Hark ID, plus only what you choose to share."
+        description="Web apps that open in Sidetone, already signed in. Each gets a private Sidetone ID, plus only what you choose to share."
         title="Apps"
       />
       <AppsSection
@@ -639,7 +639,7 @@ function ConnectAgentSection() {
         <Card className="flex flex-col p-5">
           <CardTitle>MCP server</CardTitle>
           <p className="mt-1 mb-4 flex-1 text-small text-fg-muted">
-            Add this URL as a remote MCP server. Hark asks for your approval here first.
+            Add this URL as a remote MCP server. Sidetone asks for your approval here first.
           </p>
           <CopyLine label="MCP server URL" value={mcpUrl} />
         </Card>
@@ -976,7 +976,7 @@ function Devices({ devices, onRemoved }: { devices: DeviceDto[] | null; onRemove
   const remove = async (device: DeviceDto) => {
     const confirmed = await confirm({
       title: "Remove iPhone",
-      message: `Remove ${device.deviceName ?? "this iPhone"} from Hark? It stops receiving notifications until it signs in from the app again.`,
+      message: `Remove ${device.deviceName ?? "this iPhone"} from Sidetone? It stops receiving notifications until it signs in from the app again.`,
       confirmLabel: "Remove",
       destructive: true,
     });

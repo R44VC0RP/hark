@@ -92,10 +92,14 @@ export function ConsentView({
             </View>
           </View>
           <Text style={styles.body} variant="body">
-            {`Hark gives ${app.name} a one-time pass that proves it’s you. It only works on this site and expires in 2 minutes.`}
+            {`Sidetone gives ${app.name} a one-time pass that proves it’s you. It only works on this site and expires in 2 minutes.`}
           </Text>
           <Section title={`Shared with ${app.name}`}>
-            <Row subtitle="A private ID made just for this app" title="Hark ID" value="Always" />
+            <Row
+              subtitle="A private ID made just for this app"
+              title="Sidetone ID"
+              value="Always"
+            />
             <SwitchRow
               onValueChange={setShareName}
               subtitle={session?.user.name || undefined}

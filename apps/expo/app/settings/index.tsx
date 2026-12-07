@@ -148,7 +148,7 @@ export default function SettingsScreen() {
         <Section title={`This ${deviceNoun}`}>
           <Row
             accessibilityHint={
-              notificationsAllowed === false ? "Opens Hark in the Settings app" : undefined
+              notificationsAllowed === false ? "Opens Sidetone in the Settings app" : undefined
             }
             onPress={notificationsAllowed === false ? () => void Linking.openSettings() : undefined}
             symbol="bell.badge"
@@ -189,7 +189,7 @@ export default function SettingsScreen() {
 
         <Section title="Activity">
           <Row
-            accessibilityHint="Shows the webhooks Hark received and where they went"
+            accessibilityHint="Shows the webhooks Sidetone received and where they went"
             chevron
             onPress={() => router.push("/settings/deliveries")}
             symbol="paperplane"
@@ -225,7 +225,7 @@ export default function SettingsScreen() {
         </Section>
 
         <Text align="center" color="tertiaryLabel" style={styles.version} variant="footnote">
-          Hark {Constants.expoConfig?.version ?? ""}
+          Sidetone {Constants.expoConfig?.version ?? ""}
         </Text>
       </List>
     </>

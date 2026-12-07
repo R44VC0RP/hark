@@ -139,7 +139,7 @@ export function ladderRules(
   if (loops > 0) {
     rules.push({
       kind: "repeat",
-      text: `Still nobody after the last step? Hark waits ${wait} and starts again from step 1${
+      text: `Still nobody after the last step? Sidetone waits ${wait} and starts again from step 1${
         loops === 1 ? ", once." : `, up to ${loops} times.`
       }`,
     });

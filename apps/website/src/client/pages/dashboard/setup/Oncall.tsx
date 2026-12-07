@@ -384,7 +384,7 @@ export function OncallSetup({
       title: "Ring me",
       done: state.rung,
       summary:
-        "Prove Hark reaches you: your iPhone rings until you acknowledge it. Nobody else is paged.",
+        "Prove Sidetone reaches you: your iPhone rings until you acknowledge it. Nobody else is paged.",
       result: state.rangAt ? (
         `Your iPhone rang and you acknowledged it ${relativeTime(state.rangAt)}.`
       ) : state.proven ? (
@@ -449,12 +449,12 @@ export function OncallSetup({
         <AskAgent
           prompt={
             team
-              ? `In my Hark team "${team.name}" (${team.id}): ${
+              ? `In my Sidetone team "${team.name}" (${team.id}): ${
                   state.rotation
                     ? ""
                     : `create an on-call group called "${GROUP_NAME}" with every member in a weekly rotation that hands off at ${HANDOFF} ${browserTimeZone()}, then `
                 }${state.invited ? "" : "give me an invite link for each teammate I name, then "}send a test page to the on-call group and tell me who it rang.`
-              : `Set up on-call for me in Hark: create a team called "${suggestTeamName(user)}", add an on-call group called "${GROUP_NAME}" with me in a weekly rotation that hands off at ${HANDOFF} ${browserTimeZone()}, give me an invite link for each teammate I name, then send a test page to the group.`
+              : `Set up on-call for me in Sidetone: create a team called "${suggestTeamName(user)}", add an on-call group called "${GROUP_NAME}" with me in a weekly rotation that hands off at ${HANDOFF} ${browserTimeZone()}, give me an invite link for each teammate I name, then send a test page to the group.`
           }
         />
       )}
@@ -692,7 +692,7 @@ function RotationStep({
       </div>
       {order.length > 1 ? (
         <p className="mt-3 text-small text-pretty text-fg-muted">
-          Hark tells everyone you put on the rotation, on their iPhones.
+          Sidetone tells everyone you put on the rotation, on their iPhones.
         </p>
       ) : null}
       <ErrorText>{error}</ErrorText>
@@ -739,7 +739,7 @@ function RingMeStep({
       {hasPhone ? null : embedded ? (
         <p className="mb-4 text-table text-pretty text-warning">
           {signedOutPhone
-            ? "Your iPhone is signed out, so there is nothing to ring. Open Hark and sign in again."
+            ? "Your iPhone is signed out, so there is nothing to ring. Open Sidetone and sign in again."
             : "No iPhone is signed in to your account yet, so there is nothing to ring. Get the app first: the code is at the top of this page."}
         </p>
       ) : (
@@ -748,7 +748,7 @@ function RingMeStep({
             <StatusDot className="mt-1.5" tone="warning" />
             <span>
               {signedOutPhone
-                ? "Your iPhone is signed out, so there is nothing to ring. Open Hark and sign in again."
+                ? "Your iPhone is signed out, so there is nothing to ring. Open Sidetone and sign in again."
                 : "No iPhone is signed in to your account yet, so there is nothing to ring. Get the app first."}
             </span>
           </p>

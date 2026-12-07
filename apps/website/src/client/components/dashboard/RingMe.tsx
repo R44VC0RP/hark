@@ -7,14 +7,14 @@ import { durationLabel, errorMessage } from "../DashboardKit";
 
 /**
  * "Ring me": a test page that rings only the person who asked for it, to
- * prove Hark reaches their iPhone. It is not one of the team's pages, pages
+ * prove Sidetone reaches their iPhone. It is not one of the team's pages, pages
  * nobody else and never moves on to another step; acknowledging it on the
- * iPhone finishes it, and Hark remembers when that last happened.
+ * iPhone finishes it, and Sidetone remembers when that last happened.
  */
 
 export type Ring =
   | { stage: "idle" }
-  /** `reached` is whether Hark had an iPhone to ring; `null` when it can't tell. */
+  /** `reached` is whether Sidetone had an iPhone to ring; `null` when it can't tell. */
   | { stage: "ringing"; page: OncallPageDto; reached: boolean | null }
   | { stage: "acknowledged"; page: OncallPageDto }
   /** Closed without being acknowledged; `here` when this screen stopped it. */
@@ -125,8 +125,8 @@ export function RingStatus({
         </p>
         {ring.reached === false ? (
           <p className="mt-2 text-small text-pretty text-warning" role="alert">
-            Hark had no iPhone it could ring for your account. Open Hark on your iPhone, check that
-            you're signed in and that notifications are allowed, then ring again.
+            Sidetone had no iPhone it could ring for your account. Open Sidetone on your iPhone,
+            check that you're signed in and that notifications are allowed, then ring again.
           </p>
         ) : null}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
@@ -160,7 +160,7 @@ export function RingStatus({
         role="status"
       >
         <StatusDot tone="ok" />
-        <span>You acknowledged it{took ? ` after ${took}` : ""}. Hark reaches you.</span>
+        <span>You acknowledged it{took ? ` after ${took}` : ""}. Sidetone reaches you.</span>
       </p>
     );
   }

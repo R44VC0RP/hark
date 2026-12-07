@@ -166,7 +166,7 @@ async function notifyTeamOfApp(actor: Actor, row: AppRow, teamId: string, teamNa
   const recipients = (await memberIds(teamId)).filter((id) => id !== actor.id);
   await sendNotice(recipients, {
     title: `${actor.name} added ${row.name} to ${teamName}`,
-    body: `Tap to open ${row.name} in Hark.`,
+    body: `Tap to open ${row.name} in Sidetone.`,
     sourceName: teamName,
     appId: row.id,
     conversationKey: `team-${teamId}`,
@@ -344,8 +344,8 @@ async function createApp(
       // A failed notice must not fail the app the person just added.
       await sendNotice([actor.id], {
         title: `${input.name} is ready`,
-        body: "Tap to open it in Hark.",
-        sourceName: "Hark",
+        body: "Tap to open it in Sidetone.",
+        sourceName: "Sidetone",
         appId: outcome.id,
         conversationKey: `app-${outcome.id}`,
       }).catch((error: unknown) => console.error("[apps] App notice failed", error));

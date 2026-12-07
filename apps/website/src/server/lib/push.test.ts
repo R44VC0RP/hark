@@ -20,7 +20,7 @@ describe("buildWelcomePushMessages", () => {
     expect(messages[0]).toMatchObject({
       to: "ExponentPushToken[a]",
       title: "Ryan",
-      body: "hey! my name is ryan and I made hark!",
+      body: "hey! my name is ryan and I made sidetone!",
       priority: "high",
       mutableContent: true,
       richContent: {
@@ -37,11 +37,11 @@ describe("buildWelcomePushMessages", () => {
     });
     expect(messages[1]).toMatchObject({
       body: "easily send notifications via a webhook",
-      data: { url: "https://hark.fyi" },
+      data: { url: "https://sidetone.page" },
     });
     expect(messages[2]).toMatchObject({
       body: "get started here (click me)",
-      data: { url: "https://hark.fyi" },
+      data: { url: "https://sidetone.page" },
     });
   });
 });

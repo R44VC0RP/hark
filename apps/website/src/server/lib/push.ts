@@ -65,16 +65,16 @@ const WELCOME_AVATAR_URL =
   "https://pbs.twimg.com/profile_images/2070959207273082880/HZoVBuA2_400x400.jpg";
 const WELCOME_MESSAGES = [
   {
-    body: "hey! my name is ryan and I made hark!",
+    body: "hey! my name is ryan and I made sidetone!",
     url: "https://x.com/ryanvogel",
   },
   {
     body: "easily send notifications via a webhook",
-    url: "https://hark.fyi",
+    url: "https://sidetone.page",
   },
   {
     body: "get started here (click me)",
-    url: "https://hark.fyi",
+    url: "https://sidetone.page",
   },
 ] as const;
 

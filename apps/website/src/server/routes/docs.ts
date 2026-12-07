@@ -22,7 +22,7 @@ for (const path of ["/docs.md", "/agents.md"]) {
   docsTextRoute.get(path, (c) => {
     c.header("Content-Type", "text/markdown; charset=utf-8");
     c.header("Cache-Control", CACHE_CONTROL);
-    c.header("Link", '<https://hark.fyi/docs>; rel="canonical"');
+    c.header("Link", '<https://sidetone.page/docs>; rel="canonical"');
     c.header("X-Robots-Tag", "noindex, follow");
     return c.body(markdown);
   });
@@ -32,7 +32,7 @@ for (const path of ["/paging.md", "/skills/paging.md"]) {
   docsTextRoute.get(path, (c) => {
     c.header("Content-Type", "text/markdown; charset=utf-8");
     c.header("Cache-Control", CACHE_CONTROL);
-    c.header("Link", '<https://hark.fyi/docs#oncall-agent-skill>; rel="canonical"');
+    c.header("Link", '<https://sidetone.page/docs#oncall-agent-skill>; rel="canonical"');
     c.header("X-Robots-Tag", "noindex, follow");
     return c.body(pagingSkill);
   });

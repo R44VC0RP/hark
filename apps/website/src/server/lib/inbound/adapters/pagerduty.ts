@@ -136,7 +136,7 @@ export const pagerduty: InboundAdapter = {
     if (event.action === "acknowledge") {
       return {
         kind: "ignored",
-        reason: "Hark pages are acknowledged by a person, not by an event.",
+        reason: "Sidetone pages are acknowledged by a person, not by an event.",
       };
     }
     const alert =

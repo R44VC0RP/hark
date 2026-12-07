@@ -282,6 +282,12 @@ export function AsksDeckView({
   const cardDraftsRef = useRef(new Map<string, DeckCardDraft>());
   // The ask to bring to the top on the next load (`initialAskId`), cleared once placed.
   const promoteIdRef = useRef<string | null>(initialAskId);
+  // The top ask when "Open Full Sheet" left the deck: it stays on top on return
+  // while still open. Unlike `promoteIdRef`, one that closed meanwhile is let go
+  // quietly (its sheet just said how it ended).
+  const keepTopIdRef = useRef<string | null>(null);
+  // How many cards Skip has moved past in this filter: the counter's "N" (N of M).
+  const [skipCursor, setSkipCursor] = useState(0);
 
   const rememberProjectLabels = useCallback(
     (
@@ -352,8 +358,18 @@ export function AsksDeckView({
    */
   const withPromoted = useCallback(
     (merged: InboxInteractionDto[]): InboxInteractionDto[] => {
+      const kept = keepTopIdRef.current;
+      keepTopIdRef.current = null;
       const id = promoteIdRef.current;
-      if (!id) return merged;
+      if (!id) {
+        if (!kept) return merged;
+        const restored = promoteAsk(merged, kept);
+        if (!restored) return merged;
+        skippedOrderRef.current = skippedOrderRef.current.filter((skipped) => skipped !== kept);
+        const top = queueRef.current[0];
+        if (top && top.id !== kept) resetCardAnim();
+        return restored;
+      }
       promoteIdRef.current = null;
       const promoted = promoteAsk(merged, id);
       if (promoted) {
@@ -686,6 +702,7 @@ export function AsksDeckView({
       setLoadFailure(null);
       setQueue([]);
       setAnsweredInFilter(0);
+      setSkipCursor(0);
       setSelectedProject(projectKey);
       selectedProjectRef.current = projectKey;
       void loadAsks(projectKey, { showSpinner: true });
@@ -799,6 +816,7 @@ export function AsksDeckView({
         ];
         return [...rest, item];
       });
+      setSkipCursor((cursor) => cursor + 1);
       void Haptics.selectionAsync().catch(() => {});
       AccessibilityInfo.announceForAccessibility("Skipped to back of deck.");
     },
@@ -856,6 +874,7 @@ export function AsksDeckView({
         } else if (buttonIndex === 3) {
           flushPendingCommit();
           rememberInteraction(active, active.projectName ?? null);
+          keepTopIdRef.current = active.id;
           router.push({ pathname: "/asks/[id]", params: { id: active.id } });
         }
       },
@@ -871,8 +890,11 @@ export function AsksDeckView({
 
   const horizontalMargin = regular ? space.xl : space.m;
   const visibleCards = queue.slice(0, VISIBLE_STACK);
-  const totalInSession = answeredInFilter + queue.length;
-  const currentPosition = queue.length > 0 ? answeredInFilter + 1 : 0;
+  // "N of M" counts only what is still open in this filter, so M always equals
+  // the selected chip's count (an answer waiting for Undo is already out of
+  // both). Skip moves N on; an answer keeps N on the card that slid up.
+  const totalInSession = queue.length;
+  const currentPosition = queue.length > 0 ? (skipCursor % queue.length) + 1 : 0;
 
   return (
     <View
@@ -894,71 +916,81 @@ export function AsksDeckView({
             const next = Math.round(event.nativeEvent.layout.height);
             if (next > 0) setTopBarHeight(next);
           }}
-          style={[styles.topBar, styles.topBarEmbedded, { paddingHorizontal: horizontalMargin }]}
+          style={[styles.topBarEmbedded, { paddingHorizontal: horizontalMargin }]}
         >
-          <View
-            accessibilityLabel={
-              queue.length > 0
-                ? `Asks, ${currentPosition} of ${totalInSession}, ${activeProjectTitle}`
-                : `Asks, ${activeProjectTitle}`
-            }
-            accessibilityRole="header"
-            accessible
-            style={styles.titleBlock}
-          >
-            <Text maxFontSizeMultiplier={1.2} numberOfLines={1} variant="largeTitle" weight="700">
-              Asks
-            </Text>
-            <Text
-              color="secondaryLabel"
-              maxFontSizeMultiplier={1.25}
-              numberOfLines={1}
-              tabular
-              variant="subheadline"
+          {/* The 44-pt bar row matches the Inbox's nav bar: "Asks", `···` and
+              Account sit on the same line, at the same height, as there. */}
+          <View style={styles.embeddedBarRow}>
+            <View
+              accessibilityLabel={
+                queue.length > 0
+                  ? `Asks, ${currentPosition} of ${totalInSession}, ${activeProjectTitle}`
+                  : `Asks, ${activeProjectTitle}`
+              }
+              accessibilityRole="header"
+              accessible
+              style={styles.titleBlock}
             >
-              {queue.length > 0
-                ? `${currentPosition} of ${totalInSession} · ${activeProjectTitle}`
-                : activeProjectTitle}
-            </Text>
-          </View>
-          <View style={styles.trailingButtons}>
-            {topAsk ? (
-              <View collapsable={false} ref={moreButtonRef}>
-                <GlassView isInteractive style={styles.glassButton}>
-                  <Pressable
-                    accessibilityLabel="More Actions"
-                    accessibilityRole="button"
-                    onPress={handleMoreMenu}
-                    style={styles.glassPressable}
-                    testID="deck-more"
-                  >
-                    <SymbolView
-                      name="ellipsis"
-                      size={17}
-                      tintColor={colors.label}
-                      weight="semibold"
-                    />
-                  </Pressable>
-                </GlassView>
-              </View>
-            ) : null}
-            <GlassView isInteractive style={styles.glassButton}>
-              <Pressable
-                accessibilityLabel="Account"
-                accessibilityRole="button"
-                onPress={() => router.push("/settings")}
-                style={styles.glassPressable}
-                testID="deck-account"
+              <Text
+                allowFontScaling={false}
+                numberOfLines={1}
+                style={styles.embeddedTitle}
+                variant="title1"
               >
-                <SymbolView
-                  name="person.crop.circle"
-                  size={20}
-                  tintColor={colors.label}
-                  weight="medium"
-                />
-              </Pressable>
-            </GlassView>
+                Asks
+              </Text>
+            </View>
+            <View style={styles.trailingButtons}>
+              {topAsk ? (
+                <View collapsable={false} ref={moreButtonRef}>
+                  <GlassView isInteractive style={styles.glassButton}>
+                    <Pressable
+                      accessibilityLabel="More Actions"
+                      accessibilityRole="button"
+                      onPress={handleMoreMenu}
+                      style={styles.glassPressable}
+                      testID="deck-more"
+                    >
+                      <SymbolView
+                        name="ellipsis"
+                        size={17}
+                        tintColor={colors.label}
+                        weight="semibold"
+                      />
+                    </Pressable>
+                  </GlassView>
+                </View>
+              ) : null}
+              <GlassView isInteractive style={styles.glassButton}>
+                <Pressable
+                  accessibilityLabel="Account"
+                  accessibilityRole="button"
+                  onPress={() => router.push("/settings")}
+                  style={styles.glassPressable}
+                  testID="deck-account"
+                >
+                  <SymbolView
+                    name="person.crop.circle"
+                    size={20}
+                    tintColor={colors.label}
+                    weight="medium"
+                  />
+                </Pressable>
+              </GlassView>
+            </View>
           </View>
+          <Text
+            color="secondaryLabel"
+            accessibilityElementsHidden
+            maxFontSizeMultiplier={1.25}
+            numberOfLines={1}
+            tabular
+            variant="subheadline"
+          >
+            {queue.length > 0
+              ? `${currentPosition} of ${totalInSession} · ${activeProjectTitle}`
+              : activeProjectTitle}
+          </Text>
         </View>
       ) : (
         <View style={[styles.topBar, { paddingHorizontal: horizontalMargin }]}>
@@ -1290,8 +1322,22 @@ const styles = StyleSheet.create({
     height: 44,
   },
   topBarEmbedded: {
-    alignItems: "flex-end",
-    paddingTop: space.s,
+    paddingBottom: space.s,
+    gap: 2,
+  },
+  embeddedBarRow: {
+    height: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: space.s,
+  },
+  /** The Inbox title's own metrics (`inbox.tsx`): 28-pt bold on the 44-pt bar line. */
+  embeddedTitle: {
+    fontSize: 28,
+    lineHeight: 34,
+    fontWeight: "700",
+    letterSpacing: 0.36,
   },
   titleBlock: {
     flex: 1,
@@ -1302,7 +1348,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: space.xs,
-    paddingBottom: 2,
   },
   glassButton: {
     width: 44,

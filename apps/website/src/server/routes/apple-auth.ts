@@ -1,6 +1,7 @@
 import { appleNativeTokenExchangeSchema } from "@hark/contracts";
 import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
+import { decodeJwt } from "jose";
 import { db } from "../db";
 import { account, appleNativeGrant } from "../db/schema";
 import { env } from "../env";
@@ -10,15 +11,40 @@ import {
   exchangeAppleAuthorizationCode,
   verifyAppleIdentityToken,
 } from "../lib/apple";
+import { allowedAppleSignInBundleIds } from "../lib/bundle-ids";
 import { newId } from "../lib/id";
 import { encryptAppleRefreshToken, hashAppleAuthorizationCode } from "../lib/token";
 import { type AuthedEnv, requireAuth } from "../middleware";
+
+function decodeIdentityTokenAudience(identityToken: string): string | null {
+  try {
+    const { aud } = decodeJwt(identityToken);
+    return typeof aud === "string" ? aud : null;
+  } catch {
+    return null;
+  }
+}
 
 export const appleAuthRoute = new Hono<AuthedEnv>()
   .use("*", requireAuth)
   .post("/native-token", async (c) => {
     const parsed = appleNativeTokenExchangeSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "Invalid Apple token exchange request" }, 400);
+
+    const allowedBundleIds = allowedAppleSignInBundleIds();
+    let bundleId: string;
+    if (parsed.data.bundleId !== undefined) {
+      if (!allowedBundleIds.includes(parsed.data.bundleId)) {
+        return c.json({ error: "Invalid Apple bundle identifier" }, 400);
+      }
+      bundleId = parsed.data.bundleId;
+    } else {
+      const tokenAudience = decodeIdentityTokenAudience(parsed.data.identityToken);
+      bundleId =
+        tokenAudience && allowedBundleIds.includes(tokenAudience)
+          ? tokenAudience
+          : env.APPLE_SIGN_IN_BUNDLE_ID;
+    }
 
     const user = c.get("user");
     const codeHash = hashAppleAuthorizationCode(parsed.data.authorizationCode);
@@ -31,10 +57,7 @@ export const appleAuthRoute = new Hono<AuthedEnv>()
       return c.json({ error: "Apple authorization code was already used" }, 409);
 
     try {
-      const subject = await verifyAppleIdentityToken(
-        parsed.data.identityToken,
-        env.APPLE_SIGN_IN_BUNDLE_ID,
-      );
+      const subject = await verifyAppleIdentityToken(parsed.data.identityToken, bundleId);
       const linkedAccount = await db
         .select({ id: account.id })
         .from(account)
@@ -52,7 +75,7 @@ export const appleAuthRoute = new Hono<AuthedEnv>()
 
       const tokens = await exchangeAppleAuthorizationCode(
         parsed.data.authorizationCode,
-        env.APPLE_SIGN_IN_BUNDLE_ID,
+        bundleId,
         subject,
         appleAuthConfig(),
       );
@@ -63,7 +86,7 @@ export const appleAuthRoute = new Hono<AuthedEnv>()
           id: newId("apg"),
           userId: user.id,
           appleSubject: subject,
-          clientId: env.APPLE_SIGN_IN_BUNDLE_ID,
+          clientId: bundleId,
           refreshTokenCiphertext: encryptAppleRefreshToken(tokens.refreshToken),
           authorizationCodeHash: codeHash,
           createdAt: now,
@@ -73,7 +96,7 @@ export const appleAuthRoute = new Hono<AuthedEnv>()
           target: appleNativeGrant.userId,
           set: {
             appleSubject: subject,
-            clientId: env.APPLE_SIGN_IN_BUNDLE_ID,
+            clientId: bundleId,
             refreshTokenCiphertext: encryptAppleRefreshToken(tokens.refreshToken),
             authorizationCodeHash: codeHash,
             updatedAt: now,

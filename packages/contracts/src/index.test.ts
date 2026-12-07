@@ -95,6 +95,7 @@ describe("webhookRequestSchema", () => {
       "about:blank",
       "hark://inbox/evt_1",
       "HARK://web/app_12345678?url=/x",
+      "page.sidetone.app://notification/evt_1",
       "ceo.ryan.hark://notification/evt_1",
       "exp+hark://expo-development-client/?url=http://10.0.0.1:8081",
       "exp://192.168.1.2:8081",
@@ -259,7 +260,7 @@ describe("agentNotificationCreateSchema", () => {
     });
     expect(result.success).toBe(true);
     if (result.success) {
-      expect(result.data.title).toBe("Hark");
+      expect(result.data.title).toBe("Sidetone");
       expect(result.data.deviceIds).toEqual(["dev_a", "dev_b"]);
     }
   });
@@ -1103,7 +1104,7 @@ describe("cross-deploy request-hash stability", () => {
 
   it("keeps parsed agent notification payloads identical to the pre-project schema", () => {
     const fixtures: Array<{ input: unknown; expected: string }> = [
-      { input: { body: "Done" }, expected: '{"body":"Done","title":"Hark"}' },
+      { input: { body: "Done" }, expected: '{"body":"Done","title":"Sidetone"}' },
       {
         input: { body: "Done", title: "Deploybot", imageUrl: "https://example.com/a.png" },
         expected: '{"body":"Done","title":"Deploybot","imageUrl":"https://example.com/a.png"}',

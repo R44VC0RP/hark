@@ -300,7 +300,7 @@ function NotificationContent({ notification }: { notification: InboxNotification
       />
 
       {app ? (
-        <Section footer="Signs you in with Hark. No password needed.">
+        <Section footer="Signs you in with Sidetone. No password needed.">
           <Cell style={styles.appCell}>
             <View
               accessibilityLabel={spoken(app.name, appDestinationLabel(app.origin, url))}
@@ -316,7 +316,7 @@ function NotificationContent({ notification }: { notification: InboxNotification
               </View>
             </View>
             <Button
-              accessibilityHint="Opens the app signed in with Hark"
+              accessibilityHint="Opens the app signed in with Sidetone"
               onPress={() => openWebApp(app.id, url ?? undefined)}
               size="large"
               title={`Open ${app.name}`}
@@ -535,9 +535,10 @@ function BodyCard({ body }: { body: string }) {
                 <View style={styles.codePadding}>{code}</View>
               ) : (
                 <ScrollView
-                  contentContainerStyle={styles.codePadding}
+                  contentContainerStyle={[styles.codePadding, styles.codeScrollPadding]}
                   horizontal
-                  showsHorizontalScrollIndicator={false}
+                  scrollIndicatorInsets={{ left: space.s, right: space.s }}
+                  showsHorizontalScrollIndicator
                 >
                   {code}
                 </ScrollView>
@@ -680,6 +681,11 @@ const styles = StyleSheet.create({
   codePadding: {
     paddingHorizontal: space.s,
     paddingVertical: 10,
+  },
+  /** Long lines scroll sideways: room past the last character and above the indicator. */
+  codeScrollPadding: {
+    paddingRight: space.xl,
+    paddingBottom: 14,
   },
   code: {
     fontFamily: MONOSPACE,

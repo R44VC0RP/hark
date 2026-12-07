@@ -133,7 +133,7 @@ export default function PagingSetupSheet() {
                   ready
                     ? `On. This ${deviceNoun} is registered.`
                     : readiness.notifications === "denied"
-                      ? "Notifications are off. Turn them on in Settings › Notifications › Hark."
+                      ? "Notifications are off. Turn them on in Settings › Notifications › Sidetone."
                       : `Pages reach this ${deviceNoun}.`
                 }
                 symbol="bell.badge"

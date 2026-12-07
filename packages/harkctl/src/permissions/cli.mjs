@@ -80,10 +80,12 @@ export async function main(argv = process.argv.slice(2), options = {}) {
       missingScopes: [],
     }));
     if (!auth.authenticated) {
-      throw new Error("Hark is not authenticated. Run harkctl auth login first.");
+      throw new Error("Sidetone is not authenticated. Run harkctl auth login first.");
     }
     if (auth.missingScopes.length > 0) {
-      throw new Error(`Hark login is missing required scopes: ${auth.missingScopes.join(", ")}`);
+      throw new Error(
+        `Sidetone login is missing required scopes: ${auth.missingScopes.join(", ")}`,
+      );
     }
     const agents = selected(target);
     const platform = options.install?.platform ?? process.platform;

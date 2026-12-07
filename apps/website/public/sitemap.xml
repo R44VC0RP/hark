@@ -2,24 +2,24 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
   xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
   <url>
-    <loc>https://hark.fyi/</loc>
+    <loc>https://sidetone.page/</loc>
     <video:video>
-      <video:thumbnail_loc>https://hark.fyi/notifications-demo-poster.jpg</video:thumbnail_loc>
-      <video:title>Hark iPhone notification demo</video:title>
-      <video:description>A demonstration of Hark delivering project notifications to an iPhone.</video:description>
-      <video:content_loc>https://hark.fyi/notifications-demo.mp4</video:content_loc>
+      <video:thumbnail_loc>https://sidetone.page/notifications-demo-poster.jpg</video:thumbnail_loc>
+      <video:title>Sidetone iPhone notification demo</video:title>
+      <video:description>A demonstration of Sidetone delivering project notifications to an iPhone.</video:description>
+      <video:content_loc>https://sidetone.page/notifications-demo.mp4</video:content_loc>
     </video:video>
   </url>
   <url>
-    <loc>https://hark.fyi/docs</loc>
+    <loc>https://sidetone.page/docs</loc>
   </url>
   <url>
-    <loc>https://hark.fyi/a/launched</loc>
+    <loc>https://sidetone.page/a/launched</loc>
   </url>
   <url>
-    <loc>https://hark.fyi/privacy</loc>
+    <loc>https://sidetone.page/privacy</loc>
   </url>
   <url>
-    <loc>https://hark.fyi/terms</loc>
+    <loc>https://sidetone.page/terms</loc>
   </url>
 </urlset>

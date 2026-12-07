@@ -149,7 +149,7 @@ function readActivityFeed(
       select
         'live_activity:' || o.id as id,
         'live_activity' as kind,
-        coalesce(s.title, t.name, 'Hark') as source_name,
+        coalesce(s.title, t.name, 'Sidetone') as source_name,
         s.image_url as source_image_url,
         coalesce(
           json_extract(o.props, '$.title'),

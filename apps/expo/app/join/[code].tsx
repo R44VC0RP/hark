@@ -183,12 +183,12 @@ export default function JoinTeamSheet() {
             <View style={[styles.hero, short && styles.heroShort]}>
               <Avatar name={invite.teamName} size={short ? SHORT_AVATAR : AVATAR} />
               <Text accessibilityRole="header" align="center" variant={short ? "title2" : "title1"}>
-                {onTeam ? `You’re on ${onTeam.name}` : `Join ${invite.teamName} on Hark`}
+                {onTeam ? `You’re on ${onTeam.name}` : `Join ${invite.teamName} on Sidetone`}
               </Text>
               <Text align="center" color="secondaryLabel" variant={short ? "subheadline" : "body"}>
                 {onTeam
                   ? "Nothing to join. The team’s apps and on-call are in Teams."
-                  : `${invite.invitedBy} invited you. You’ll see ${invite.teamName}’s apps in Hark and can be added to its on-call rotations.`}
+                  : `${invite.invitedBy} invited you. You’ll see ${invite.teamName}’s apps in Sidetone and can be added to its on-call rotations.`}
               </Text>
             </View>
             {/*

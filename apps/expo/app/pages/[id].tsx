@@ -392,7 +392,7 @@ export default function PageSheet() {
     (current: OncallPageDto) => {
       Alert.alert(
         "Escalate This Page?",
-        "Hark notifies the next step in the escalation policy right away.",
+        "Sidetone notifies the next step in the escalation policy right away.",
         [
           { text: "Cancel", style: "cancel" },
           {
@@ -586,7 +586,7 @@ export default function PageSheet() {
                     </View>
                   </View>
                   <Button
-                    accessibilityHint={`Opens ${page.app.name} signed in with Hark`}
+                    accessibilityHint={`Opens ${page.app.name} signed in with Sidetone`}
                     onPress={() => {
                       if (!page.app) return;
                       leaveSheetThenPush({

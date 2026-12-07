@@ -90,7 +90,7 @@ export default function DeliveriesScreen() {
             />
           ) : (
             <EmptyState
-              message="Webhooks you send to Hark show up here with their delivery status."
+              message="Webhooks you send to Sidetone show up here with their delivery status."
               symbol="paperplane"
               title="No Deliveries Yet"
             />

@@ -13,7 +13,7 @@ export default function NotFound() {
     <List alwaysBounceVertical={false}>
       <EmptyState
         actionTitle="Go Back"
-        message="Hark doesn’t have a page for this link."
+        message="Sidetone doesn’t have a page for this link."
         onAction={() => backOr("/")}
         symbol="link"
         title="Link Not Found"

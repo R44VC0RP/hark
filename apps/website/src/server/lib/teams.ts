@@ -446,7 +446,7 @@ export async function sendOncallNotice(input: {
       ...(input.kind === "rotation"
         ? {
             title: `You're on the ${input.groupName} rotation`,
-            body: `${input.actor.name} added you in ${teamName}. Open Hark to get ready for pages.`,
+            body: `${input.actor.name} added you in ${teamName}. Open Sidetone to get ready for pages.`,
             // The app opens On Call and offers what is left to set up.
             url: "hark://oncall?setup=1",
           }

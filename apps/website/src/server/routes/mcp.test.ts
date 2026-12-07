@@ -194,7 +194,7 @@ describe("MCP discovery and authentication", () => {
         authorization_servers: ["http://localhost:5173/api/auth"],
         scopes_supported: [...API_TOKEN_SCOPES, "offline_access"],
         bearer_methods_supported: ["header"],
-        resource_name: "Hark",
+        resource_name: "Sidetone",
         resource_documentation: "http://localhost:5173/docs#mcp",
       });
     }
@@ -400,7 +400,7 @@ describe("MCP tools", () => {
     // Validation errors come back as tool errors with the API message.
     const invalid = await client.callTool({ name: "teams_get", arguments: { teamId: "nope" } });
     expect(invalid.isError).toBe(true);
-    expect(text(invalid)).toContain("Hark API error 404");
+    expect(text(invalid)).toContain("Sidetone API error 404");
 
     // Credentials returned once are flagged as secrets.
     const service = await client.callTool({
@@ -485,7 +485,7 @@ describe("MCP tools", () => {
     const client = await connect(NO_TEAMS);
     const denied = await client.callTool({ name: "teams_create", arguments: { name: "Nope" } });
     expect(denied.isError).toBe(true);
-    expect(text(denied)).toContain("Hark API error 403");
+    expect(text(denied)).toContain("Sidetone API error 403");
     expect(text(denied)).toContain("`teams:write`");
     // Reads with granted scopes still work.
     expect((await client.callTool({ name: "teams_list", arguments: {} })).isError).toBeFalsy();
@@ -1048,7 +1048,7 @@ describe("MCP asks and the ask.closed event", () => {
       data: { reason: "nothing_to_watch" },
     });
     const ended = terminatedOf(watch.messages)?.params.error as { message?: string } | undefined;
-    expect(ended?.message).toContain("no open Hark asks");
+    expect(ended?.message).toContain("no open Sidetone asks");
     expect(await watch.result).toMatchObject({ resultType: "complete" });
     await watch.client.close();
     const third = await ask(lifecycle, "Third?");
@@ -1487,7 +1487,7 @@ describe("MCP asks and the ask.closed event", () => {
       ),
     ).rejects.toMatchObject({
       code: -32024,
-      data: { reason: "Reconnect Hark and allow Read answers." },
+      data: { reason: "Reconnect Sidetone and allow Read answers." },
     });
     await noRead.close();
 

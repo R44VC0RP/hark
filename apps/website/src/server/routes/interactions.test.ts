@@ -956,9 +956,9 @@ describe("agent notifications", () => {
     });
   });
 
-  it("defaults the title to Hark and requires the notifications:send scope", async () => {
+  it("defaults the title to Sidetone and requires the notifications:send scope", async () => {
     const defaulted = await createNotification({ body: "Ping" });
-    expect(await defaulted.json()).toMatchObject({ notification: { title: "Hark" } });
+    expect(await defaulted.json()).toMatchObject({ notification: { title: "Sidetone" } });
 
     const scoped = await createNotification({ body: "Ping" }, undefined, READ_SECRET);
     expect(scoped.status).toBe(403);

@@ -78,7 +78,7 @@ async function reply(serverUrl, directory, permission, decision) {
       method: "POST",
       body: JSON.stringify({
         reply: decision,
-        ...(decision === "reject" ? { message: "Denied through Hark." } : {}),
+        ...(decision === "reject" ? { message: "Denied through Sidetone." } : {}),
       }),
     });
   } catch (error) {

@@ -277,7 +277,7 @@ export default function SetUpScreen() {
         : null;
   const notificationsSubtitle =
     permission === "denied"
-      ? "Notifications are off. Turn them on in Settings › Notifications › Hark."
+      ? "Notifications are off. Turn them on in Settings › Notifications › Sidetone."
       : ready
         ? `On. This ${deviceNoun} is registered.`
         : paging
@@ -302,11 +302,11 @@ export default function SetUpScreen() {
         </Stack.Toolbar.Menu>
       </Stack.Toolbar>
       <List onRefresh={() => void onRefresh()} reading refreshing={refreshing}>
-        <View accessibilityLabel="Hark" accessible style={styles.wordmark}>
+        <View accessibilityLabel="Sidetone" accessible style={styles.wordmark}>
           <View style={styles.dot} />
           {/* The dot doesn't scale, so the wordmark grows only so far. */}
           <Text maxFontSizeMultiplier={WORDMARK_MAX_SCALE} variant="brandMark">
-            Hark
+            Sidetone
           </Text>
         </View>
         <Text
@@ -368,7 +368,7 @@ export default function SetUpScreen() {
         */}
         {permission === "denied" ? (
           <Button
-            accessibilityHint="Opens Hark. Nothing can notify this device until notifications are on."
+            accessibilityHint="Opens Sidetone. Nothing can notify this device until notifications are on."
             onPress={() => {
               continueWithoutNotifications();
               router.replace("/inbox");

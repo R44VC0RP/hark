@@ -144,7 +144,7 @@ export default function AppsScreen() {
       <View>
         <EmptyState
           style={styles.emptyWithCommand}
-          message="Register any web app you run and open it here, already signed in with Hark. Ask an agent, or run:"
+          message="Register any web app you run and open it here, already signed in with Sidetone. Ask an agent, or run:"
           symbol="square.grid.2x2"
           title="Your Apps Live Here"
         />

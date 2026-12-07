@@ -7,7 +7,7 @@ import { DevicesIcon } from "./icons";
 import { QrCode } from "./QrCode";
 
 /**
- * Getting Hark onto an iPhone, wherever the dashboard needs it. At a desk the
+ * Getting Sidetone onto an iPhone, wherever the dashboard needs it. At a desk the
  * App Store link is a QR code to scan with the phone (with the plain link
  * beside it); on an iPhone or iPad it is a button. Either way it names the
  * account to sign in with, because a different one lands in another account.
@@ -72,7 +72,7 @@ export function GetTheApp({ email }: { email: string | null }) {
           href={APP_STORE_URL}
           rel="noopener noreferrer"
         >
-          <span className="min-w-0 truncate">Get Hark on the App Store</span>
+          <span className="min-w-0 truncate">Get Sidetone on the App Store</span>
         </a>
         <p className="mt-2.5 text-small text-pretty text-fg-muted">
           {sameAccountSentence(email, provider)}
@@ -82,7 +82,7 @@ export function GetTheApp({ email }: { email: string | null }) {
   }
   return (
     <div className="flex flex-wrap items-center gap-x-5 gap-y-4">
-      <QrCode label="QR code for Hark on the App Store" size={124} value={APP_STORE_URL} />
+      <QrCode label="QR code for Sidetone on the App Store" size={124} value={APP_STORE_URL} />
       <div className="min-w-0 flex-1 basis-56 text-small text-fg-muted">
         <p className="text-body font-medium text-fg">Point your iPhone's camera at the code.</p>
         <p className="mt-1.5 text-pretty">
@@ -112,7 +112,7 @@ export function SignedOutPhoneHint({ email }: { email: string | null }) {
       <p>
         Reinstalling on a new phone?{" "}
         <a className="link" href={APP_STORE_URL} rel="noopener noreferrer" target="_blank">
-          Get Hark on the App Store
+          Get Sidetone on the App Store
         </a>
         .
       </p>
@@ -120,7 +120,7 @@ export function SignedOutPhoneHint({ email }: { email: string | null }) {
   );
 }
 
-const DEFAULT_PHONE_STRIP_TITLE = "Get Hark on your iPhone";
+const DEFAULT_PHONE_STRIP_TITLE = "Get Sidetone on your iPhone";
 
 /**
  * The iPhone every setup ends on. While none is signed in it shows how to get
@@ -129,7 +129,7 @@ const DEFAULT_PHONE_STRIP_TITLE = "Get Hark on your iPhone";
 export function PhoneStrip({
   quietWhenReady = false,
   title = DEFAULT_PHONE_STRIP_TITLE,
-  reason = "Hark delivers to your iPhone, so every setup ends there.",
+  reason = "Sidetone delivers to your iPhone, so every setup ends there.",
 }: {
   /** Render nothing once an iPhone is signed in. */
   quietWhenReady?: boolean;
@@ -176,7 +176,7 @@ export function PhoneStrip({
             <StatusDot tone="warning" />
           </h2>
           <p className="text-small text-fg-muted">
-            {signedOut ? "Your iPhone is signed out. Open Hark and sign in again." : reason}
+            {signedOut ? "Your iPhone is signed out. Open Sidetone and sign in again." : reason}
           </p>
         </div>
       </div>
@@ -188,7 +188,7 @@ export function PhoneStrip({
   );
 }
 
-/** A status line with a soft pulse: Hark is watching for the real thing to happen. */
+/** A status line with a soft pulse: Sidetone is watching for the real thing to happen. */
 export function Listening({
   children,
   className = "",

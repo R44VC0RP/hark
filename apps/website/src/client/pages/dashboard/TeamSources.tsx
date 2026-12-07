@@ -250,8 +250,8 @@ export function TeamSources() {
           description={
             <>
               Create one and you get an address to paste into Grafana, Alertmanager, Datadog,
-              Sentry, CloudWatch or anything that can send a request. Hark works out which tool is
-              talking.{" "}
+              Sentry, CloudWatch or anything that can send a request. Sidetone works out which tool
+              is talking.{" "}
               <a className="link" href="/docs#oncall-sources" rel="noopener" target="_blank">
                 How sources work
               </a>
@@ -413,7 +413,7 @@ function SourceModal({
       description={
         source
           ? undefined
-          : "You get one address. Paste it into your tool and Hark works out the rest."
+          : "You get one address. Paste it into your tool and Sidetone works out the rest."
       }
       onClose={onClose}
       open
@@ -486,7 +486,7 @@ const TEST_KEY = "hark-dashboard-test";
 
 /**
  * `/dashboard/teams/:teamId/sources/:serviceId`: one source. Its address,
- * where that goes in each tool, and what Hark has received on it, updated
+ * where that goes in each tool, and what Sidetone has received on it, updated
  * while you watch. The address and the requests are for the source's owner
  * and the team's admins; other members see when it last received something.
  */
@@ -652,7 +652,7 @@ export function TeamSourceDetail() {
     try {
       const trigger = await post({
         title: "Test alert",
-        body: "Sent from the Hark dashboard.",
+        body: "Sent from the Sidetone dashboard.",
         urgency: "low",
         dedupKey: TEST_KEY,
       });
@@ -755,8 +755,8 @@ export function TeamSourceDetail() {
               <CopyField value={url} />
             ) : (
               <p className="text-small text-fg-muted">
-                This source was made before Hark could show addresses again. Get a new address below
-                to see it.
+                This source was made before Sidetone could show addresses again. Get a new address
+                below to see it.
               </p>
             )}
             {rotated ? (
@@ -778,7 +778,7 @@ export function TeamSourceDetail() {
                 Critical and error alerts ring like any page. Warnings and informational alerts
                 arrive once, quietly, as low urgency, and so does a tool's own test.{" "}
                 <a className="link" href="/docs#oncall-sources" rel="noopener" target="_blank">
-                  How Hark reads each tool
+                  How Sidetone reads each tool
                 </a>
               </p>
             </section>
@@ -804,7 +804,7 @@ export function TeamSourceDetail() {
                   : undefined
               }
               id="received-title"
-              title="What Hark has received"
+              title="What Sidetone has received"
             />
             <TestResult base={team.base} test={test} />
             {received === null ? (
@@ -824,7 +824,7 @@ export function TeamSourceDetail() {
               <>
                 {latest ? (
                   <p className="mb-3 text-small text-pretty text-fg-muted" role="status">
-                    Hark recognised the last request as{" "}
+                    Sidetone recognised the last request as{" "}
                     <span className="font-medium text-fg">{formatName(latest.format)}</span>:{" "}
                     {receivedSummary(latest).toLowerCase()}.
                   </p>
@@ -1039,14 +1039,14 @@ function WithoutASource({ groups }: { groups: OncallGroupDto[] }) {
           </div>
         </DirectCard>
         <DirectCard
-          summary="Any agent with the Hark MCP server can raise and resolve pages. Only people can acknowledge."
+          summary="Any agent with the Sidetone MCP server can raise and resolve pages. Only people can acknowledge."
           title="An agent"
         >
           <div className="space-y-3">
             <CopyField label="MCP server URL" value={`${window.location.origin}/mcp`} />
             <CopyField
               label="Prompt"
-              value={`If the deploy fails, page the on-call group ${group.id} with Hark. Use a short title and a dedup key.`}
+              value={`If the deploy fails, page the on-call group ${group.id} with Sidetone. Use a short title and a dedup key.`}
             />
           </div>
         </DirectCard>

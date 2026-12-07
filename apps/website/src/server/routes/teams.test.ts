@@ -234,7 +234,7 @@ describe("teams and invites", () => {
     ).json()) as InboxNotificationPageDto;
     expect(inbox.items[0]).toMatchObject({
       title: "Ryan invited you to Pushed",
-      sourceName: "Hark Teams",
+      sourceName: "Sidetone Teams",
       url: `hark://join/${created.code}`,
     });
   });

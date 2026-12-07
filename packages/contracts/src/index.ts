@@ -201,7 +201,9 @@ const blockedTapDestinationProtocols = new Set([
   "file:",
   "javascript:",
   // Hark's own schemes re-enter the app (and the dev launcher) from a push.
+  "sidetone:",
   "hark:",
+  "page.sidetone.app:",
   "ceo.ryan.hark:",
   "exp+hark:",
   "exp:",
@@ -561,6 +563,8 @@ export const deviceRegisterSchema = z.object({
   liveActivityInteractionVersion: z.literal(1).optional(),
   /** Critical Alerts permission; omitted by builds that predate it. */
   criticalAlerts: criticalAlertStateSchema.optional(),
+  /** iOS app bundle identifier; omitted by legacy builds prior to dual-bundle support. */
+  bundleId: z.string().trim().min(1).max(160).optional(),
 });
 export type DeviceRegisterInput = z.infer<typeof deviceRegisterSchema>;
 
@@ -638,6 +642,7 @@ export type ClientAnalyticsEventInput = z.infer<typeof clientAnalyticsEventSchem
 export const appleNativeTokenExchangeSchema = z.object({
   authorizationCode: z.string().min(1).max(4096),
   identityToken: z.string().min(1).max(8192),
+  bundleId: z.string().trim().min(1).max(160).optional(),
 });
 export type AppleNativeTokenExchangeInput = z.infer<typeof appleNativeTokenExchangeSchema>;
 
@@ -2124,7 +2129,7 @@ export interface UploadTokenResponse {
 
 export const agentNotificationCreateSchema = z.object({
   body: notificationBodySchema,
-  title: z.string().trim().min(1).max(80).default("Hark"),
+  title: z.string().trim().min(1).max(80).default("Sidetone"),
   imageUrl: publicHttpsUrlSchema.optional(),
   url: tapDestinationUrlSchema.optional(),
   deviceIds: z

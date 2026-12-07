@@ -10,7 +10,7 @@ export const DOC_NAV = [
     id: "quickstart",
     label: "Quickstart",
     items: [
-      { id: "what-hark-is", label: "What Hark is" },
+      { id: "what-hark-is", label: "What Sidetone is" },
       { id: "create-a-service", label: "Create a service" },
       { id: "webhook-url", label: "Copy the webhook URL" },
       { id: "first-notification", label: "Send a notification" },
@@ -66,7 +66,7 @@ export const DOC_NAV = [
     label: "Web apps",
     items: [
       { id: "apps-register", label: "Register an app" },
-      { id: "apps-verify", label: "Verify the Hark pass" },
+      { id: "apps-verify", label: "Verify the Sidetone pass" },
       { id: "apps-notify", label: "Open from a notification" },
     ],
   },

@@ -732,7 +732,7 @@ test("notify ask --text maps to a reply interaction and defaults the title", asy
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (_url, init) => {
     assert.deepEqual(JSON.parse(init.body), {
-      title: "Hark",
+      title: "Sidetone",
       prompt: "What should the release note say?",
       kind: "reply",
       expiresInSeconds: 900,
@@ -2111,7 +2111,7 @@ test("ask upload checks every file before sending anything and exits 10 when ref
         assert.equal(expired.code, 3);
         assert.match(
           expired.stderr,
-          /Hark refused the upload token: it expired \(they last 15 minutes\)/,
+          /Sidetone refused the upload token: it expired \(they last 15 minutes\)/,
         );
         assert.match(expired.stderr, /Get a new one with asks_upload_token/);
       },

@@ -374,7 +374,7 @@ function LaPreviewCard({ name }: { name: string }) {
       return (
         <LaCard name={name}>
           <div className="flex flex-col items-center gap-2.5 bg-[#1c1c1e] px-4 py-3.5">
-            <span className="text-xs font-semibold">“Hark” requests approval</span>
+            <span className="text-xs font-semibold">“Sidetone” requests approval</span>
             <span className="w-full border-b border-white/10 pb-2 text-center text-xs text-[#ebebf5]">
               Deploy build #184?
             </span>
