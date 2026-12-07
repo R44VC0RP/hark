@@ -1,5 +1,6 @@
 import {
   type KeyboardEvent,
+  type PointerEvent,
   type ReactNode,
   useCallback,
   useEffect,
@@ -125,9 +126,10 @@ interface Story {
 /**
  * The landing page's one focal point: "The everything app for" plus one
  * audience, one matching line and one phone moment, every five seconds.
- * The rotation pauses on hover, focus, in a hidden tab and with the pause
- * button. `?niche=` and reduced motion don't rotate until play is pressed;
- * reduced motion also shows each moment's final state, without transitions.
+ * The rotation pauses on mouse hover, keyboard focus, in a hidden tab and
+ * with the pause button. `?niche=` and reduced motion don't rotate until play
+ * is pressed; reduced motion also shows each moment's final state, without
+ * transitions.
  */
 export function Focus({ cta, hint }: { cta: ReactNode; hint: ReactNode }) {
   const pinned = pinnedStep(useNicheParam());
@@ -251,9 +253,17 @@ export function Focus({ cta, hint }: { cta: ReactNode; hint: ReactNode }) {
 
   const panelId = `${baseId}-panel`;
   const tabId = (id: string) => `${baseId}-tab-${id}`;
+  /**
+   * Mouse only: iOS turns a tap into a mouseenter that never gets its
+   * mouseleave, which would leave the rotation stuck paused.
+   */
   const hover = {
-    onMouseEnter: () => setHovered(true),
-    onMouseLeave: () => setHovered(false),
+    onPointerEnter: (event: PointerEvent) => {
+      if (event.pointerType === "mouse") setHovered(true);
+    },
+    onPointerLeave: (event: PointerEvent) => {
+      if (event.pointerType === "mouse") setHovered(false);
+    },
   };
   /** Pinned and reduced-motion starts don't count down: the bar is just full. */
   const still = choice === null && !rotating;

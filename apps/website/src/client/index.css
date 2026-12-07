@@ -1012,7 +1012,10 @@ body {
   justify-content: center;
 }
 
+/* Clip the cropped phone too: the mask only hides its overflow, and the
+   invisible rest would still cover the tabs below and take their taps. */
 .hark-focus-stage.is-cropped {
+  overflow: hidden;
   -webkit-mask-image: linear-gradient(to bottom, #000 74%, transparent 99%);
   mask-image: linear-gradient(to bottom, #000 74%, transparent 99%);
 }
