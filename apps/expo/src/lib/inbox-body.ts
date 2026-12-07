@@ -1,4 +1,4 @@
-import { tapDestinationUrlSchema } from "@hark/contracts";
+import { type NotificationBodyFormat, tapDestinationUrlSchema } from "@hark/contracts";
 import { Alert, Linking } from "react-native";
 
 /**
@@ -53,6 +53,15 @@ function trimTrailingPunctuation(raw: string): string {
     break;
   }
   return raw.slice(0, end);
+}
+
+/**
+ * True when a notification body was sent as Markdown (`bodyFormat:
+ * "markdown"`) and is drawn by the native Markdown view; anything else,
+ * including a missing format from an older server, stays plain text.
+ */
+export function bodyRendersAsMarkdown(format: NotificationBodyFormat | null | undefined): boolean {
+  return format === "markdown";
 }
 
 /** Splits a plaintext body into text and validated link segments. */

@@ -84,7 +84,7 @@ Only `body` is required.
 | `deviceIds` | Optional routing to specific devices. |
 | `project` | Optional project name that groups the notification in the app inbox. |
 | `summary` | Optional short digest used for the push banner and list previews. |
-| `bodyFormat` | Optional `text` or `markdown` metadata for the stored body. |
+| `bodyFormat` | Optional `text` or `markdown`. With `markdown`, the app's notification detail renders the body as Markdown. |
 
 Successful requests return an event ID and the number of push requests accepted for delivery:
 
