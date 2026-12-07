@@ -14,10 +14,32 @@ const API_URL = process.env.API_PROXY_TARGET ?? "http://localhost:8788";
  * prerendered only by the production build.
  */
 function docsTextPlugin(): Plugin {
-  const routes: Record<string, { module: "docsMarkdown" | "llmsTxt"; type: string }> = {
-    "/docs.md": { module: "docsMarkdown", type: "text/markdown; charset=utf-8" },
-    "/agents.md": { module: "docsMarkdown", type: "text/markdown; charset=utf-8" },
-    "/llms.txt": { module: "llmsTxt", type: "text/plain; charset=utf-8" },
+  const routes: Record<string, { file: string; fn: string; type: string }> = {
+    "/docs.md": {
+      file: "/src/shared/docs/markdown.ts",
+      fn: "docsMarkdown",
+      type: "text/markdown; charset=utf-8",
+    },
+    "/agents.md": {
+      file: "/src/shared/docs/markdown.ts",
+      fn: "docsMarkdown",
+      type: "text/markdown; charset=utf-8",
+    },
+    "/llms.txt": {
+      file: "/src/shared/docs/markdown.ts",
+      fn: "llmsTxt",
+      type: "text/plain; charset=utf-8",
+    },
+    "/paging.md": {
+      file: "/src/shared/docs/paging-skill.ts",
+      fn: "pagingSkillMarkdown",
+      type: "text/markdown; charset=utf-8",
+    },
+    "/skills/paging.md": {
+      file: "/src/shared/docs/paging-skill.ts",
+      fn: "pagingSkillMarkdown",
+      type: "text/markdown; charset=utf-8",
+    },
   };
 
   return {
@@ -30,9 +52,9 @@ function docsTextPlugin(): Plugin {
         if (!route) return next();
 
         // Loaded through Vite so the docs content model stays the single source.
-        const module = await server.ssrLoadModule("/src/shared/docs/markdown.ts");
+        const module = await server.ssrLoadModule(route.file);
         res.setHeader("Content-Type", route.type);
-        res.end(module[route.module]());
+        res.end(module[route.fn]());
       });
     },
   };

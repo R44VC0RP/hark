@@ -83,6 +83,7 @@ export const DOC_NAV = [
     id: "oncall",
     label: "On-call",
     items: [
+      { id: "oncall-agent-skill", label: "Set up with an agent" },
       { id: "oncall-rotations", label: "Groups and rotations" },
       { id: "oncall-paging", label: "Paging and escalation" },
       { id: "oncall-escalation", label: "Escalation policies" },

@@ -114,6 +114,7 @@ ${agentPrimer()}
 - [Documentation](${DOCS_URL}): ${DOCS_TITLE} — quickstart, Notification API, Activity API, CLI, and coding-agent permissions.
 - [Documentation as markdown](${DOCS_MARKDOWN_URL}): the same content as plain markdown.
 - [Agent documentation](https://hark.fyi/agents.md): agent-oriented alias of the complete Markdown docs.
+- [Critical Alerts setup skill](https://hark.fyi/paging.md): standalone SKILL.md teaching any coding agent to wire free iOS Critical Alert on-call paging into an app.
 - [Coding-agent permission setup](https://hark.fyi/docs#cli-permissions): Claude Code, Codex, OpenCode V1, and OpenCode V2.
 - [Agent API OpenAPI document](https://hark.fyi/api/agent/openapi.json): every token-authenticated route with its scopes and schemas.
 

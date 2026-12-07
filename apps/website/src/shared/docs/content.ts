@@ -18,6 +18,7 @@
  */
 import { DATADOG_PAYLOAD_TEMPLATE } from "@hark/contracts";
 import type { DocItemId, DocSectionId } from "./nav";
+import { PAGING_AGENT_PROMPT, PAGING_SKILL_URL } from "./paging-skill";
 
 /** Placeholder webhook URL used throughout the docs samples. */
 export const EXAMPLE_ENDPOINT = "https://hark.fyi/hooks/whk_your_token";
@@ -1395,6 +1396,41 @@ harkctl apps remove app_...`,
     lead: "On-call groups page whoever is on call right now, then escalate until someone takes it. Pages arrive with an alarm sound and Acknowledge and Escalate actions on the Lock Screen, and keep ringing until someone acknowledges.",
     subsections: [
       {
+        id: "oncall-agent-skill",
+        blocks: [
+          {
+            kind: "p",
+            text: "Hand your coding agent our standalone skill file at [hark.fyi/paging.md](https://hark.fyi/paging.md) and it will wire free iOS Critical Alert paging straight into your app. It is a plain Markdown `SKILL.md` that works with Claude Code, Codex, OpenCode, and any other agent.",
+          },
+          {
+            kind: "copy",
+            label: "Prompt for your coding agent",
+            value: PAGING_AGENT_PROMPT,
+          },
+          {
+            kind: "copy",
+            label: "Skill URL",
+            value: PAGING_SKILL_URL,
+          },
+          {
+            kind: "steps",
+            items: [
+              "Checks your existing teams, on-call rotation, and Critical Alerts readiness via MCP or `harkctl`.",
+              "Creates a paging webhook source wired to your on-call group and stores the URL in `HARK_PAGING_WEBHOOK_URL` (never hardcoded or committed).",
+              "Adds a zero-dependency TypeScript or Python helper with a 5-second timeout, production-only guard, `dedupKey` repeat merging, and `action: resolve` auto-recovery.",
+              "Wires `high` urgency only for real outages (sustained 5xx spikes, failed health checks, database unreachable, payment errors) and skips noisy 4xx traffic.",
+              "Verifies delivery with a quiet `low` urgency smoke test and immediate recovery, plus a personal Ring me test on your own phone.",
+            ],
+          },
+          {
+            kind: "code",
+            language: "bash",
+            code: `# Fetch or save as a local agent skill directly
+curl -fsSL https://hark.fyi/paging.md -o .agents/skills/hark-critical-alerts/SKILL.md`,
+          },
+        ],
+      },
+      {
         id: "oncall-rotations",
         blocks: [
           {
@@ -1615,7 +1651,7 @@ harkctl oncall settings set --ring-until-ack on --ring-interval group`,
           },
           {
             kind: "note",
-            text: "Critical Alerts need an Apple entitlement that is still pending, so for now pages are time-sensitive: they break through Focus but not the silent switch. Keep the ringer on while you are on call.",
+            text: "Critical Alerts are live on iOS in Hark 1.4+. Enable them under On Call → Critical Alerts (and choose from 8 built-in alarm sounds) so high-urgency pages ring through Silent and Focus; when off, pages deliver as time-sensitive alerts.",
           },
         ],
       },
