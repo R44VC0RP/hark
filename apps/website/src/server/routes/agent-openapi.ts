@@ -1,4 +1,8 @@
 import {
+  ALARM_LIST_FILTERS,
+  ALARM_REPEAT_MINUTES,
+  ALARM_STATUSES,
+  ALARM_URGENCIES,
   API_TOKEN_SCOPES,
   type ApiTokenScope,
   ASK_ATTACHMENT_KINDS,
@@ -7,6 +11,8 @@ import {
   ASK_LIMITS,
   ASK_PRIORITIES,
   agentNotificationCreateSchema,
+  alarmCreateSchema,
+  alarmUpdateSchema,
   appCreateSchema,
   appPreviewSchema,
   appShareSchema,
@@ -721,6 +727,38 @@ const schemas: Record<string, JsonSchema> = {
     }),
     usage: object({ notificationsRemaining: { type: ["integer", "null"] } }),
   }),
+  AlarmStatus: { type: "string", enum: [...ALARM_STATUSES] },
+  AlarmUrgency: { type: "string", enum: [...ALARM_URGENCIES] },
+  Alarm: object({
+    id: str,
+    title: str,
+    body: nullableStr,
+    url: nullableStr,
+    fireAt: dateTime,
+    nextRingAt: nullableDateTime,
+    sound: { anyOf: [{ type: "string", enum: [...HARK_PAGE_SOUNDS] }, { type: "null" }] },
+    effectiveSound: { type: "string", enum: [...HARK_PAGE_SOUNDS] },
+    urgency: ref("AlarmUrgency"),
+    volume: { type: ["number", "null"], minimum: 0.2, maximum: 1 },
+    repeatEveryMinutes: { anyOf: [{ enum: [...ALARM_REPEAT_MINUTES] }, { type: "null" }] },
+    maxRings: int,
+    ringCount: int,
+    status: ref("AlarmStatus"),
+    key: nullableStr,
+    source: nullableStr,
+    firedAt: nullableDateTime,
+    snoozedUntil: nullableDateTime,
+    dismissedAt: nullableDateTime,
+    canceledAt: nullableDateTime,
+    createdAt: dateTime,
+    updatedAt: dateTime,
+  }),
+  AlarmCreateResult: object({
+    alarm: ref("Alarm"),
+    upserted: bool,
+    deviceCount: int,
+    criticalAlertsAuthorizedCount: int,
+  }),
 };
 
 export interface AgentOperation {
@@ -1408,6 +1446,61 @@ export const agentOperations: Record<string, Partial<Record<AgentMethod, AgentOp
       scopes: ["inbox:write"],
       params: [idParam()],
       response: ref("ReadMark"),
+    },
+  },
+  "/alarms": {
+    get: {
+      summary: "List scheduled alarms for this account",
+      scopes: ["inbox:read"],
+      params: [
+        {
+          name: "status",
+          in: "query",
+          schema: { type: "string", enum: [...ALARM_LIST_FILTERS] },
+        },
+        {
+          name: "limit",
+          in: "query",
+          schema: { ...int, minimum: 1, maximum: 100 },
+        },
+      ],
+      response: wrap("alarms", arrayOf(ref("Alarm"))),
+      description:
+        "Filter by `status` (`upcoming` default = scheduled/ringing/snoozed, `ringing`, `history`, or `all`).",
+    },
+    post: {
+      summary: "Schedule a personal alarm backed by iOS Critical Alerts",
+      scopes: ["notifications:send"],
+      request: alarmCreateSchema,
+      status: 201,
+      response: ref("AlarmCreateResult"),
+      description:
+        "`fireAt` must be an ISO-8601 datetime with a timezone offset (e.g. `2026-12-08T17:00:00Z`), not more than 10 seconds in the past and within 1 year. Passing `key` updates an existing `scheduled` or `snoozed` alarm with that key in place (`200`, `upserted: true`); returns `409` if that key is currently `ringing`. Also returns `deviceCount` and `criticalAlertsAuthorizedCount` so you can see whether Critical Alerts are enabled on the user's devices.",
+    },
+  },
+  "/alarms/{id}": {
+    get: {
+      summary: "Read one scheduled alarm",
+      scopes: ["inbox:read"],
+      params: [idParam()],
+      response: wrap("alarm", ref("Alarm")),
+    },
+    patch: {
+      summary: "Update a scheduled or snoozed alarm",
+      scopes: ["notifications:send"],
+      params: [idParam()],
+      request: alarmUpdateSchema,
+      response: wrap("alarm", ref("Alarm")),
+      description:
+        "Allowed only while `status` is `scheduled` or `snoozed` (`409` once ringing or terminal). Changing `fireAt` on a `snoozed` alarm moves it back to `scheduled`.",
+    },
+    delete: {
+      summary: "Cancel a scheduled or snoozed alarm",
+      scopes: ["notifications:send"],
+      params: [idParam()],
+      response: wrap("alarm", ref("Alarm")),
+      description:
+        "Cancels a future (`scheduled` or `snoozed`) alarm. Returns `409` if the alarm is already `ringing` or terminal: only the user can dismiss or snooze a ringing alarm.",
     },
   },
   "/billing": {

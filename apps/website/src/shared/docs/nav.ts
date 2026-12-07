@@ -94,6 +94,14 @@ export const DOC_NAV = [
     ],
   },
   {
+    id: "alarms",
+    label: "Alarms",
+    items: [
+      { id: "alarms-schedule", label: "Schedule an alarm" },
+      { id: "alarms-manage", label: "List, update, and cancel" },
+    ],
+  },
+  {
     id: "agent-api",
     label: "Agent API",
     items: [

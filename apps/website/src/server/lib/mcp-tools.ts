@@ -1,4 +1,5 @@
 import {
+  ALARM_LIST_FILTERS,
   API_TOKEN_SCOPE_DESCRIPTIONS,
   type ApiTokenScope,
   INBOX_ACTIVITY_KINDS,
@@ -764,6 +765,58 @@ export const MCP_TOOLS: McpToolSpec[] = [
     openWorld: true,
     path: { id: { arg: "pageId", description: "Page ID." } },
   },
+
+  // Scheduled alarms
+  {
+    name: "alarms_list",
+    title: "List scheduled alarms",
+    operation: "GET /alarms",
+    kind: "read",
+    query: {
+      status: {
+        name: "status",
+        schema: z
+          .enum(ALARM_LIST_FILTERS)
+          .optional()
+          .describe("Filter: upcoming (default), ringing, history, or all."),
+      },
+      limit: { name: "limit", schema: int(1, 100) },
+    },
+  },
+  {
+    name: "alarms_create",
+    title: "Schedule an alarm",
+    operation: "POST /alarms",
+    kind: "write",
+    openWorld: true,
+    guidance:
+      'Schedules a personal alarm on the user\'s iPhone. Pass `fireAt` as an ISO-8601 timestamp with a timezone offset (such as `2026-12-08T17:00:00Z` or `2026-12-08T12:00:00-05:00`). Defaults to `urgency: "critical"`, which rings as an iOS Critical Alert through Silent mode and Focus on devices with Critical Alerts authorized (check `criticalAlertsAuthorizedCount` in the response and let the user know if it is 0). Pass `key` for idempotent upserts (for example synced calendar events), and optional `repeatEveryMinutes` (`1`, `2`, `3`, `5`, `10`, or `15`) to keep ringing until the user dismisses it or `maxRings` is reached. ' +
+      URL_GUIDANCE,
+  },
+  {
+    name: "alarms_get",
+    title: "Get an alarm",
+    operation: "GET /alarms/{id}",
+    kind: "read",
+    path: { id: id("Alarm ID (alm_…).") },
+  },
+  {
+    name: "alarms_update",
+    title: "Update an alarm",
+    operation: "PATCH /alarms/{id}",
+    kind: "write",
+    path: { id: id("Alarm ID (alm_…).") },
+    guidance: `Only works while the alarm is \`scheduled\` or \`snoozed\`. ${URL_GUIDANCE}`,
+  },
+  {
+    name: "alarms_cancel",
+    title: "Cancel a scheduled alarm",
+    operation: "DELETE /alarms/{id}",
+    kind: "destructive",
+    path: { id: id("Alarm ID (alm_…).") },
+    guidance:
+      "Agents can only cancel future `scheduled` or `snoozed` alarms. Once an alarm is `ringing`, only the user can dismiss or snooze it.",
+  },
 ];
 
 /**
@@ -785,6 +838,7 @@ export const MCP_EXCLUDED_OPERATIONS: Partial<Record<OperationKey, string>> = {
 export const HUMAN_ONLY_ACTIONS = [
   "answering prompts and asks (approve, deny, yes/no, choices, replies, dismissing, asking for more context)",
   "acknowledging or escalating on-call pages",
+  "dismissing or snoozing ringing alarms",
   "accepting team invites",
   "approving web app sign-in, changing app sharing, or issuing Sidetone passes",
   "creating API tokens or approving new connections",

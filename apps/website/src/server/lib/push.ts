@@ -1,4 +1,7 @@
 import {
+  type AlarmClearedPushData,
+  type AlarmPushData,
+  type AlarmUrgency,
   type AskKind,
   type AskPriority,
   HARK_APPROVAL_CATEGORY_ID,
@@ -13,6 +16,7 @@ import {
   type OncallPagePushData,
   PUSH_SCHEMA_VERSION,
   type PushData,
+  SIDETONE_ALARM_CATEGORY_ID,
   type WebhookRequest,
 } from "@hark/contracts";
 import { Expo, type ExpoPushMessage, type ExpoPushTicket } from "expo-server-sdk";
@@ -401,6 +405,86 @@ export function buildPageClaimedPushMessages(
           collapseId: pageCollapseId(pageId),
         }
       : {}),
+  }));
+}
+
+export interface BuildAlarmPushInput {
+  to: PageTarget[];
+  alarmId: string;
+  title: string;
+  body: string;
+  urgency: AlarmUrgency;
+  responseToken?: string;
+  url?: string;
+  /** 1-based ring counter for this delivery. */
+  ring?: number;
+  source?: string;
+}
+
+/**
+ * APNs collapse ID shared by every ring of one alarm, so repeat rings replace
+ * the alert on screen instead of stacking. Kept under the 64-byte APNs cap.
+ */
+export function alarmCollapseId(alarmId: string): string {
+  return `sidetone-alarm-${alarmId}`.slice(0, 64);
+}
+
+/**
+ * Scheduled personal alarm with Dismiss / Snooze lock-screen actions.
+ * `critical` rings through Silent & Focus on devices with Critical Alerts
+ * authorized, falling back to `time-sensitive` with the bundled tone elsewhere.
+ */
+export function buildAlarmPushMessages(input: BuildAlarmPushInput): ExpoPushMessage[] {
+  const data: AlarmPushData = {
+    v: PUSH_SCHEMA_VERSION,
+    alarmId: input.alarmId,
+    categoryId: SIDETONE_ALARM_CATEGORY_ID,
+    ...(input.responseToken ? { responseToken: input.responseToken } : {}),
+    ...(input.url ? { url: input.url } : {}),
+    ...(input.ring !== undefined ? { ring: input.ring } : {}),
+    ...(input.source ? { source: input.source } : {}),
+    title: input.title,
+    urgency: input.urgency,
+  };
+  return input.to.map((target) => {
+    const soundName = target.sound || HARK_PAGE_SOUND;
+    const volume = Math.min(1, Math.max(0.2, target.criticalVolume ?? 1));
+    const delivery =
+      input.urgency === "active"
+        ? { sound: "default", interruptionLevel: "active" as const }
+        : input.urgency === "time_sensitive"
+          ? { sound: soundName, interruptionLevel: "time-sensitive" as const }
+          : target.critical
+            ? {
+                sound: { critical: true, name: soundName, volume },
+                interruptionLevel: "critical" as const,
+              }
+            : { sound: soundName, interruptionLevel: "time-sensitive" as const };
+    return fitPushMessage({
+      to: target.token,
+      title: input.title,
+      body: input.body,
+      categoryId: SIDETONE_ALARM_CATEGORY_ID,
+      priority: "high",
+      ...delivery,
+      collapseId: alarmCollapseId(input.alarmId),
+      mutableContent: true,
+      data,
+    });
+  });
+}
+
+/** Silent command that clears a ringing or fired alarm's notifications on every device. */
+export function buildAlarmClearedPushMessages(to: string[], alarmId: string): ExpoPushMessage[] {
+  const data: AlarmClearedPushData = {
+    v: PUSH_SCHEMA_VERSION,
+    command: "alarm.cleared",
+    alarmId,
+  };
+  return to.map((token) => ({
+    to: token,
+    data,
+    _contentAvailable: true,
   }));
 }
 

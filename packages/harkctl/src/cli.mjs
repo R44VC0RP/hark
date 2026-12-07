@@ -50,12 +50,26 @@ export class RequestError extends Error {
 }
 
 export function parseDuration(value) {
-  const match = String(value).match(/^(\d+(?:\.\d+)?)(s|m|h|d)?$/);
-  if (!match) throw new UsageError(`Invalid duration: ${value}`);
-  const amount = Number(match[1]);
-  const multiplier =
-    match[2] === "d" ? 86_400 : match[2] === "h" ? 3600 : match[2] === "m" ? 60 : 1;
-  return Math.round(amount * multiplier);
+  const raw = String(value).trim();
+  const single = raw.match(/^(\d+(?:\.\d+)?)(s|m|h|d)?$/);
+  if (single) {
+    const amount = Number(single[1]);
+    const multiplier =
+      single[2] === "d" ? 86_400 : single[2] === "h" ? 3600 : single[2] === "m" ? 60 : 1;
+    return Math.round(amount * multiplier);
+  }
+  if (!/^(?:\d+(?:\.\d+)?[dhms])+$/.test(raw)) {
+    throw new UsageError(`Invalid duration: ${value}`);
+  }
+  let total = 0;
+  const seen = new Set();
+  for (const [, num, unit] of raw.matchAll(/(\d+(?:\.\d+)?)([dhms])/g)) {
+    if (seen.has(unit)) throw new UsageError(`Invalid duration: ${value}`);
+    seen.add(unit);
+    const multiplier = unit === "d" ? 86_400 : unit === "h" ? 3600 : unit === "m" ? 60 : 1;
+    total += Number(num) * multiplier;
+  }
+  return Math.round(total);
 }
 
 function parseAccentColor(value) {
@@ -253,7 +267,12 @@ export function parseArgs(argv) {
     const rawName = equals === -1 ? flag : flag.slice(0, equals);
     const inline = equals === -1 ? undefined : flag.slice(equals + 1);
     const askFlags = positionals[0] === "ask";
-    if (valueFlags.has(rawName) || (askFlags && ASK_VALUE_FLAGS.has(rawName))) {
+    const alarmFlags = positionals[0] === "alarms";
+    if (
+      valueFlags.has(rawName) ||
+      (askFlags && ASK_VALUE_FLAGS.has(rawName)) ||
+      (alarmFlags && ALARM_VALUE_FLAGS.has(rawName))
+    ) {
       const value = inline ?? argv[++index];
       if (!value || value.startsWith("--")) throw new UsageError(`--${rawName} requires a value`);
       if (REPEATABLE_FLAGS.has(rawName)) {
@@ -848,6 +867,17 @@ function help() {
   sidetone pages list --team <team_id> [--all] [--limit <n>] [--cursor <c>]
   sidetone pages get <page_id> [--timeline]
   sidetone pages resolve <page_id> [--note <text>]
+  sidetone alarms list [--status <upcoming|ringing|history|all>] [--limit <n>] [--json]
+  sidetone alarms create <title> (--at <iso> | --in <duration>) [--body <text>] [--url <https://...>]
+                         [--sound <id>] [--urgency <critical|time_sensitive|active>]
+                         [--volume <0.2..1>] [--repeat <1|2|3|5|10|15>] [--max-rings <1..12>]
+                         [--key <key>] [--source <label>] [--json]
+  sidetone alarms get <alarm_id> [--json]
+  sidetone alarms update <alarm_id> [--title <text>] [--at <iso> | --in <duration>] [--body <text>]
+                         [--url <https://...>] [--sound <id>] [--urgency <critical|time_sensitive|active>]
+                         [--volume <0.2..1>] [--repeat <1|2|3|5|10|15|none>] [--max-rings <1..12>]
+                         [--source <label>] [--json]
+  sidetone alarms cancel <alarm_id> [--json]
   sidetone billing
   sidetone feedback <message> [--kind <bug|feature|question|other>] [--context <text>]
   sidetone tokens list
@@ -1232,6 +1262,175 @@ function rotationFromOptions(options, stdinRotation) {
   return Object.keys(rotation).length > 0 ? rotation : undefined;
 }
 
+const ALARM_LIST_STATUSES = ["upcoming", "ringing", "history", "all"];
+const ALARM_URGENCIES = ["critical", "time_sensitive", "active"];
+const ALARM_REPEAT_MINUTES = [1, 2, 3, 5, 10, 15];
+const ALARM_VALUE_FLAGS = new Set(["at", "in", "sound", "volume", "repeat", "max-rings", "source"]);
+
+function resolveAlarmFireAt(options, runtime, required) {
+  if (options.at !== undefined && options.in !== undefined) {
+    throw new UsageError("--at and --in cannot be used together");
+  }
+  if (options.at !== undefined) return options.at;
+  if (options.in !== undefined) {
+    const seconds = parseDuration(options.in);
+    if (seconds <= 0) throw new UsageError("--in must be a positive duration");
+    return new Date(runtime.now() + seconds * 1000).toISOString();
+  }
+  if (required) throw new UsageError("alarms create requires --at <iso> or --in <duration>");
+  return undefined;
+}
+
+function parseAlarmVolume(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0.2 || num > 1) {
+    throw new UsageError("--volume must be a number from 0.2 to 1");
+  }
+  return num;
+}
+
+function parseAlarmRepeat(value, allowNone) {
+  if (allowNone && value === "none") return null;
+  const num = parseIntegerFlag(value, "repeat", 1, 15);
+  if (!ALARM_REPEAT_MINUTES.includes(num)) {
+    throw new UsageError(`--repeat must be one of: ${ALARM_REPEAT_MINUTES.join(", ")}`);
+  }
+  return num;
+}
+
+function parseAlarmUrgency(value) {
+  if (!ALARM_URGENCIES.includes(value)) {
+    throw new UsageError(`--urgency must be one of: ${ALARM_URGENCIES.join(", ")}`);
+  }
+  return value;
+}
+
+function formatAlarm(alarm) {
+  const parts = [alarm.id, alarm.status, alarm.fireAt, alarm.title];
+  if (alarm.repeatEveryMinutes) parts.push(`repeat=${alarm.repeatEveryMinutes}m`);
+  if (alarm.source) parts.push(`[${alarm.source}]`);
+  return parts.join("  ");
+}
+
+async function alarmsCommand(config, args, options, runtime) {
+  const [action, second, ...rest] = args;
+  switch (action) {
+    case "list": {
+      const query = new URLSearchParams();
+      if (options.status !== undefined) {
+        if (!ALARM_LIST_STATUSES.includes(options.status)) {
+          throw new UsageError(`--status must be one of: ${ALARM_LIST_STATUSES.join(", ")}`);
+        }
+        query.set("status", options.status);
+      }
+      if (options.limit !== undefined) {
+        query.set("limit", String(parseIntegerFlag(options.limit, "limit", 1, 100)));
+      }
+      const suffix = query.size > 0 ? `?${query}` : "";
+      const body = await scopedRequest(config, `/api/agent/alarms${suffix}`);
+      return {
+        body,
+        exitCode: 0,
+        ...(options.json
+          ? {}
+          : {
+              output:
+                body.alarms?.length > 0 ? body.alarms.map(formatAlarm).join("\n") : "No alarms",
+            }),
+      };
+    }
+    case "create": {
+      const title = options.title ?? [second, ...rest].filter(Boolean).join(" ").trim();
+      if (!title) throw new UsageError("alarms create requires <title>");
+      const fireAt = resolveAlarmFireAt(options, runtime, true);
+      const payload = {
+        title,
+        fireAt,
+        ...(options.body !== undefined ? { body: options.body } : {}),
+        ...(options.url !== undefined ? { url: options.url } : {}),
+        ...(options.sound !== undefined ? { sound: options.sound } : {}),
+        ...(options.urgency !== undefined ? { urgency: parseAlarmUrgency(options.urgency) } : {}),
+        ...(options.volume !== undefined ? { volume: parseAlarmVolume(options.volume) } : {}),
+        ...(options.repeat !== undefined
+          ? { repeatEveryMinutes: parseAlarmRepeat(options.repeat, false) }
+          : {}),
+        ...(options["max-rings"] !== undefined
+          ? { maxRings: parseIntegerFlag(options["max-rings"], "max-rings", 1, 12) }
+          : {}),
+        ...(options.key !== undefined ? { key: options.key } : {}),
+        ...(options.source !== undefined ? { source: options.source } : {}),
+      };
+      const body = await scopedRequest(config, "/api/agent/alarms", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      return {
+        body,
+        exitCode: 0,
+        ...(options.json
+          ? {}
+          : {
+              output: `${formatAlarm(body.alarm)}${body.upserted ? " (updated existing)" : ""}`,
+            }),
+      };
+    }
+    case "get": {
+      const path = `/api/agent/alarms/${requireId(second, "alarms get")}`;
+      const body = await scopedRequest(config, path);
+      return {
+        body,
+        exitCode: 0,
+        ...(options.json ? {} : { output: formatAlarm(body.alarm) }),
+      };
+    }
+    case "update": {
+      const path = `/api/agent/alarms/${requireId(second, "alarms update")}`;
+      const fireAt = resolveAlarmFireAt(options, runtime, false);
+      const payload = {
+        ...(options.title !== undefined ? { title: options.title } : {}),
+        ...(fireAt !== undefined ? { fireAt } : {}),
+        ...(options.body !== undefined ? { body: options.body } : {}),
+        ...(options.url !== undefined ? { url: options.url } : {}),
+        ...(options.sound !== undefined
+          ? { sound: options.sound === "default" ? null : options.sound }
+          : {}),
+        ...(options.urgency !== undefined ? { urgency: parseAlarmUrgency(options.urgency) } : {}),
+        ...(options.volume !== undefined ? { volume: parseAlarmVolume(options.volume) } : {}),
+        ...(options.repeat !== undefined
+          ? { repeatEveryMinutes: parseAlarmRepeat(options.repeat, true) }
+          : {}),
+        ...(options["max-rings"] !== undefined
+          ? { maxRings: parseIntegerFlag(options["max-rings"], "max-rings", 1, 12) }
+          : {}),
+        ...(options.source !== undefined ? { source: options.source } : {}),
+      };
+      if (Object.keys(payload).length === 0) {
+        throw new UsageError("alarms update requires at least one field to change");
+      }
+      const body = await scopedRequest(config, path, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+      return {
+        body,
+        exitCode: 0,
+        ...(options.json ? {} : { output: formatAlarm(body.alarm) }),
+      };
+    }
+    case "cancel": {
+      const path = `/api/agent/alarms/${requireId(second, "alarms cancel")}`;
+      const body = await scopedRequest(config, path, { method: "DELETE" });
+      return {
+        body,
+        exitCode: 0,
+        ...(options.json ? {} : { output: `Canceled ${body.alarm.id}` }),
+      };
+    }
+    default:
+      throw new UsageError("Unknown alarms command. Run sidetone --help.");
+  }
+}
+
 async function oncallCommand(config, args, options) {
   const [action, groupId, ...rest] = args;
   const groupPath = () => `/api/agent/oncall/${requireId(groupId, `oncall ${action}`)}`;
@@ -1512,6 +1711,9 @@ export async function execute(argv, env = process.env, overrides = {}) {
       }),
     });
     return { body, exitCode: 0 };
+  }
+  if (group === "alarms") {
+    return alarmsCommand(config, positionals.slice(1), options, runtime);
   }
   if (group === "billing" && action === undefined) {
     return { body: await scopedRequest(config, "/api/agent/billing"), exitCode: 0 };

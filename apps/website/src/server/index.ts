@@ -17,6 +17,7 @@ import { db, sqlite } from "./db";
 import { runMigrations } from "./db/migrate";
 import { analyticsEvent, session, teamInvite, verification } from "./db/schema";
 import { assertRuntimeEnv, env } from "./env";
+import { startAlarmWorker, sweepExpiredAlarms } from "./lib/alarms";
 import { pruneAnalytics } from "./lib/analytics";
 import {
   ASK_EXPIRY_SWEEP_MS,
@@ -71,6 +72,7 @@ function sweepExpiredRows(): void {
            and not exists (select 1 from "user" where "user"."id" = analytics_user_day.user_id)`,
       )
       .run();
+    sweepExpiredAlarms(now.getTime());
   } catch (error) {
     console.error("Failed to sweep expired rows", error);
   }
@@ -84,6 +86,7 @@ sweepExpiredRows();
 setInterval(sweepExpiredRows, 24 * 60 * 60 * 1000).unref();
 startInteractionCallbackWorker();
 startOncallEscalationWorker();
+startAlarmWorker();
 
 /** Expires token-created prompts proactively, so ask.closed fires when they expire. */
 function sweepAsks(): void {

@@ -246,6 +246,13 @@
       "when": 1796671554128,
       "tag": "0034_device_bundle_id",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "6",
+      "when": 1796682774341,
+      "tag": "0035_alarms",
+      "breakpoints": true
     }
   ]
 }

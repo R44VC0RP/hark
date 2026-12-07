@@ -12,12 +12,24 @@ import {
   HARK_YES_NO_CATEGORY_ID,
   type InteractionCredentialResponseInput,
   type InteractionResponseInput,
+  SIDETONE_ALARM_CATEGORY_ID,
+  SIDETONE_ALARM_DISMISS_ACTION_ID,
+  SIDETONE_ALARM_SNOOZE_5_ACTION_ID,
+  SIDETONE_ALARM_SNOOZE_15_ACTION_ID,
   tapDestinationUrlSchema,
 } from "@hark/contracts";
 import { Directory, Paths } from "expo-file-system";
 import * as Notifications from "expo-notifications";
 import { router } from "expo-router";
 import * as SecureStore from "expo-secure-store";
+import {
+  type AlarmResponseAction,
+  dismissAlarm,
+  dismissAlarmNotifications,
+  isSettledAlarmError,
+  respondToAlarmByToken,
+  snoozeAlarm,
+} from "./alarms";
 import { trackAppEvent } from "./analytics";
 import { ApiError, api } from "./api";
 import { ASK_CACHE_FOLDER } from "./asks";
@@ -498,6 +510,24 @@ export async function registerInteractionCategories(): Promise<void> {
         options: opensAuthenticatedApp,
       },
     ]),
+    // Alarms answer like a page's Acknowledge: authenticated, in the app.
+    Notifications.setNotificationCategoryAsync(SIDETONE_ALARM_CATEGORY_ID, [
+      {
+        identifier: SIDETONE_ALARM_DISMISS_ACTION_ID,
+        buttonTitle: "Dismiss",
+        options: opensAuthenticatedApp,
+      },
+      {
+        identifier: SIDETONE_ALARM_SNOOZE_5_ACTION_ID,
+        buttonTitle: "Snooze 5 min",
+        options: opensAuthenticatedApp,
+      },
+      {
+        identifier: SIDETONE_ALARM_SNOOZE_15_ACTION_ID,
+        buttonTitle: "Snooze 15 min",
+        options: opensAuthenticatedApp,
+      },
+    ]),
   ]);
 }
 
@@ -509,7 +539,8 @@ export interface NotificationDestination {
     | "/notification/[id]"
     | "/web/[id]"
     | "/asks/[id]"
-    | "/asks/deck";
+    | "/asks/deck"
+    | "/alarms/[id]";
   params: Record<string, string>;
 }
 
@@ -586,6 +617,80 @@ async function handlePageResponse(response: Notifications.NotificationResponse):
   return true;
 }
 
+// --- Alarms ------------------------------------------------------------------
+
+const ALARM_ACTIONS: Record<string, AlarmResponseAction> = {
+  [SIDETONE_ALARM_DISMISS_ACTION_ID]: { action: "dismiss" },
+  [SIDETONE_ALARM_SNOOZE_5_ACTION_ID]: { action: "snooze", minutes: 5 },
+  [SIDETONE_ALARM_SNOOZE_15_ACTION_ID]: { action: "snooze", minutes: 15 },
+};
+
+function openAlarm(alarmId: string): void {
+  navigateSoon(() =>
+    notificationNavigation.open({ pathname: "/alarms/[id]", params: { id: alarmId } }),
+  );
+}
+
+/**
+ * Dismisses or snoozes an alarm from its notification: the push's one-shot
+ * token first (no session needed), then the signed-in route when the token
+ * is missing or already spent. An alarm that already settled elsewhere is
+ * fine as it is. Its rings leave Notification Center either way.
+ */
+export async function respondToAlarm(
+  alarmId: string,
+  response: AlarmResponseAction,
+  responseToken?: string,
+): Promise<void> {
+  try {
+    if (responseToken) {
+      try {
+        await withFlushTimeout((signal) =>
+          respondToAlarmByToken(alarmId, responseToken, response, { signal }),
+        );
+        return;
+      } catch {
+        // Spent, expired or offline: the session route below decides.
+      }
+    }
+    if (!getCookie()) return;
+    try {
+      await withFlushTimeout((signal) =>
+        response.action === "snooze"
+          ? snoozeAlarm(alarmId, response.minutes, { signal })
+          : dismissAlarm(alarmId, { signal }),
+      );
+    } catch (error) {
+      if (!isSettledAlarmError(error)) console.warn("Could not answer the alarm");
+    }
+  } finally {
+    await dismissAlarmNotifications(alarmId).catch(() => 0);
+  }
+}
+
+/** Handles taps and actions on alarms; returns false for other pushes. */
+async function handleAlarmResponse(response: Notifications.NotificationResponse): Promise<boolean> {
+  const data = response.notification.request.content.data as
+    | { alarmId?: unknown; responseToken?: unknown; categoryId?: unknown }
+    | undefined;
+  const alarmId =
+    typeof data?.alarmId === "string" && data.alarmId.length > 0 ? data.alarmId : null;
+  if (!alarmId) return false;
+  const action = ALARM_ACTIONS[response.actionIdentifier];
+  if (action) {
+    void trackAppEvent("notification_opened", { path: "/alarms", properties: {} });
+    await respondToAlarm(
+      alarmId,
+      action,
+      typeof data?.responseToken === "string" ? data.responseToken : undefined,
+    );
+    return true;
+  }
+  void trackAppEvent("notification_opened", { path: "/alarms", properties: {} });
+  openAlarm(alarmId);
+  return true;
+}
+
 function openNotificationDetail(compositeId: string): void {
   navigateSoon(() =>
     notificationNavigation.open({ pathname: "/notification/[id]", params: { id: compositeId } }),
@@ -626,6 +731,7 @@ export async function handleNotificationResponse(
       }
     | undefined;
   if (await handlePageResponse(response)) return;
+  if (await handleAlarmResponse(response)) return;
   if (response.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER) {
     // An ask opens the deck on its card; asks carry no tap URL. Classic
     // prompts keep opening the app as they did.

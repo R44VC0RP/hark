@@ -2756,3 +2756,138 @@ test("interaction get and wait on an ask exit by the ask table; classic prompts 
     );
   }
 });
+
+test("parseDuration supports compound durations and rejects duplicate units", () => {
+  assert.equal(parseDuration("1h30m"), 5400);
+  assert.equal(parseDuration("2d4h15m30s"), 2 * 86_400 + 4 * 3600 + 15 * 60 + 30);
+  assert.equal(parseDuration("1m30s"), 90);
+  assert.throws(() => parseDuration("1h2h"), /Invalid duration/);
+  assert.throws(() => parseDuration("1x"), /Invalid duration/);
+});
+
+test("alarms create/list/get/update/cancel build expected API requests", async () => {
+  const fixedNow = Date.parse("2026-12-07T12:00:00.000Z");
+  await withMockServer(
+    (req) => {
+      if (req.method === "GET" && req.path.startsWith("/api/agent/alarms?")) {
+        return Response.json({
+          alarms: [
+            {
+              id: "alm_1",
+              status: "scheduled",
+              fireAt: "2026-12-07T13:30:00.000Z",
+              title: "Flight",
+            },
+          ],
+        });
+      }
+      if (req.method === "POST") {
+        return Response.json(
+          {
+            alarm: {
+              id: "alm_1",
+              status: "scheduled",
+              fireAt: "2026-12-07T13:30:00.000Z",
+              title: "Flight",
+              repeatEveryMinutes: 5,
+            },
+            upserted: false,
+            deviceCount: 1,
+            criticalAlertsAuthorizedCount: 1,
+          },
+          { status: 201 },
+        );
+      }
+      return Response.json({
+        alarm: {
+          id: "alm_1",
+          status: req.method === "DELETE" ? "canceled" : "scheduled",
+          fireAt: "2026-12-07T14:00:00.000Z",
+          title: "Flight",
+        },
+      });
+    },
+    async (seen) => {
+      const created = await execute(
+        [
+          "alarms",
+          "create",
+          "Flight",
+          "--in",
+          "1h30m",
+          "--body",
+          "Check in",
+          "--sound",
+          "beacon",
+          "--urgency",
+          "critical",
+          "--volume",
+          "0.8",
+          "--repeat",
+          "5",
+          "--max-rings",
+          "6",
+          "--key",
+          "flt-1",
+          "--source",
+          "calendar",
+          "--json",
+        ],
+        AGENT_ENV,
+        { now: () => fixedNow },
+      );
+      assert.equal(created.exitCode, 0);
+      assert.equal(created.output, undefined);
+
+      await execute(["alarms", "list", "--status", "upcoming", "--limit", "10"], AGENT_ENV);
+      await execute(["alarms", "get", "alm_1"], AGENT_ENV);
+      await execute(
+        ["alarms", "update", "alm_1", "--in", "2h", "--repeat", "none", "--json"],
+        AGENT_ENV,
+        { now: () => fixedNow },
+      );
+      const canceled = await execute(["alarms", "cancel", "alm_1"], AGENT_ENV);
+      assert.equal(canceled.output, "Canceled alm_1");
+
+      assert.deepEqual(seen[0], {
+        method: "POST",
+        path: "/api/agent/alarms",
+        body: {
+          title: "Flight",
+          fireAt: "2026-12-07T13:30:00.000Z",
+          body: "Check in",
+          sound: "beacon",
+          urgency: "critical",
+          volume: 0.8,
+          repeatEveryMinutes: 5,
+          maxRings: 6,
+          key: "flt-1",
+          source: "calendar",
+        },
+      });
+      assert.equal(seen[1].path, "/api/agent/alarms?status=upcoming&limit=10");
+      assert.equal(seen[2].path, "/api/agent/alarms/alm_1");
+      assert.deepEqual(seen[3], {
+        method: "PATCH",
+        path: "/api/agent/alarms/alm_1",
+        body: {
+          fireAt: "2026-12-07T14:00:00.000Z",
+          repeatEveryMinutes: null,
+        },
+      });
+      assert.equal(seen[4].method, "DELETE");
+    },
+  );
+
+  await assert.rejects(
+    execute(
+      ["alarms", "create", "Conflict", "--at", "2026-12-07T13:00:00Z", "--in", "10m"],
+      AGENT_ENV,
+    ),
+    /--at and --in cannot be used together/,
+  );
+  await assert.rejects(
+    execute(["alarms", "create", "Zero", "--in", "0s"], AGENT_ENV),
+    /--in must be a positive duration/,
+  );
+});

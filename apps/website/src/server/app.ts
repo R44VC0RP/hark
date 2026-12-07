@@ -14,6 +14,7 @@ import { activitiesAgentRoute, activitiesSessionRoute } from "./routes/activitie
 import { activityFeedAgentRoute, activityFeedRoute } from "./routes/activity-feed";
 import { activityHooksRoute } from "./routes/activity-hooks";
 import { agentOpenApiRoute } from "./routes/agent-openapi";
+import { alarmResponsesRoute, alarmsAgentRoute, alarmsSessionRoute } from "./routes/alarms";
 import { analyticsRoute } from "./routes/analytics";
 import { apiTokensAgentRoute, apiTokensRoute } from "./routes/api-tokens";
 import { appleAuthRoute } from "./routes/apple-auth";
@@ -341,6 +342,7 @@ app.route("/api/device-authorization", deviceAuthorizationRoute);
 // The public discovery document must precede every token-guarded agent mount.
 app.route("/api/agent", agentOpenApiRoute);
 app.route("/api/agent/activities", activitiesAgentRoute);
+app.route("/api/agent/alarms", alarmsAgentRoute);
 app.route("/api/agent/activity-feed", activityFeedAgentRoute);
 app.route("/api/agent/apps", appsAgentRoute);
 app.route("/api/agent/asks", asksAgentRoute);
@@ -356,6 +358,8 @@ app.route("/api/agent/teams", teamsAgentRoute);
 app.route("/api/agent/tokens", apiTokensAgentRoute);
 app.route("/api/agent", agentRoute);
 app.route("/api/activities", activitiesSessionRoute);
+app.route("/api/alarms", alarmsSessionRoute);
+app.route("/api/alarm-responses", alarmResponsesRoute);
 app.route("/api/apps", appsSessionRoute);
 app.route("/api/asks", asksSessionRoute);
 app.route("/api/activity-feed", activityFeedRoute);

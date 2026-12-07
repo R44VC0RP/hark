@@ -152,6 +152,9 @@ describe("docsMarkdown", () => {
   });
 
   it("documents app deep links and Shortcuts tap destinations", () => {
+    expect(markdown).toContain("## Alarms");
+    expect(markdown).toContain("sidetone alarms create");
+    expect(markdown).toContain("POST https://sidetone.page/api/agent/alarms");
     expect(markdown).toContain("### Deep links and Shortcuts");
     expect(markdown).toContain('"url": "your-app://incidents/INC-42"');
     expect(markdown).toContain(

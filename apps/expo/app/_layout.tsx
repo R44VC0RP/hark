@@ -39,6 +39,12 @@ import { navigationTheme, palette, sheetOptions, stackScreenOptions } from "../s
 
 void SplashScreen.preventAutoHideAsync();
 
+/** The Alarms sheets' bar: filled with the sheet's grey and ending in a hairline, like an ask's. */
+const OPAQUE_SHEET_BAR = {
+  headerStyle: { backgroundColor: palette.groupedBackground },
+  headerShadowVisible: true,
+} as const;
+
 // iOS keeps the 24-Hour Time switch outside the locale Hermes formats with
 // ("3:29 AM" stayed with it on), so times read it from the global defaults.
 setHourCycle(
@@ -195,6 +201,23 @@ export default function RootLayout() {
           over it (6.3), on paper, with a transparent bar.
         */}
         <Stack.Screen name="asks/[id]" options={{ ...sheetOptions, presentation: "pageSheet" }} />
+        {/*
+          Alarms (1.4.3): page sheets with the ask's opaque bar (its own
+          grey and a hairline), so the time never runs under Close.
+        */}
+        <Stack.Screen
+          name="alarms/index"
+          options={{
+            ...sheetOptions,
+            ...OPAQUE_SHEET_BAR,
+            presentation: "pageSheet",
+            title: "Alarms",
+          }}
+        />
+        <Stack.Screen
+          name="alarms/[id]"
+          options={{ ...sheetOptions, ...OPAQUE_SHEET_BAR, presentation: "pageSheet" }}
+        />
         <Stack.Screen
           name="asks/deck"
           options={{

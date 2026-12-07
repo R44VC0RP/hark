@@ -2101,3 +2101,311 @@ describe("account deletion", () => {
     expect(await blobStore()?.get(key)).toBeNull();
   });
 });
+
+describe("agent scheduled alarms", () => {
+  const futureIso = (offsetMs: number) => new Date(Date.now() + offsetMs).toISOString();
+
+  it("supports create, list, get, update, cancel, key upsert, scope & owner checks, and strict validation", async () => {
+    await db
+      .update(schema.device)
+      .set({ criticalAlerts: "authorized", active: true })
+      .where(eq(schema.device.id, "dev_a1"));
+
+    // Reject unknown field strictly and past / >1y fireAt.
+    expect(
+      (
+        await call("POST", "/api/agent/alarms", FULL, {
+          title: "Bad",
+          fireAt: futureIso(60_000),
+          extra: true,
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await call("POST", "/api/agent/alarms", FULL, {
+          title: "Too old",
+          fireAt: new Date(Date.now() - 30_000).toISOString(),
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await call("POST", "/api/agent/alarms", FULL, {
+          title: "Too far",
+          fireAt: futureIso(400 * 24 * 60 * 60 * 1000),
+        })
+      ).status,
+    ).toBe(400);
+
+    // Scope enforcement: READ_ONLY lacks notifications:send, NONE lacks inbox:read.
+    expect(
+      (
+        await call("POST", "/api/agent/alarms", READ_ONLY, {
+          title: "No scope",
+          fireAt: futureIso(60_000),
+        })
+      ).status,
+    ).toBe(403);
+    expect((await call("GET", "/api/agent/alarms", NONE)).status).toBe(403);
+
+    // Create with key.
+    const t1 = futureIso(10 * 60_000);
+    const createdRes = await call("POST", "/api/agent/alarms", FULL, {
+      title: "Standup",
+      body: "Zoom link",
+      url: "https://example.com/meet",
+      fireAt: t1,
+      sound: "beacon",
+      volume: 0.8,
+      repeatEveryMinutes: 5,
+      maxRings: 4,
+      key: "cal-standup",
+      source: "calendar",
+    });
+    expect(createdRes.status).toBe(201);
+    const created = (await createdRes.json()) as {
+      alarm: {
+        id: string;
+        title: string;
+        status: string;
+        effectiveSound: string;
+        key: string | null;
+        repeatEveryMinutes: number | null;
+      };
+      upserted: boolean;
+      deviceCount: number;
+      criticalAlertsAuthorizedCount: number;
+    };
+    expect(created.upserted).toBe(false);
+    expect(created.deviceCount).toBeGreaterThanOrEqual(1);
+    expect(created.criticalAlertsAuthorizedCount).toBeGreaterThanOrEqual(1);
+    expect(created.alarm.id).toMatch(/^alm_/);
+    expect(created.alarm).toMatchObject({
+      title: "Standup",
+      status: "scheduled",
+      effectiveSound: "beacon",
+      key: "cal-standup",
+      repeatEveryMinutes: 5,
+    });
+
+    // Idempotent upsert with same key updates in place.
+    const t2 = futureIso(20 * 60_000);
+    const upsertedRes = await call("POST", "/api/agent/alarms", FULL, {
+      title: "Standup (moved)",
+      fireAt: t2,
+      key: "cal-standup",
+    });
+    expect(upsertedRes.status).toBe(200);
+    const upserted = (await upsertedRes.json()) as typeof created;
+    expect(upserted.upserted).toBe(true);
+    expect(upserted.alarm.id).toBe(created.alarm.id);
+    expect(upserted.alarm.title).toBe("Standup (moved)");
+
+    // List, get, and owner isolation.
+    const listed = (await (
+      await call("GET", "/api/agent/alarms?status=upcoming", READ_ONLY)
+    ).json()) as {
+      alarms: Array<{ id: string }>;
+    };
+    expect(listed.alarms.some((a) => a.id === created.alarm.id)).toBe(true);
+    expect((await call("GET", `/api/agent/alarms/${created.alarm.id}`, READ_ONLY)).status).toBe(
+      200,
+    );
+    expect((await call("GET", `/api/agent/alarms/${created.alarm.id}`, FOREIGN)).status).toBe(404);
+    expect(
+      (await call("PATCH", `/api/agent/alarms/${created.alarm.id}`, FOREIGN, { title: "X" }))
+        .status,
+    ).toBe(404);
+    expect((await call("DELETE", `/api/agent/alarms/${created.alarm.id}`, FOREIGN)).status).toBe(
+      404,
+    );
+
+    // Update validates unknown keys and empty bodies.
+    expect((await call("PATCH", `/api/agent/alarms/${created.alarm.id}`, FULL, {})).status).toBe(
+      400,
+    );
+    expect(
+      (await call("PATCH", `/api/agent/alarms/${created.alarm.id}`, FULL, { bogus: 1 })).status,
+    ).toBe(400);
+    const patchedRes = await call("PATCH", `/api/agent/alarms/${created.alarm.id}`, FULL, {
+      title: "Standup (final)",
+      repeatEveryMinutes: null,
+    });
+    expect(patchedRes.status).toBe(200);
+    expect(await patchedRes.json()).toMatchObject({
+      alarm: { id: created.alarm.id, title: "Standup (final)", repeatEveryMinutes: null },
+    });
+
+    // Cancel future alarm.
+    const canceled = await call("DELETE", `/api/agent/alarms/${created.alarm.id}`, FULL);
+    expect(canceled.status).toBe(200);
+    expect(await canceled.json()).toMatchObject({
+      alarm: { id: created.alarm.id, status: "canceled", nextRingAt: null },
+    });
+    // Canceling again returns 409.
+    expect((await call("DELETE", `/api/agent/alarms/${created.alarm.id}`, FULL)).status).toBe(409);
+  });
+
+  it("fires one-shot and repeating alarms atomically, blocks agent cancel while ringing, and supports lock-screen dismiss & snooze", async () => {
+    const { processAlarmWork } = await import("../lib/alarms");
+    await db
+      .update(schema.device)
+      .set({ criticalAlerts: "authorized", active: true })
+      .where(eq(schema.device.id, "dev_a1"));
+
+    // 1. One-shot alarm.
+    const now = Date.now();
+    const oneShotRes = await call("POST", "/api/agent/alarms", FULL, {
+      title: "One-shot",
+      fireAt: new Date(now + 2_000).toISOString(),
+      urgency: "active",
+    });
+    expect(oneShotRes.status).toBe(201);
+    const { alarm: oneShot } = (await oneShotRes.json()) as { alarm: { id: string } };
+
+    // Running concurrently only claims once.
+    const [a, b] = await Promise.all([
+      processAlarmWork(now + 5_000),
+      processAlarmWork(now + 5_000),
+    ]);
+    expect(a + b).toBe(1);
+    const oneShotAfter = (await (
+      await call("GET", `/api/agent/alarms/${oneShot.id}`, FULL)
+    ).json()) as { alarm: { status: string; ringCount: number; nextRingAt: string | null } };
+    expect(oneShotAfter.alarm).toMatchObject({
+      status: "fired",
+      ringCount: 1,
+      nextRingAt: null,
+    });
+    const oneShotPush = sent.find(
+      (msg) => (msg.data as { alarmId?: string } | undefined)?.alarmId === oneShot.id,
+    );
+    expect(oneShotPush).toMatchObject({
+      categoryId: "SIDETONE_ALARM_V1",
+      interruptionLevel: "active",
+      sound: "default",
+    });
+    sent.length = 0;
+
+    // 2. Repeating alarm (repeat=1m, maxRings=2).
+    const repeatRes = await call("POST", "/api/agent/alarms", FULL, {
+      title: "Wake up",
+      fireAt: new Date(now + 10_000).toISOString(),
+      repeatEveryMinutes: 1,
+      maxRings: 2,
+      key: "wake-key",
+      urgency: "critical",
+    });
+    expect(repeatRes.status).toBe(201);
+    const { alarm: rep } = (await repeatRes.json()) as { alarm: { id: string } };
+
+    // First ring → status ringing.
+    await processAlarmWork(now + 12_000);
+    const ring1 = (await (await call("GET", `/api/agent/alarms/${rep.id}`, FULL)).json()) as {
+      alarm: { status: string; ringCount: number; nextRingAt: string | null };
+    };
+    expect(ring1.alarm.status).toBe("ringing");
+    expect(ring1.alarm.ringCount).toBe(1);
+    expect(ring1.alarm.nextRingAt).not.toBeNull();
+
+    // Agent cannot cancel or upsert a ringing alarm (human-only boundary!).
+    const agentCancel = await call("DELETE", `/api/agent/alarms/${rep.id}`, FULL);
+    expect(agentCancel.status).toBe(409);
+    expect(((await agentCancel.json()) as { error: string }).error).toMatch(/only the user/i);
+    expect(
+      (
+        await call("POST", "/api/agent/alarms", FULL, {
+          title: "Silence it",
+          fireAt: futureIso(60_000),
+          key: "wake-key",
+        })
+      ).status,
+    ).toBe(409);
+
+    // Extract lock-screen responseToken from ring 1 push.
+    const ring1Push = sent.find(
+      (msg) =>
+        msg.to === "ExponentPushToken[a1]" &&
+        (msg.data as { alarmId?: string } | undefined)?.alarmId === rep.id,
+    );
+    expect(ring1Push).toMatchObject({
+      interruptionLevel: "critical",
+      categoryId: "SIDETONE_ALARM_V1",
+      collapseId: `sidetone-alarm-${rep.id}`,
+    });
+    const token1 = (ring1Push?.data as { responseToken?: string } | undefined)?.responseToken;
+    expect(token1).toMatch(/^[a-zA-Z0-9_-]{43}$/);
+
+    // Invalid response token rejected with 404.
+    expect(
+      (
+        await call("POST", `/api/alarm-responses/${rep.id}/snooze`, null, {
+          responseToken: "z".repeat(43),
+          minutes: 5,
+        })
+      ).status,
+    ).toBe(404);
+
+    // Lock-screen snooze succeeds, clears devices, resets ringCount, and spends token1.
+    sent.length = 0;
+    const snoozed = await call("POST", `/api/alarm-responses/${rep.id}/snooze`, null, {
+      responseToken: token1,
+      minutes: 5,
+    });
+    expect(snoozed.status).toBe(200);
+    expect(await snoozed.json()).toMatchObject({
+      ok: true,
+      status: "snoozed",
+      alarm: { ringCount: 0 },
+    });
+    expect(
+      sent.some(
+        (msg) =>
+          (msg.data as { command?: string; alarmId?: string } | undefined)?.command ===
+            "alarm.cleared" && (msg.data as { alarmId?: string } | undefined)?.alarmId === rep.id,
+      ),
+    ).toBe(true);
+    // Replaying spent token returns 404.
+    expect(
+      (
+        await call("POST", `/api/alarm-responses/${rep.id}/dismiss`, null, {
+          responseToken: token1,
+        })
+      ).status,
+    ).toBe(404);
+
+    // Fire after snooze: ring 1 (ringing), then ring 2 (maxRings=2 → fired).
+    sent.length = 0;
+    const snoozeFire = Date.now() + 6 * 60_000;
+    await processAlarmWork(snoozeFire);
+    await processAlarmWork(snoozeFire + 2 * 60_000);
+    const afterMax = (await (await call("GET", `/api/agent/alarms/${rep.id}`, FULL)).json()) as {
+      alarm: { status: string; ringCount: number; nextRingAt: string | null };
+    };
+    expect(afterMax.alarm).toMatchObject({
+      status: "fired",
+      ringCount: 2,
+      nextRingAt: null,
+    });
+
+    const lastRingPush = [...sent]
+      .reverse()
+      .find((msg) => (msg.data as { alarmId?: string } | undefined)?.alarmId === rep.id);
+    const token2 = (lastRingPush?.data as { responseToken?: string } | undefined)?.responseToken;
+    expect(token2).toMatch(/^[a-zA-Z0-9_-]{43}$/);
+
+    // Lock-screen dismiss on fired alarm succeeds and emits alarm.cleared.
+    sent.length = 0;
+    const dismissed = await call("POST", `/api/alarm-responses/${rep.id}/dismiss`, null, {
+      responseToken: token2,
+    });
+    expect(dismissed.status).toBe(200);
+    expect(await dismissed.json()).toMatchObject({ ok: true, status: "dismissed" });
+    expect(
+      sent.some(
+        (msg) => (msg.data as { command?: string } | undefined)?.command === "alarm.cleared",
+      ),
+    ).toBe(true);
+  });
+});

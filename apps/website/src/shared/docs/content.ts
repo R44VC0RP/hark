@@ -1759,6 +1759,158 @@ sidetone services update svc_... --oncall ocg_...`,
     ],
   },
   {
+    id: "alarms",
+    lead: "Schedule personal iPhone alarms from an agent, CLI, or REST request. By default alarms fire as iOS Critical Alerts so they ring through Silent mode and Focus on authorized devices, with Dismiss and Snooze actions right on the Lock Screen.",
+    subsections: [
+      {
+        id: "alarms-schedule",
+        blocks: [
+          {
+            kind: "p",
+            text: "Create an alarm with `POST /api/agent/alarms` (`notifications:send`), the `alarms_create` MCP tool, or `sidetone alarms create`. Pass `fireAt` as an ISO-8601 timestamp with a timezone offset (or `--in` with a relative duration in the CLI). Alarms reuse your existing `notifications:send` and `inbox:read` scopes, so connected agents can schedule alarms without reconnecting.",
+          },
+          {
+            kind: "code",
+            language: "bash",
+            code: `sidetone alarms create "Flight check-in" --in 1h30m \\
+  --body "Open airline app and grab seat 4A" \\
+  --repeat 5 --max-rings 6 --key flight-ua123 --source calendar`,
+          },
+          {
+            kind: "code",
+            language: "bash",
+            code: `curl -X POST https://sidetone.page/api/agent/alarms \\
+  -H "Authorization: Bearer hark_your_token" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "title": "Flight check-in",
+    "body": "Open airline app and grab seat 4A",
+    "fireAt": "2026-12-08T17:00:00Z",
+    "urgency": "critical",
+    "sound": "beacon",
+    "repeatEveryMinutes": 5,
+    "maxRings": 6,
+    "key": "flight-ua123",
+    "source": "calendar"
+  }'`,
+          },
+          {
+            kind: "table",
+            variant: "field",
+            caption: "Alarm request fields",
+            rows: [
+              { name: "title", type: "string", detail: "Required. 1 to 160 characters." },
+              {
+                name: "fireAt",
+                type: "datetime",
+                detail: "Required. ISO-8601 timestamp with timezone offset, within 1 year.",
+              },
+              {
+                name: "body",
+                type: "string | null",
+                detail: "Optional note, up to 500 characters.",
+              },
+              {
+                name: "url",
+                type: "string | null",
+                detail: "Optional public `https://` URL opened on tap.",
+              },
+              {
+                name: "urgency",
+                type: "string",
+                detail: "`critical` (default), `time_sensitive`, or `active`.",
+              },
+              {
+                name: "sound",
+                type: "string | null",
+                detail:
+                  "Bundled tone (`classic`, `beacon`, `pager`, `sonar`, `radar`, `klaxon`, `chime_rise`, `wind_chimes`), or `null` to use your paging tone.",
+              },
+              {
+                name: "volume",
+                type: "number | null",
+                detail: "Critical Alert volume override from `0.2` to `1`.",
+              },
+              {
+                name: "repeatEveryMinutes",
+                type: "integer | null",
+                detail:
+                  "Repeat interval (`1`, `2`, `3`, `5`, `10`, or `15`), or `null` for one-shot.",
+              },
+              {
+                name: "maxRings",
+                type: "integer",
+                detail: "Maximum rings for a repeating alarm (`1` to `12`, default `6`).",
+              },
+              {
+                name: "key",
+                type: "string | null",
+                detail:
+                  "Idempotent upsert key (up to 120 characters). Updates an existing `scheduled` or `snoozed` alarm in place (`upserted: true`); returns `409` if currently `ringing`.",
+              },
+              {
+                name: "source",
+                type: "string | null",
+                detail:
+                  "Optional short label such as `calendar` or `deploy` (up to 60 characters).",
+              },
+            ],
+          },
+          {
+            kind: "p",
+            text: "The response returns `{ alarm, upserted, deviceCount, criticalAlertsAuthorizedCount }`. If `criticalAlertsAuthorizedCount` is `0`, devices fall back to a `time-sensitive` alert until Critical Alerts are allowed in the Sidetone iOS app.",
+          },
+        ],
+      },
+      {
+        id: "alarms-manage",
+        blocks: [
+          {
+            kind: "table",
+            variant: "route",
+            caption: "Alarm agent routes",
+            rows: [
+              {
+                method: "GET",
+                path: "/api/agent/alarms",
+                detail:
+                  "List alarms (`status`: `upcoming`, `ringing`, `history`, `all`; `limit` 1 to 100). `inbox:read`.",
+              },
+              {
+                method: "POST",
+                path: "/api/agent/alarms",
+                detail: "Schedule or upsert an alarm by `key`. `notifications:send`.",
+              },
+              {
+                method: "GET",
+                path: "/api/agent/alarms/:id",
+                detail: "Read one alarm. `inbox:read`.",
+              },
+              {
+                method: "PATCH",
+                path: "/api/agent/alarms/:id",
+                detail: "Update a `scheduled` or `snoozed` alarm. `notifications:send`.",
+              },
+              {
+                method: "DELETE",
+                path: "/api/agent/alarms/:id",
+                detail: "Cancel a `scheduled` or `snoozed` alarm. `notifications:send`.",
+              },
+            ],
+          },
+          {
+            kind: "p",
+            text: "In MCP, call `alarms_create`, `alarms_list`, `alarms_get`, `alarms_update`, and `alarms_cancel`. Unknown keys in write payloads are rejected strictly.",
+          },
+          {
+            kind: "note",
+            text: "Agents can only edit or cancel future `scheduled` or `snoozed` alarms. Once an alarm is `ringing`, `DELETE /api/agent/alarms/:id` returns `409`: only you can dismiss or snooze a ringing alarm from the Lock Screen, iPhone app, or dashboard.",
+          },
+        ],
+      },
+    ],
+  },
+  {
     id: "agent-api",
     lead: "Everything you can do in the dashboard or the phone inbox is also available to a scoped agent token, except the few decisions only you should make. `sidetone` wraps every route.",
     subsections: [
@@ -1991,6 +2143,12 @@ sidetone services update svc_... --oncall ocg_...`,
               },
               {
                 method: "GET",
+                path: "/api/agent/alarms",
+                detail:
+                  "Scheduled alarms (`status`: `upcoming`, `ringing`, `history`, `all`). `inbox:read`; `POST`, `PATCH`, and `DELETE` need `notifications:send`.",
+              },
+              {
+                method: "GET",
                 path: "/api/agent/billing",
                 detail: "Rate limits and features, the same for everyone. `billing:read`.",
               },
@@ -2043,6 +2201,7 @@ sidetone tokens list   # needs --scope tokens:manage at login`,
               "Registering devices, which needs the iPhone's push token.",
               "Accepting a team invite: joining a team is your decision.",
               "Acknowledging or escalating a page: an acknowledgement tells the team a person is on it.",
+              "Dismissing or snoozing a ringing alarm: agents can only cancel future scheduled or snoozed alarms.",
             ],
           },
         ],
@@ -2160,6 +2319,7 @@ sidetone tokens list   # needs --scope tokens:manage at login`,
               "`activities_start`, `activities_update`, `activities_end`, `activities_get`, and `activities_list` drive Live Activities.",
               "`services_*`, `devices_*`, `events_list`, `activity_feed`, `inbox_*`, `apps_*`, `billing_get`, and `tokens_*` manage the account.",
               "`teams_*`, `oncall_*`, and `pages_*` manage teams, rotations, and pages.",
+              "`alarms_list`, `alarms_create`, `alarms_get`, `alarms_update`, and `alarms_cancel` schedule and manage personal Critical Alert alarms.",
               "`auth_status` shows the connection's scopes; `auth_revoke` disconnects the client.",
             ],
           },

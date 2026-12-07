@@ -1281,3 +1281,48 @@ export const emailUnsubscribe = sqliteTable("email_unsubscribe", {
     .references(() => user.id, { onDelete: "cascade" }),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
 });
+
+/** Scheduled personal alarms (agent-managed or human-created) backed by iOS Critical Alerts. */
+export const alarm = sqliteTable(
+  "alarm",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    body: text("body"),
+    url: text("url"),
+    fireAt: integer("fire_at", { mode: "timestamp_ms" }).notNull(),
+    /** Next scheduled delivery while scheduled, ringing, or snoozed; null once terminal. */
+    nextRingAt: integer("next_ring_at", { mode: "timestamp_ms" }),
+    /** Bundled alarm sound key, or null to inherit the user's oncallPreference.pageSound. */
+    sound: text("sound"),
+    /** `critical`, `time_sensitive`, or `active`. */
+    urgency: text("urgency").notNull().default("critical"),
+    /** Optional 0.2–1 volume override for iOS Critical Alerts. */
+    volume: real("volume"),
+    /** Optional repeat interval in minutes while ringing; null for one-shot alarms. */
+    repeatEveryMinutes: integer("repeat_every_minutes"),
+    maxRings: integer("max_rings").notNull().default(6),
+    ringCount: integer("ring_count").notNull().default(0),
+    /** `scheduled`, `ringing`, `snoozed`, `fired`, `dismissed`, or `canceled`. */
+    status: text("status").notNull().default("scheduled"),
+    /** Optional idempotent upsert key scoped to active alarms of this user. */
+    key: text("key"),
+    source: text("source"),
+    /** SHA-256 hex digest of the current 32-byte base64url lock-screen credential. */
+    responseTokenHash: text("response_token_hash"),
+    firedAt: integer("fired_at", { mode: "timestamp_ms" }),
+    snoozedUntil: integer("snoozed_until", { mode: "timestamp_ms" }),
+    dismissedAt: integer("dismissed_at", { mode: "timestamp_ms" }),
+    canceledAt: integer("canceled_at", { mode: "timestamp_ms" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("alarm_due_idx").on(table.status, table.nextRingAt),
+    index("alarm_user_status_fire_idx").on(table.userId, table.status, table.fireAt),
+    index("alarm_user_key_idx").on(table.userId, table.key),
+  ],
+);

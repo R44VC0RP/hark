@@ -1,4 +1,5 @@
 import {
+  type AlarmDto,
   HARK_APPROVE_ACTION_ID,
   HARK_DENY_ACTION_ID,
   HARK_NO_ACTION_ID,
@@ -17,14 +18,16 @@ import {
   useNavigation,
   useRouter,
 } from "expo-router";
+import { SymbolView } from "expo-symbols";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AccessibilityInfo, AppState, StyleSheet } from "react-native";
+import { AccessibilityInfo, AppState, Pressable, StyleSheet, View } from "react-native";
 import { AskRow } from "../../../src/components/inbox/ask-row";
 import { ANSWER_LABELS, projectNameFor } from "../../../src/components/inbox/format";
 import { LiveActivityRow } from "../../../src/components/inbox/live-activity-row";
 import { ProjectRow } from "../../../src/components/inbox/project-row";
 import { type RequestAction, RequestRow } from "../../../src/components/inbox/request-row";
 import { NotificationsOffRow } from "../../../src/components/setup/notifications-off-row";
+import { formatAlarmTime, listAlarms } from "../../../src/lib/alarms";
 import { ApiError, api } from "../../../src/lib/api";
 import {
   asksWaitingCount,
@@ -72,6 +75,7 @@ import { EmptyState, ErrorState, isNetworkError, LoadingState } from "../../../s
 import { List, Row, Section } from "../../../src/ui/list";
 import { animateListChange } from "../../../src/ui/motion";
 import { Text } from "../../../src/ui/text";
+import { palette, space } from "../../../src/ui/tokens";
 
 const simulatorPreview = __DEV__ && !Device.isDevice;
 /** The Inbox polls while it is mounted (the tabs keep it mounted). */
@@ -236,8 +240,28 @@ export default function InboxScreen() {
   // Orders overlapping refreshes (timer, focus, push, pull to refresh) so a
   // slow stale response never overwrites fresher state or the badge.
   const refreshSequence = useRef(createRefreshSequence()).current;
+  // Alarms ringing right now: fetched softly with every refresh, and shown
+  // only while one rings (no footprint otherwise; older servers 404).
+  const [ringing, setRinging] = useState<AlarmDto[]>([]);
+  const ringingJson = useRef("[]");
+  const alarmsSupported = useRef(true);
+  const refreshRinging = useCallback(() => {
+    if (simulatorPreview || !alarmsSupported.current) return;
+    void listAlarms("ringing", 5)
+      .then(({ alarms }) => {
+        const next = alarms.filter((alarm) => alarm.status === "ringing");
+        const json = JSON.stringify(next.map((alarm) => [alarm.id, alarm.title, alarm.firedAt]));
+        if (json === ringingJson.current) return;
+        ringingJson.current = json;
+        setRinging(next);
+      })
+      .catch((error: unknown) => {
+        if (error instanceof ApiError && error.status === 404) alarmsSupported.current = false;
+      });
+  }, []);
 
   const refresh = useCallback(async () => {
+    refreshRinging();
     const token = refreshSequence.begin();
     let next: Summary;
     let totalUnread: number;
@@ -380,7 +404,7 @@ export default function InboxScreen() {
     summaryJson.current = json;
     shown.current = { ...shown.current, summary: next };
     setSummary(next);
-  }, [refreshSequence, restOrder]);
+  }, [refreshRinging, refreshSequence, restOrder]);
 
   const load = useCallback(() => {
     void refresh().catch((error: unknown) => {
@@ -726,6 +750,13 @@ export default function InboxScreen() {
       </Stack.Toolbar>
       <TabRootToolbar />
       <List onRefresh={summary || loadFailure ? onRefresh : undefined} refreshing={refreshing}>
+        {ringing[0] ? (
+          <RingingBanner
+            alarm={ringing[0]}
+            more={ringing.length - 1}
+            onPress={(id) => router.push({ pathname: "/alarms/[id]", params: { id } })}
+          />
+        ) : null}
         {summary === null ? (
           loadFailure ? (
             <ErrorState
@@ -807,7 +838,78 @@ export default function InboxScreen() {
   );
 }
 
+/**
+ * An alarm ringing now: one compact, high-contrast line at the top of the
+ * Inbox that opens it. Nothing at all when no alarm rings.
+ */
+function RingingBanner({
+  alarm,
+  more,
+  onPress,
+}: {
+  alarm: AlarmDto;
+  more: number;
+  onPress: (id: string) => void;
+}) {
+  const time = formatAlarmTime(alarm.firedAt ?? alarm.fireAt);
+  const detail = more > 0 ? `Ringing · ${time} · +${more} more` : `Ringing · ${time}`;
+  return (
+    <Pressable
+      accessibilityHint="Opens the alarm to dismiss or snooze it"
+      accessibilityLabel={`Alarm ringing: ${alarm.title}. ${detail}`}
+      accessibilityRole="button"
+      onPress={() => onPress(alarm.id)}
+      style={({ pressed }) => [styles.ringing, pressed && styles.ringingPressed]}
+      testID="inbox-ringing-alarm"
+    >
+      <SymbolView
+        name="alarm.waves.left.and.right.fill"
+        size={22}
+        tintColor={palette.onAccent}
+        type="monochrome"
+      />
+      <View style={styles.ringingCopy}>
+        <Text color="onAccent" numberOfLines={1} variant="headline">
+          {alarm.title}
+        </Text>
+        <Text
+          color="onAccent"
+          numberOfLines={1}
+          style={styles.ringingDetail}
+          tabular
+          variant="footnote"
+        >
+          {detail}
+        </Text>
+      </View>
+      <SymbolView name="chevron.right" size={14} tintColor={palette.onAccent} weight="semibold" />
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
+  ringing: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.s,
+    marginTop: space.xs,
+    paddingHorizontal: space.m,
+    paddingVertical: space.s,
+    minHeight: 56,
+    borderRadius: 18,
+    borderCurve: "continuous",
+    backgroundColor: palette.danger,
+  },
+  ringingPressed: {
+    opacity: 0.85,
+  },
+  ringingCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  ringingDetail: {
+    opacity: 0.9,
+  },
   /** 28-pt bold, sized to the 44-pt bar so it centres on the Account button's line. */
   title: {
     fontSize: 28,

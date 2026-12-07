@@ -1235,7 +1235,7 @@ export const HARK_PAGE_SOUND_CATALOG: readonly HarkPageSoundMeta[] = [
   {
     id: "classic",
     label: "Classic",
-    description: "Original Hark pager tone",
+    description: "Original Sidetone pager tone",
     file: HARK_PAGE_SOUND,
   },
   {
@@ -3053,11 +3053,162 @@ export const oncallPageClaimedPushDataSchema = z.object({
   pageId: z.string().min(1),
   claimedBy: z.string(),
 });
+/** Scheduled alarm push payload with lock-screen Dismiss / Snooze actions. */
+export const SIDETONE_ALARM_CATEGORY_ID = "SIDETONE_ALARM_V1" as const;
+export const SIDETONE_ALARM_DISMISS_ACTION_ID = "SIDETONE_ALARM_DISMISS" as const;
+export const SIDETONE_ALARM_SNOOZE_5_ACTION_ID = "SIDETONE_ALARM_SNOOZE_5" as const;
+export const SIDETONE_ALARM_SNOOZE_15_ACTION_ID = "SIDETONE_ALARM_SNOOZE_15" as const;
+
+export const ALARM_STATUSES = [
+  "scheduled",
+  "ringing",
+  "snoozed",
+  "fired",
+  "dismissed",
+  "canceled",
+] as const;
+export type AlarmStatus = (typeof ALARM_STATUSES)[number];
+export const alarmStatusSchema = z.enum(ALARM_STATUSES);
+
+export const ALARM_LIST_FILTERS = ["upcoming", "ringing", "history", "all"] as const;
+export type AlarmListFilter = (typeof ALARM_LIST_FILTERS)[number];
+
+export const ALARM_URGENCIES = ["critical", "time_sensitive", "active"] as const;
+export type AlarmUrgency = (typeof ALARM_URGENCIES)[number];
+export const alarmUrgencySchema = z.enum(ALARM_URGENCIES);
+
+export const ALARM_REPEAT_MINUTES = [1, 2, 3, 5, 10, 15] as const;
+export type AlarmRepeatMinutes = (typeof ALARM_REPEAT_MINUTES)[number];
+export const alarmRepeatMinutesSchema = z.union([
+  z.literal(1),
+  z.literal(2),
+  z.literal(3),
+  z.literal(5),
+  z.literal(10),
+  z.literal(15),
+]);
+
+export const ALARM_SNOOZE_MINUTES = [5, 10, 15, 30, 60] as const;
+export type AlarmSnoozeMinutes = (typeof ALARM_SNOOZE_MINUTES)[number];
+export const alarmSnoozeMinutesSchema = z.union([
+  z.literal(5),
+  z.literal(10),
+  z.literal(15),
+  z.literal(30),
+  z.literal(60),
+]);
+
+export const ALARM_MAX_ACTIVE_PER_USER = 100;
+export const ALARM_MAX_RINGS_LIMIT = 12;
+export const ALARM_DEFAULT_MAX_RINGS = 6;
+
+export const alarmCreateSchema = z
+  .object({
+    title: z.string().trim().min(1).max(160),
+    body: z.string().trim().max(500).nullable().optional(),
+    url: publicHttpsUrlSchema.nullable().optional(),
+    fireAt: z.iso.datetime({ offset: true }),
+    sound: harkPageSoundSchema.nullable().optional(),
+    urgency: alarmUrgencySchema.optional(),
+    volume: z.number().min(0.2).max(1).nullable().optional(),
+    repeatEveryMinutes: alarmRepeatMinutesSchema.nullable().optional(),
+    maxRings: z.number().int().min(1).max(ALARM_MAX_RINGS_LIMIT).optional(),
+    key: z.string().trim().min(1).max(120).nullable().optional(),
+    source: z.string().trim().min(1).max(60).nullable().optional(),
+  })
+  .strict();
+export type AlarmCreateInput = z.infer<typeof alarmCreateSchema>;
+
+export const alarmUpdateSchema = z
+  .object({
+    title: z.string().trim().min(1).max(160).optional(),
+    body: z.string().trim().max(500).nullable().optional(),
+    url: publicHttpsUrlSchema.nullable().optional(),
+    fireAt: z.iso.datetime({ offset: true }).optional(),
+    sound: harkPageSoundSchema.nullable().optional(),
+    urgency: alarmUrgencySchema.optional(),
+    volume: z.number().min(0.2).max(1).nullable().optional(),
+    repeatEveryMinutes: alarmRepeatMinutesSchema.nullable().optional(),
+    maxRings: z.number().int().min(1).max(ALARM_MAX_RINGS_LIMIT).optional(),
+    source: z.string().trim().min(1).max(60).nullable().optional(),
+  })
+  .strict();
+export type AlarmUpdateInput = z.infer<typeof alarmUpdateSchema>;
+
+export const alarmSnoozeSchema = z
+  .object({
+    minutes: alarmSnoozeMinutesSchema.default(5),
+  })
+  .strict();
+export type AlarmSnoozeInput = z.infer<typeof alarmSnoozeSchema>;
+
+export const alarmResponseCredentialSchema = z
+  .object({
+    responseToken: z.string().regex(/^[a-zA-Z0-9_-]{43}$/),
+    minutes: alarmSnoozeMinutesSchema.optional(),
+  })
+  .strict();
+export type AlarmResponseCredentialInput = z.infer<typeof alarmResponseCredentialSchema>;
+
+export interface AlarmDto {
+  id: string;
+  title: string;
+  body: string | null;
+  url: string | null;
+  fireAt: string;
+  nextRingAt: string | null;
+  sound: HarkPageSound | null;
+  effectiveSound: HarkPageSound;
+  urgency: AlarmUrgency;
+  volume: number | null;
+  repeatEveryMinutes: AlarmRepeatMinutes | null;
+  maxRings: number;
+  ringCount: number;
+  status: AlarmStatus;
+  key: string | null;
+  source: string | null;
+  firedAt: string | null;
+  snoozedUntil: string | null;
+  dismissedAt: string | null;
+  canceledAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AlarmCreateResult {
+  alarm: AlarmDto;
+  upserted: boolean;
+  deviceCount: number;
+  criticalAlertsAuthorizedCount: number;
+}
+
 /** Silent command clearing an ask's notifications once it closes (answered anywhere, withdrawn, expired). */
 export const interactionClosedPushDataSchema = z.object({
   v: z.literal(PUSH_SCHEMA_VERSION),
   command: z.literal("interaction.closed"),
   interactionId: z.string().min(1),
+});
+export const alarmPushDataSchema = z.object({
+  v: z.literal(PUSH_SCHEMA_VERSION),
+  alarmId: z.string(),
+  categoryId: z.literal(SIDETONE_ALARM_CATEGORY_ID),
+  /** Lock-screen credential for dismissing or snoozing this alarm. */
+  responseToken: z
+    .string()
+    .regex(/^[a-zA-Z0-9_-]{43}$/)
+    .optional(),
+  url: tapDestinationUrlSchema.optional(),
+  /** Ring counter (1-based) for this delivery. */
+  ring: z.number().int().min(0).optional(),
+  source: z.string().optional(),
+  title: z.string().optional(),
+  urgency: alarmUrgencySchema.optional(),
+});
+/** Silent command clearing a ringing or fired alarm from every device once dismissed, snoozed, or canceled. */
+export const alarmClearedPushDataSchema = z.object({
+  v: z.literal(PUSH_SCHEMA_VERSION),
+  command: z.literal("alarm.cleared"),
+  alarmId: z.string().min(1),
 });
 export const pushDataSchema = z.union([
   webhookPushDataSchema,
@@ -3066,8 +3217,12 @@ export const pushDataSchema = z.union([
   oncallPagePushDataSchema,
   oncallPageClaimedPushDataSchema,
   interactionClosedPushDataSchema,
+  alarmPushDataSchema,
+  alarmClearedPushDataSchema,
 ]);
 export type OncallPagePushData = z.infer<typeof oncallPagePushDataSchema>;
+export type AlarmPushData = z.infer<typeof alarmPushDataSchema>;
+export type AlarmClearedPushData = z.infer<typeof alarmClearedPushDataSchema>;
 export type PushData = z.infer<typeof pushDataSchema>;
 export type InteractionPushData = z.infer<typeof interactionPushDataSchema>;
 export type NotificationWithdrawalPushData = z.infer<typeof notificationWithdrawalPushDataSchema>;

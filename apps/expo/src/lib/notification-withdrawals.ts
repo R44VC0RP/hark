@@ -1,4 +1,5 @@
 import {
+  alarmClearedPushDataSchema,
   HARK_PAGE_CATEGORY_ID,
   interactionClosedPushDataSchema,
   notificationWithdrawalPushDataSchema,
@@ -56,6 +57,38 @@ export function closedInteractionId(payload: unknown): string | null {
     if (parsed.success) return parsed.data.interactionId;
   }
   return null;
+}
+
+/** Alarm ID from a silent `alarm.cleared` command, in any envelope shape. */
+export function clearedAlarmIdFromPayload(payload: unknown): string | null {
+  for (const candidate of payloadCandidates(payload)) {
+    const parsed = alarmClearedPushDataSchema.safeParse(candidate);
+    if (parsed.success) return parsed.data.alarmId;
+  }
+  return null;
+}
+
+function presentedAlarmId(payload: unknown): string | null {
+  for (const candidate of payloadCandidates(payload)) {
+    if (typeof candidate.alarmId === "string" && candidate.alarmId.length > 0) {
+      return candidate.alarmId;
+    }
+  }
+  return null;
+}
+
+/** Clears an alarm's notifications from Notification Center after dismiss/snooze/cancel. */
+export async function dismissNotificationsForAlarm(alarmId: string): Promise<number> {
+  const presented = await Notifications.getPresentedNotificationsAsync();
+  const matching = presented.filter(
+    (notification) => presentedAlarmId(notification.request.content.data) === alarmId,
+  );
+  await Promise.all(
+    matching.map((notification) =>
+      Notifications.dismissNotificationAsync(notification.request.identifier),
+    ),
+  );
+  return matching.length;
 }
 
 /** Page ID from a silent `page.claimed` command, in any envelope shape. */
@@ -147,6 +180,17 @@ export async function handleNotificationWithdrawalTask({
   error: unknown;
 }): Promise<Notifications.BackgroundNotificationTaskResult> {
   if (error) return Notifications.BackgroundNotificationTaskResult.Failed;
+  const alarmId = clearedAlarmIdFromPayload(data);
+  if (alarmId) {
+    try {
+      const dismissed = await dismissNotificationsForAlarm(alarmId);
+      return dismissed > 0
+        ? Notifications.BackgroundNotificationTaskResult.NewData
+        : Notifications.BackgroundNotificationTaskResult.NoData;
+    } catch {
+      return Notifications.BackgroundNotificationTaskResult.Failed;
+    }
+  }
   const pageId = claimedPageIdFromPayload(data);
   if (pageId) {
     emitPageClaimed(pageId);

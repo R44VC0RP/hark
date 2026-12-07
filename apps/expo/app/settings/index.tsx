@@ -161,6 +161,13 @@ export default function SettingsScreen() {
             value={notificationsAllowed === null ? undefined : notificationsAllowed ? "On" : "Off"}
           />
           <Row
+            accessibilityHint="Shows your alarms and sets a new one"
+            chevron
+            onPress={() => router.push("/alarms")}
+            symbol="alarm"
+            title="Alarms"
+          />
+          <Row
             accessibilityHint={registered === false ? `Sets up this ${deviceNoun}` : undefined}
             chevron={registered === false}
             onPress={registered === false ? () => leaveAppTo("/home") : undefined}

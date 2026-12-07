@@ -127,7 +127,7 @@ ${agentPrimer()}
 ## Agent tools
 
 - [Remote MCP server](https://sidetone.page/docs#mcp): \`https://sidetone.page/mcp\`, OAuth sign-in.
-- [sidetone](https://www.npmjs.com/package/sidetone): CLI for notifications, approvals, replies, Live Activities, and webhook services.
+- [sidetone](https://www.npmjs.com/package/sidetone): CLI for notifications, approvals, replies, Live Activities, scheduled alarms, and webhook services.
 
 ## Notes
 

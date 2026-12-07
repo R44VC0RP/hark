@@ -1562,3 +1562,126 @@ describe("MCP asks and the ask.closed event", () => {
     await revocable.client.close();
   });
 });
+
+describe("MCP alarms and session alarm routes", () => {
+  it("registers alarms_* tools, rejects unknown fields strictly, and lets humans dismiss/cancel ringing alarms", async () => {
+    const { hashOAuthToken, OAUTH_ACCESS_TOKEN_PREFIX } = await import("../lib/oauth");
+    const ALARMS_TOKEN = "hark_mat_AlarmsAccessTokenAlarmsAccessTokenA";
+    const now = new Date();
+    await db.insert(schema.oauthClient).values({
+      id: "oc_alarms",
+      clientId: "alarms-test",
+      name: "Alarms Test",
+      redirectUris: JSON.stringify(["http://127.0.0.1:33418/callback"]),
+      scopes: JSON.stringify([...API_TOKEN_SCOPES]),
+      tokenEndpointAuthMethod: "none",
+      public: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.insert(schema.oauthAccessToken).values({
+      id: "at_alarms",
+      token: hashOAuthToken(ALARMS_TOKEN.slice(OAUTH_ACCESS_TOKEN_PREFIX.length)),
+      clientId: "alarms-test",
+      userId: "user_a",
+      scopes: JSON.stringify([...API_TOKEN_SCOPES]),
+      createdAt: now,
+      expiresAt: new Date(now.getTime() + 3_600_000),
+    });
+
+    const client = await connect(ALARMS_TOKEN);
+    onTestFinished(() => client.close());
+
+    const { tools: listed } = await client.listTools();
+    const names = listed.map((tool) => tool.name);
+    for (const expected of [
+      "alarms_list",
+      "alarms_create",
+      "alarms_get",
+      "alarms_update",
+      "alarms_cancel",
+    ]) {
+      expect(names).toContain(expected);
+    }
+
+    const fireAt = new Date(Date.now() + 10 * 60_000).toISOString();
+    const bad = await client.callTool({
+      name: "alarms_create",
+      arguments: { title: "Bad", fireAt, bogusField: 123 },
+    });
+    expect(bad.isError).toBe(true);
+    expect(text(bad)).toMatch(/unrecognized key.*"bogusField"/i);
+
+    const created = json(
+      await client.callTool({
+        name: "alarms_create",
+        arguments: {
+          title: "Flight boarding",
+          fireAt,
+          repeatEveryMinutes: 5,
+          maxRings: 3,
+          key: "mcp-flight",
+          source: "calendar",
+        },
+      }),
+    ) as { alarm: { id: string; title: string; status: string }; upserted: boolean };
+    expect(created.upserted).toBe(false);
+    expect(created.alarm.status).toBe("scheduled");
+
+    const updated = json(
+      await client.callTool({
+        name: "alarms_update",
+        arguments: { id: created.alarm.id, title: "Gate B12 boarding" },
+      }),
+    ) as { alarm: { title: string } };
+    expect(updated.alarm.title).toBe("Gate B12 boarding");
+
+    const got = json(
+      await client.callTool({ name: "alarms_get", arguments: { id: created.alarm.id } }),
+    ) as { alarm: { id: string; title: string } };
+    expect(got.alarm.title).toBe("Gate B12 boarding");
+
+    const listRes = json(
+      await client.callTool({ name: "alarms_list", arguments: { status: "upcoming", limit: 10 } }),
+    ) as { alarms: Array<{ id: string }> };
+    expect(listRes.alarms.some((item) => item.id === created.alarm.id)).toBe(true);
+
+    // Move alarm to ringing and verify human session can dismiss idempotently.
+    const { processAlarmWork } = await import("../lib/alarms");
+    await processAlarmWork(Date.now() + 11 * 60_000);
+    const agentCancel = await client.callTool({
+      name: "alarms_cancel",
+      arguments: { id: created.alarm.id },
+    });
+    expect(agentCancel.isError).toBe(true);
+    expect(text(agentCancel)).toMatch(/409/);
+
+    const dismiss1 = await app.request(`/api/alarms/${created.alarm.id}/dismiss`, {
+      method: "POST",
+    });
+    expect(dismiss1.status).toBe(200);
+    expect(await dismiss1.json()).toMatchObject({ alarm: { status: "dismissed" } });
+    const dismiss2 = await app.request(`/api/alarms/${created.alarm.id}/dismiss`, {
+      method: "POST",
+    });
+    expect(dismiss2.status).toBe(200);
+
+    // Human session can also cancel a ringing alarm directly.
+    const ring2Res = await app.request("/api/alarms", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        title: "Human cancel test",
+        fireAt: new Date(Date.now() + 2_000).toISOString(),
+        repeatEveryMinutes: 2,
+        maxRings: 4,
+      }),
+    });
+    expect(ring2Res.status).toBe(201);
+    const { alarm: ring2 } = (await ring2Res.json()) as { alarm: { id: string } };
+    await processAlarmWork(Date.now() + 5_000);
+    const humanCancel = await app.request(`/api/alarms/${ring2.id}`, { method: "DELETE" });
+    expect(humanCancel.status).toBe(200);
+    expect(await humanCancel.json()).toMatchObject({ alarm: { status: "canceled" } });
+  });
+});

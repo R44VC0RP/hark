@@ -23,6 +23,7 @@ sidetone
 │               settings · settings set
 ├─ page         <group_id> <title>                page whoever is on call
 ├─ pages        list · get · resolve
+├─ alarms       list · create · get · update · cancel
 ├─ billing
 ├─ feedback     <message>                         report a Sidetone problem to the Sidetone team
 └─ tokens       list · revoke
@@ -423,6 +424,21 @@ the V1 shim, and the V2 LaunchAgent; it never removes shared Sidetone credential
 configuration. The OpenCode background connector currently requires macOS. Permission hooks use the
 user-owned sidetone credential file and intentionally do not inherit `SIDETONE_TOKEN`, `HARK_TOKEN`,
 `SIDETONE_API_URL`, or `HARK_API_URL`.
+
+## alarms
+
+`sidetone alarms` schedules personal iOS alarms backed by Critical Alerts (rings through Silent mode and Focus on devices with Critical Alerts authorized).
+
+```sh
+sidetone alarms create "Board meeting" --in 15m --repeat 5 --max-rings 6 --key cal-evt-42 --source calendar
+sidetone alarms create "Deploy window" --at 2026-12-08T17:00:00Z --sound beacon --urgency critical --volume 0.9
+sidetone alarms list --status upcoming --limit 20
+sidetone alarms get alm_...
+sidetone alarms update alm_... --in 1h30m --repeat none
+sidetone alarms cancel alm_...
+```
+
+`--in` accepts single or compound durations (`30s`, `15m`, `2h`, `1d`, `1h30m`) and converts them into an ISO-8601 UTC `fireAt`. Pass `--key` for idempotent upserts against an existing `scheduled` or `snoozed` alarm. Agents can only cancel future `scheduled` or `snoozed` alarms; dismissing or snoozing a ringing alarm is strictly human-only. Pass `--json` for raw JSON output.
 
 ## Configuration
 

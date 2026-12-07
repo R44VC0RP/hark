@@ -1,4 +1,10 @@
 import type {
+  AlarmCreateInput,
+  AlarmCreateResult,
+  AlarmDto,
+  AlarmListFilter,
+  AlarmSnoozeMinutes,
+  AlarmUpdateInput,
   ApiError,
   ApiTokenCreatedResponse,
   ApiTokenCreateInput,
@@ -253,6 +259,20 @@ export const api = {
   getPage: (pageId: string) => request<{ page: OncallPageDto }>(`/api/pages/${id(pageId)}`),
   updatePage: (pageId: string, action: "acknowledge" | "escalate" | "resolve") =>
     send<{ page: OncallPageDto }>(`/api/pages/${id(pageId)}/${action}`, "POST", {}),
+
+  // Alarms
+  listAlarms: (status: AlarmListFilter = "upcoming", limit = 50) =>
+    request<{ alarms: AlarmDto[] }>(`/api/alarms?status=${status}&limit=${limit}`),
+  createAlarm: (input: AlarmCreateInput) => send<AlarmCreateResult>("/api/alarms", "POST", input),
+  /** Only `scheduled` and `snoozed` alarms can be edited; send at least one field. */
+  updateAlarm: (alarmId: string, input: AlarmUpdateInput) =>
+    send<{ alarm: AlarmDto }>(`/api/alarms/${id(alarmId)}`, "PATCH", input),
+  dismissAlarm: (alarmId: string) =>
+    send<{ alarm: AlarmDto }>(`/api/alarms/${id(alarmId)}/dismiss`, "POST"),
+  snoozeAlarm: (alarmId: string, minutes: AlarmSnoozeMinutes) =>
+    send<{ alarm: AlarmDto }>(`/api/alarms/${id(alarmId)}/snooze`, "POST", { minutes }),
+  cancelAlarm: (alarmId: string) =>
+    send<{ alarm: AlarmDto }>(`/api/alarms/${id(alarmId)}`, "DELETE"),
 
   // Asks
   listAsks: (

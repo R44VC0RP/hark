@@ -73,6 +73,29 @@ function AsksIcon() {
   );
 }
 
+/** Alarm clock glyph matching the 16px sidebar icon set. */
+export function AlarmsIcon({ className }: { className?: string } = {}) {
+  return (
+    <svg
+      aria-hidden="true"
+      className={cn("hi size-4 shrink-0", className)}
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth="1.4"
+      viewBox="0 0 16 16"
+    >
+      <circle cx="8" cy="8.6" r="4.9" />
+      <path d="M8 6.2v2.6l1.7 1.1" />
+      <path d="M2.4 4.5 4.5 2.4" />
+      <path d="M13.6 4.5 11.5 2.4" />
+      <path d="M4.6 12.2 3.4 13.6" />
+      <path d="M11.4 12.2l1.2 1.4" />
+    </svg>
+  );
+}
+
 const INLINE_PHONE_PERSONAL_ROUTES = new Set([
   "/dashboard",
   "/dashboard/setup",
@@ -170,6 +193,7 @@ function personalBreadcrumbs(pathname: string): ReactNode[] {
   }
   const labels: Record<string, string> = {
     asks: "Asks",
+    alarms: "Alarms",
     notifications: "Notifications",
     agents: "Agents",
     apps: "Apps",
@@ -267,6 +291,7 @@ export function AppFrame({ data, children }: { data: DashboardData | null; child
               </span>
             ) : undefined,
           )}
+          {item("/dashboard/alarms", "Alarms", <AlarmsIcon />)}
           {item("/dashboard/notifications", "Notifications", <NotificationsIcon />)}
           {item("/dashboard/agents", "Agents", <AgentsIcon />)}
           <SidebarDivider />
