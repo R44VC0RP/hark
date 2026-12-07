@@ -11,12 +11,14 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { AppIcon } from "../../../../src/components/app-icon";
+import { Markdown } from "../../../../src/components/asks/markdown";
 import { api, classifyNotificationDetailFailure } from "../../../../src/lib/api";
 import { changeUnreadCount } from "../../../../src/lib/app-directory";
 import { useSession } from "../../../../src/lib/auth";
 import { formatDateTime } from "../../../../src/lib/dates";
 import { alertFailure } from "../../../../src/lib/haptics";
 import {
+  bodyRendersAsMarkdown,
   linkDestinationLabel,
   linkifyBody,
   openBodyLink,
@@ -286,7 +288,15 @@ function NotificationContent({ notification }: { notification: InboxNotification
       <Text accessibilityRole="header" selectable style={styles.title} variant="title2">
         {notification.title}
       </Text>
-      {notification.body ? <BodyText body={notification.body} /> : null}
+      {notification.body ? (
+        bodyRendersAsMarkdown(notification.bodyFormat) ? (
+          <View style={styles.body}>
+            <Markdown source={notification.body} />
+          </View>
+        ) : (
+          <BodyText body={notification.body} />
+        )
+      ) : null}
 
       {app ? (
         <Section footer="Signs you in with Hark. No password needed.">

@@ -220,7 +220,7 @@ export const event = sqliteTable(
     projectId: text("project_id").references(() => project.id, { onDelete: "set null" }),
     /** Account-global read marker. Null means unread in the project inbox. */
     readAt: integer("read_at", { mode: "timestamp_ms" }),
-    /** Stored metadata only in V1; `text` when null. */
+    /** `markdown` makes the app draw the detail body as Markdown; `text` when null. */
     bodyFormat: text("body_format"),
     /** Sender-supplied digest used for push text and bounded previews. */
     summary: text("summary"),
@@ -295,7 +295,7 @@ export const agentNotification = sqliteTable(
     projectId: text("project_id").references(() => project.id, { onDelete: "set null" }),
     /** Account-global read marker. Null means unread in the project inbox. */
     readAt: integer("read_at", { mode: "timestamp_ms" }),
-    /** Stored metadata only in V1; `text` when null. */
+    /** `markdown` makes the app draw the detail body as Markdown; `text` when null. */
     bodyFormat: text("body_format"),
     /** Sender-supplied digest used for push text and bounded previews. */
     summary: text("summary"),

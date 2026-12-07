@@ -179,7 +179,8 @@ beforeAll(async () => {
       id: "evt_unfiled_unread",
       serviceId: "svc_a",
       title: "Unfiled unread",
-      body: "Fresh unfiled body",
+      body: "Fresh **unfiled** body",
+      bodyFormat: "markdown",
       status: "accepted",
       deliveredCount: 1,
       createdAt: new Date(BASE - 500),
@@ -377,6 +378,22 @@ describe("GET /api/inbox/notifications/:id", () => {
       status: null,
       body: "All integration tests passed",
     });
+  });
+
+  it("returns bodyFormat markdown so the app can draw the body as Markdown", async () => {
+    const detail = (await (
+      await get("/api/inbox/notifications/event:evt_unfiled_unread")
+    ).json()) as { notification: InboxNotificationDetailDto };
+    expect(detail.notification).toMatchObject({
+      bodyFormat: "markdown",
+      body: "Fresh **unfiled** body",
+    });
+
+    const page = (await (
+      await get("/api/inbox/notifications?project=unfiled&limit=50")
+    ).json()) as InboxNotificationPageDto;
+    const row = page.items.find((item) => item.id === "event:evt_unfiled_unread");
+    expect(row?.bodyFormat).toBe("markdown");
   });
 
   it("404s on malformed, unknown, and cross-account IDs without leaking existence", async () => {

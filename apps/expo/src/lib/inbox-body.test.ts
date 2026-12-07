@@ -8,6 +8,7 @@ vi.mock("react-native", () => ({
 import type { AskAttachmentDto } from "@hark/contracts";
 import { attachmentFileName, selectionForLabels, sendLabel, sendWords } from "./asks";
 import {
+  bodyRendersAsMarkdown,
   compositeIdForPushEvent,
   isHttpUrl,
   linkDestinationLabel,
@@ -16,6 +17,35 @@ import {
   openTopLevelDestination,
 } from "./inbox-body";
 import { type Block, MAX_LIST_DEPTH, markdownBlocks } from "./markdown";
+
+describe("bodyRendersAsMarkdown", () => {
+  it("draws Markdown only for bodies sent with bodyFormat markdown", () => {
+    expect(bodyRendersAsMarkdown("markdown")).toBe(true);
+    expect(bodyRendersAsMarkdown("text")).toBe(false);
+    // Older servers may omit the format: plain text, as before.
+    expect(bodyRendersAsMarkdown(undefined)).toBe(false);
+    expect(bodyRendersAsMarkdown(null)).toBe(false);
+  });
+
+  it("reads a typical webhook Markdown body into styled runs and safe links", () => {
+    const blocks = markdownBlocks(
+      "**Deploy finished** in _4m 12s_\n\n- api: ok\n- web: ok\n\nLogs: https://ci.example.com/runs/42 and [notes](javascript:alert(1))",
+    );
+    expect(blocks.map((block) => block.type)).toEqual(["paragraph", "list", "paragraph"]);
+    const [first, , last] = blocks;
+    if (first?.type !== "paragraph" || last?.type !== "paragraph") throw new Error("paragraphs");
+    expect(first.spans).toEqual([
+      { text: "Deploy finished", strong: true },
+      { text: " in " },
+      { text: "4m 12s", em: true },
+    ]);
+    // A bare https URL is tappable; a javascript: link never becomes a link.
+    expect(last.spans.filter((span) => span.link).map((span) => span.link?.href)).toEqual([
+      "https://ci.example.com/runs/42",
+    ]);
+    expect(last.spans.map((span) => span.text).join("")).toContain("notes");
+  });
+});
 
 describe("linkifyBody", () => {
   it("returns plain text untouched", () => {

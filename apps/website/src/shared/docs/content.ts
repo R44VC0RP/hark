@@ -289,7 +289,7 @@ export const DOC_CONTENT: DocSection[] = [
                 name: "bodyFormat",
                 type: "enum",
                 detail:
-                  "`text` or `markdown`. Stored metadata describing the body; omitted means `text`.",
+                  "`text` or `markdown`. With `markdown`, the app's notification detail renders the body as Markdown; omitted means `text`.",
               },
               {
                 name: "appId",
@@ -310,7 +310,7 @@ export const DOC_CONTENT: DocSection[] = [
           },
           {
             kind: "p",
-            text: "Long bodies stay intact in storage and in the app's notification detail, while the push banner and list rows show the `summary` when you provide one, or a bounded preview otherwise. Bodies render as plain text with tappable links; `bodyFormat` is recorded for future rendering and does not change V1 display.",
+            text: "Long bodies stay intact in storage and in the app's notification detail, while the push banner and list rows show the `summary` when you provide one, or a bounded preview otherwise. Bodies render as plain text with tappable links. Send `bodyFormat: \"markdown\"` and the app's notification detail draws the body as Markdown (bold, italic, lists, code, tables, links) with native text: no HTML, no images fetched, and links pass the same checks on tap. Push banners and list previews stay plain text.",
           },
           {
             kind: "note",

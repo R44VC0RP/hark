@@ -77,8 +77,8 @@ Bodies hold up to 8,000 characters (16 KiB of UTF-8); the CLI rejects anything l
 sending. `--project <name>` files the notification into a named project in the Hark app inbox —
 project names are case-insensitive per account and created on first use. `--summary <text>` sets
 the short text shown in the push banner and list previews while the full body stays readable in
-the app; provide one whenever the body is long. `--markdown` (or `--body-format markdown`) records
-the body as Markdown for future rendering; the app displays plain text with tappable links in V1.
+the app; provide one whenever the body is long. `--markdown` (or `--body-format markdown`) marks
+the body as Markdown, which the app's notification detail renders as Markdown (previews stay plain).
 `--app <app_id>` opens that web app in Hark when the notification is tapped; `--url`, if given,
 must be on the app's origin.
 
