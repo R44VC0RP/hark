@@ -180,6 +180,7 @@ export const devicesRoute = new Hono<AuthedEnv>()
         eq(liveActivity.userId, userId),
         eq(liveActivity.schemaVersion, parsed.data.schemaVersion),
         eq(liveActivityDelivery.schemaVersion, parsed.data.schemaVersion),
+        inArray(liveActivityDelivery.status, ["pending", "accepted", "active"]),
         inArray(liveActivity.status, ["starting", "active", "partial"]),
       ];
       if (parsed.data.activityId) candidateWhere.push(eq(liveActivity.id, parsed.data.activityId));

@@ -189,3 +189,119 @@ describe("POST /api/devices owner change", () => {
     expect(await owner()).toBe("welcome_user");
   });
 });
+
+describe("POST /api/devices/live-activity/update-token", () => {
+  it("ignores settled deliveries so a late token update cannot revive them or hit the unique constraint", async () => {
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + 60 * 60 * 1000);
+    await db.insert(schema.device).values({
+      id: "dev_la_1",
+      userId: "welcome_user",
+      expoPushToken: "ExponentPushToken[la-1]",
+      active: true,
+      createdAt: now,
+      lastSeenAt: now,
+    });
+    await db.insert(schema.service).values({
+      id: "svc_la_1",
+      userId: "welcome_user",
+      title: "CI",
+      tokenHash: "hash_svc_la_1",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.insert(schema.liveActivity).values([
+      {
+        id: "act_old",
+        userId: "welcome_user",
+        requesterServiceId: "svc_la_1",
+        schemaVersion: 1,
+        props: {},
+        status: "partial",
+        sequence: 1,
+        apnsTimestamp: Math.floor(now.getTime() / 1000),
+        expiresAt,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: "act_new",
+        userId: "welcome_user",
+        requesterServiceId: "svc_la_1",
+        schemaVersion: 1,
+        props: {},
+        status: "starting",
+        sequence: 1,
+        apnsTimestamp: Math.floor(now.getTime() / 1000),
+        expiresAt,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]);
+    await db.insert(schema.liveActivityDelivery).values([
+      {
+        id: "lad_old",
+        activityId: "act_old",
+        deviceId: "dev_la_1",
+        purpose: "task",
+        status: "ended",
+        nativeActivityId: "native-old",
+        environment: "production",
+        schemaVersion: 1,
+        createdAt: now,
+        updatedAt: now,
+        endedAt: now,
+      },
+      {
+        id: "lad_new",
+        activityId: "act_new",
+        deviceId: "dev_la_1",
+        purpose: "task",
+        status: "pending",
+        environment: "production",
+        schemaVersion: 1,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]);
+
+    const stale = await app.request("/api/devices/live-activity/update-token", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        deviceId: "dev_la_1",
+        activityId: "act_old",
+        nativeActivityId: "native-old",
+        updateToken: "a".repeat(64),
+        environment: "production",
+        schemaVersion: 1,
+      }),
+    });
+    expect(stale.status).toBe(404);
+
+    const fresh = await app.request("/api/devices/live-activity/update-token", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        deviceId: "dev_la_1",
+        nativeActivityId: "native-new",
+        updateToken: "b".repeat(64),
+        environment: "production",
+        schemaVersion: 1,
+      }),
+    });
+    expect(fresh.status).toBe(200);
+    expect(await fresh.json()).toEqual({ activityId: "act_new", deviceId: "dev_la_1" });
+
+    const [oldRow] = await db
+      .select({ status: schema.liveActivityDelivery.status })
+      .from(schema.liveActivityDelivery)
+      .where(eq(schema.liveActivityDelivery.id, "lad_old"));
+    const [newRow] = await db
+      .select({ status: schema.liveActivityDelivery.status })
+      .from(schema.liveActivityDelivery)
+      .where(eq(schema.liveActivityDelivery.id, "lad_new"));
+    expect(oldRow?.status).toBe("ended");
+    expect(newRow?.status).toBe("active");
+  });
+});
