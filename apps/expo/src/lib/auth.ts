@@ -9,7 +9,9 @@ import { AppState, Platform } from "react-native";
  * In development point this at your machine's LAN address so the device or
  * simulator can reach the Hono API, e.g. EXPO_PUBLIC_API_URL=http://192.168.1.20:8787
  */
-export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8787";
+const DEFAULT_API_URL =
+  typeof __DEV__ !== "undefined" && __DEV__ ? "http://localhost:8787" : "https://sidetone.page";
+export const API_URL = process.env.EXPO_PUBLIC_API_URL || DEFAULT_API_URL;
 
 const STORAGE_PREFIX = "hark";
 const COOKIE_KEY = `${STORAGE_PREFIX}_cookie`;
