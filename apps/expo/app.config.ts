@@ -20,6 +20,14 @@ const criticalAlerts = process.env.HARK_CRITICAL_ALERTS === "1";
 const associatedDomains = process.env.HARK_ASSOCIATED_DOMAINS === "1";
 const bundleIdentifier = process.env.HARK_IOS_BUNDLE_ID?.trim() || "ceo.ryan.hark";
 
+const apiUrl = process.env.EXPO_PUBLIC_API_URL;
+if (process.env.NODE_ENV === "production" && !/^https:\/\/[^/]/.test(apiUrl ?? "")) {
+  throw new Error(
+    `EXPO_PUBLIC_API_URL must be an https URL for a release bundle, got ${apiUrl ? `"${apiUrl}"` : "nothing"}. ` +
+      "EAS builds read it from eas.json; set it in the environment of an Xcode archive.",
+  );
+}
+
 export default ({ config: _config }: ConfigContext): ExpoConfig => ({
   name: "Sidetone",
   slug: "hark",
