@@ -39,5 +39,5 @@
   "dependencies": {
     "@opencode-ai/client": "0.0.0-next-16562"
   },
-  "license": "PolyForm-Noncommercial-1.0.0"
+  "license": "MIT"
 }

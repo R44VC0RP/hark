@@ -320,5 +320,4 @@ its scopes, and its request and response schemas are described by the public Ope
 ## License
 
 Hark is source-available under the
-[PolyForm Noncommercial License 1.0.0](./LICENSE). Commercial use is not permitted without a
-separate license from the licensor.
+[MIT License](./LICENSE).

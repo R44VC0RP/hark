@@ -1,7 +1,7 @@
 ---
 name: hark
 description: Use Hark (its remote MCP server or the harkctl CLI) to send iPhone push notifications, request approvals or replies, ask the user to decide between options with files, screenshots and links attached and get the answer back later without blocking, run Live Activities, build and register small web apps that open signed-in inside the Hark iPhone app, share apps with a team, page an on-call team, and create persistent webhook services for CI, agents, scripts, monitoring, and other workflows. Use when a user asks to make a little app, dashboard, tracker, or tool for their phone or team; add a site to Hark; ping or text their phone when work finishes; wait for approval before continuing; ask them a question; show task progress; page whoever is on call; manage a Hark team, invite, or rotation; create a Hark service or webhook URL; connect the Hark MCP server or authenticate harkctl; or wire Hark into an existing workflow.
-license: PolyForm Noncommercial 1.0.0 (https://polyformproject.org/licenses/noncommercial/1.0.0)
+license: MIT
 compatibility: Requires Node.js 22+ and internet access. Workflow examples may also use jq, curl, or gh.
 metadata:
   author: R44VC0RP
