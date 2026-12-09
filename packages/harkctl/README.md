@@ -36,7 +36,7 @@ Prefer MCP? The same operations are available as tools from Sidetone's remote MC
 Start a browser authorization flow and approve the requested scopes with your signed-in Sidetone account:
 
 ```sh
-npm install -g sidetone@0.9.0
+npm install -g sidetone@0.10.0
 sidetone auth login
 sidetone auth status
 sidetone notify "Deploy finished ✅" --title "Deploy bot" --image https://example.com/bot.png \

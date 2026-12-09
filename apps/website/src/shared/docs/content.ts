@@ -933,7 +933,7 @@ curl -X POST ${EXAMPLE_ENDPOINT}/events/evt_Cxns2IdbF4H0TJYq/cancel`,
         blocks: [
           {
             kind: "p",
-            text: "Install it globally with `npm install -g sidetone` (pin a version, e.g. `sidetone@0.9.0`, in scripts and CI). Signing in uses a browser device-authorization flow — no tokens on the command line, ever.",
+            text: "Install it globally with `npm install -g sidetone` (pin a version, e.g. `sidetone@0.10.0`, in scripts and CI). Signing in uses a browser device-authorization flow — no tokens on the command line, ever.",
           },
           {
             kind: "code",
@@ -2180,7 +2180,7 @@ sidetone notify withdraw anot_...
 sidetone services rotate svc_...
 sidetone apps update app_... --name "Ops board"
 sidetone billing
-sidetone feedback "notify returns 500 for a 7,000-character body" --context "sidetone 0.9.0, notify --stdin"
+sidetone feedback "notify returns 500 for a 7,000-character body" --context "sidetone 0.10.0, notify --stdin"
 sidetone tokens list   # needs --scope tokens:manage at login`,
           },
         ],
