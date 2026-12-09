@@ -56,6 +56,6 @@
     "@better-fetch/fetch": "1.3.1",
     "@types/react": "~19.2.4",
     "typescript": "~6.0.3",
-    "vitest": "^4.1.10"
+    "vitest": "^4.1.11"
   }
 }
