@@ -1,23 +1,23 @@
-# Building Hark Web Apps That Feel Native
+# Building Sidetone Web Apps That Feel Native
 
-Hark opens a web app full screen with no browser chrome: no address bar, no toolbar, no back
+Sidetone opens a web app full screen with no browser chrome: no address bar, no toolbar, no back
 button. The page is the whole app, so it has to bring its own navigation and respect the iPhone's
-edges. This guide covers what Hark does with a page and how to build one that fits.
+edges. This guide covers what Sidetone does with a page and how to build one that fits.
 
-## How Hark Shows a Page
+## How Sidetone Shows a Page
 
-| Page sets | Hark does | `env(safe-area-inset-*)` |
+| Page sets | Sidetone does | `env(safe-area-inset-*)` |
 | --- | --- | --- |
 | `viewport-fit=cover` in its viewport meta | Draws the page **edge to edge**: under the status bar, the Dynamic Island and the home indicator. Nothing native covers it. | The real insets (about 62 pt top and 34 pt bottom on an iPhone 17 Pro) |
 | No `viewport-fit=cover` | Paints a strip under the status bar and keeps the page above the home indicator (the older behavior). | `0` |
 
-`window.hark.edgeToEdge` is `true` while Hark draws the page edge to edge. Hark app versions
+`window.hark.edgeToEdge` is `true` while Sidetone draws the page edge to edge. Sidetone app versions
 before 1.3 build 30 don't have it and never draw edge to edge, so treat a missing value as `false`.
 
 ## 1. Viewport and Safe Areas
 
 Always opt in, and always pad with the insets. Padding with `env()` is safe in both modes: the
-values are `0` whenever Hark (or a browser) is already keeping content clear of the edges.
+values are `0` whenever Sidetone (or a browser) is already keeping content clear of the edges.
 
 ```html
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -32,16 +32,16 @@ values are `0` whenever Hark (or a browser) is already keeping content clear of 
 }
 ```
 
-- **Never force the insets to `0`** inside Hark (for example `if (window.hark) inset = 0`). An app
+- **Never force the insets to `0`** inside Sidetone (for example `if (window.hark) inset = 0`). An app
   did exactly this and put its map buttons under the Dynamic Island. If you need to know the mode,
   read `window.hark?.edgeToEdge`; you rarely need to, because `env()` is already correct.
 - Backgrounds, maps and images should run to the edges; text and buttons stay inside the insets.
-- Hark is portrait-only, but keep `--safe-left` and `--safe-right` in your padding so the page also
+- Sidetone is portrait-only, but keep `--safe-left` and `--safe-right` in your padding so the page also
   works in Safari in landscape.
 
 ## 2. `theme-color` and the Status Bar
 
-Hark reads the page's first `<meta name="theme-color">` (falling back to the `<body>` background)
+Sidetone reads the page's first `<meta name="theme-color">` (falling back to the `<body>` background)
 when the page loads, and uses it to:
 
 - pick the **status bar text**: light text on a dark color, dark text on a light one;
@@ -50,10 +50,10 @@ when the page loads, and uses it to:
 
 Rules:
 
-- Use `#rrggbb`, `#rgb` or `rgb(r, g, b)`. Hark ignores other forms (named colors, `hsl()`,
+- Use `#rrggbb`, `#rgb` or `rgb(r, g, b)`. Sidetone ignores other forms (named colors, `hsl()`,
   `oklch()`) and transparent colors.
 - Make it match the color at the top of the page, under the status bar, so the text stays readable.
-- Hark uses the **first** `theme-color` tag and reads it once per page load, so `media=` variants
+- Sidetone uses the **first** `theme-color` tag and reads it once per page load, so `media=` variants
   are not enough. Set the color with a small script in `<head>` instead. This also works in Safari:
 
 ```html
@@ -78,12 +78,12 @@ on `matchMedia(...).addEventListener("change", () => location.reload())` if it m
 
 ## 3. A Back Button of Your Own
 
-Hark shows no back button. The page must show one in its own header whenever there is somewhere to
+Sidetone shows no back button. The page must show one in its own header whenever there is somewhere to
 go back to, and hide it on the root screen.
 
 - Pressing it calls `history.back()`.
 - A swipe from the left edge also goes back through the page's history, and on the first page it
-  returns to Hark. The button is still needed: not everyone knows the swipe.
+  returns to Sidetone. The button is still needed: not everyone knows the swipe.
 - Don't use `history.length`; it doesn't shrink when going back. Track depth in `history.state`
   (or use your router's own state), or use the Navigation API's `navigation.canGoBack` where it
   exists.
@@ -122,20 +122,20 @@ Copyable snippet (plain HTML, CSS and JS; works with `pushState` routers and pla
 </style>
 
 <script>
-  // Depth of this entry in the app's own history: 0 on the first page Hark opened.
+  // Depth of this entry in the app's own history: 0 on the first page Sidetone opened.
   function depth() {
-    return (history.state && history.state.harkDepth) || 0;
+    return (history.state && history.state.sidetoneDepth) || 0;
   }
   // Same-origin page loads (plain links) continue the count from the previous page.
-  if (!history.state || history.state.harkDepth === undefined) {
-    var previous = Number(sessionStorage.getItem("harkDepth") || "-1");
+  if (!history.state || history.state.sidetoneDepth === undefined) {
+    var previous = Number(sessionStorage.getItem("sidetoneDepth") || "-1");
     var cameFromHere = document.referrer && new URL(document.referrer).origin === location.origin;
-    history.replaceState({ ...history.state, harkDepth: cameFromHere ? previous + 1 : 0 }, "");
+    history.replaceState({ ...history.state, sidetoneDepth: cameFromHere ? previous + 1 : 0 }, "");
   }
   // Wrap pushState so client-side routers count too.
   var push = history.pushState.bind(history);
   history.pushState = function (state, title, url) {
-    push({ ...state, harkDepth: depth() + 1 }, title, url);
+    push({ ...state, sidetoneDepth: depth() + 1 }, title, url);
     update();
   };
   var back = document.querySelector(".back");
@@ -144,7 +144,7 @@ Copyable snippet (plain HTML, CSS and JS; works with `pushState` routers and pla
       ? window.navigation.canGoBack
       : depth() > 0;
     back.hidden = !canGoBack;
-    sessionStorage.setItem("harkDepth", String(depth()));
+    sessionStorage.setItem("sidetoneDepth", String(depth()));
   }
   back.addEventListener("click", function () { history.back(); });
   window.addEventListener("popstate", update);
@@ -177,23 +177,24 @@ Copyable snippet (plain HTML, CSS and JS; works with `pushState` routers and pla
 
 ## 5. The `window.hark` Bridge
 
-Defined only inside the Hark iPhone app, and only on the app's registered origin:
+Defined only inside the Sidetone iPhone app, and only on the app's registered origin. It keeps its
+original name, `window.hark`:
 
 | Member | What it does |
 | --- | --- |
-| `await hark.getToken()` | A signed two-minute Hark pass identifying the viewer. Send it to your server and verify it there (see the main skill, "The Hark Pass"). Rejects with `consent_required` until the viewer approves sign-in. |
-| `hark.close()` | Returns to Hark. |
-| `hark.edgeToEdge` | `true` while the page is drawn edge to edge (Hark 1.3 build 30 and later). |
+| `await hark.getToken()` | A signed two-minute Sidetone pass identifying the viewer. Send it to your server and verify it there (see the main skill, "The Sidetone Pass"). Rejects with `consent_required` until the viewer approves sign-in. |
+| `hark.close()` | Returns to Sidetone. |
+| `hark.edgeToEdge` | `true` while the page is drawn edge to edge (Sidetone 1.3 build 30 and later). |
 | `hark.version` | Bridge version, currently `1`. |
 
-- When `window.hark` is missing, the page is in a normal browser. Show "Open this in the Hark app"
+- When `window.hark` is missing, the page is in a normal browser. Show "Open this in the Sidetone app"
   (or the app's own fallback), never a password form.
-- **The Hark menu** opens with a still **two-finger hold** anywhere on the page (Back to Hark,
+- **The Sidetone menu** opens with a still **two-finger hold** anywhere on the page (Back to Sidetone,
   Reload, Open in Safari, App info, Stop signing in). Don't use two-finger holds yourself, and
   don't call `preventDefault()` on two-finger `touchstart` events. Pinch zoom and two-finger
   scrolling are fine; any movement cancels the hold.
-- **Links:** links to other sites leave the app. Hark asks the person first, then opens them in
-  Safari, where the Hark sign-in doesn't apply. Keep the app's own pages on its registered origin.
+- **Links:** links to other sites leave the app. Sidetone asks the person first, then opens them in
+  Safari, where the Sidetone sign-in doesn't apply. Keep the app's own pages on its registered origin.
 
 ## 6. Checklist Before Registering
 
@@ -204,20 +205,20 @@ Defined only inside the Hark iPhone app, and only on the app's registered origin
    sits below `safe-area-inset-top`.
 4. Fixed bars are padded by the insets; nothing tappable sits on the home indicator.
 5. The layout uses `100dvh`; inputs are 16 px or larger; the keyboard doesn't hide what you type.
-6. The page works without `window.hark` (shows an "Open in Hark" message), and signs in with
-   `getToken()` inside Hark.
+6. The page works without `window.hark` (shows an "Open in Sidetone" message), and signs in with
+   `getToken()` inside Sidetone.
 7. No two-finger hold gestures of your own.
 
-## 7. Testing It in Hark
+## 7. Testing It in Sidetone
 
-- **Real iPhone (the reference):** deploy over HTTPS, register with `harkctl apps create --name … --url
-  https://… --json`, then open the app from Hark's home screen. Check the top and bottom edges, a
+- **Real iPhone (the reference):** deploy over HTTPS, register with `sidetone apps create --name … --url
+  https://… --json`, then open the app from Sidetone's home screen. Check the top and bottom edges, a
   form with the keyboard open, the back button and the two-finger hold.
-- **Simulator:** the App Store version of Hark can't be installed on a simulator. In the Hark repo,
+- **Simulator:** the App Store version of Sidetone can't be installed on a simulator. In the Sidetone repo,
   run the Expo dev build (`apps/expo`, `pnpm start`), then open the web app with
-  `hark://web/<appId>`. Plain `http://localhost` URLs register for development, but they only
+  `sidetone://web/<appId>`. Plain `http://localhost` URLs register for development, but they only
   load in a simulator on the same Mac.
-- **Quick layout check without Hark:** add the page to the Home Screen from Safari on an iPhone
+- **Quick layout check without Sidetone:** add the page to the Home Screen from Safari on an iPhone
   or in the iOS simulator, with "Open as Web App" on. It opens without browser chrome and gets the
-  same edge-to-edge insets as in Hark (but no `window.hark`).
-- After changing the page, pull to refresh isn't available in Hark: use the Hark menu's **Reload**.
+  same edge-to-edge insets as in Sidetone (but no `window.hark`).
+- After changing the page, pull to refresh isn't available in Sidetone: use the Sidetone menu's **Reload**.
